@@ -1103,20 +1103,13 @@ static void early_start(void)
 	nx_profile_code_range(code_begin, code_end);
 	xbox_stall_start(code_begin, code_end);
 	nx_profile_start();
-#ifdef HALO3_RXDK
-	/* Under RXDK libcmt.lib, mainCRTStartup finishes walking .CRT$XC* and invokes main() itself. */
-	nx_mark(NX_MARK_CONSTRUCTORS);
-	nx_log_breadcrumb("returning to RXDK mainCRTStartup");
-	POP_EXCEPTION_FRAME(frame);
-#else
 	nx_log_breadcrumb("static constructors");
 	run_constructors();
 	nx_mark(NX_MARK_CONSTRUCTORS);
 	nx_log_breadcrumb("entering main");
 	POP_EXCEPTION_FRAME(frame);
-	/* (not back to nxdk's loop, which would run the constructors again) */
+	/* Never return to CRT __cinit() loop (it would run every constructor a second time). */
 	exit(main(0, NULL));
-#endif
 }
 
 /* ---------- the entry point */

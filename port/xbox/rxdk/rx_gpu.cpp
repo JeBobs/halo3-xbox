@@ -208,11 +208,11 @@ int nx_gpu_start(unsigned long push_buffer_size)
     if (vflags & XC_VIDEO_FLAGS_WIDESCREEN)
         g_pp.Flags |= D3DPRESENTFLAG_WIDESCREEN;
     if ((XGetAVPack() == XC_AV_PACK_HDTV) &&
-        ((vflags & XC_VIDEO_FLAGS_HDTV_480p) || (vflags & XC_VIDEO_FLAGS_HDTV_720p)))
+        ((g_pp.BackBufferHeight >= 720 && (vflags & XC_VIDEO_FLAGS_HDTV_720p)) ||
+         (g_pp.BackBufferHeight < 720 && (vflags & XC_VIDEO_FLAGS_HDTV_480p))))
         g_pp.Flags |= D3DPRESENTFLAG_PROGRESSIVE;
     else
         g_pp.Flags |= D3DPRESENTFLAG_INTERLACED;
-    g_pp.Flags |= D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
 
     HRESULT hr = g_d3d->CreateDevice(0, D3DDEVTYPE_HAL, NULL,
         D3DCREATE_HARDWARE_VERTEXPROCESSING, &g_pp, &g_device);
@@ -361,9 +361,7 @@ void nx_gpu_show_console(void)
     close_active_chunk();
     if (KeGetCurrentIrql() == PASSIVE_LEVEL)
         D3DDevice_BlockOnFence(D3DDevice_InsertFence());
-    void *fb = XVideoGetFB();
-    if (fb)
-        AvSetSavedDataAddress(fb);
+    XVideoSetMode(640, 480, 32, REFRESH_DEFAULT);
     g_console_visible = 1;
     nx_print_screen_shown();
 }

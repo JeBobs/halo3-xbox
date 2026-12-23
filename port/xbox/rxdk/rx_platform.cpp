@@ -17,6 +17,27 @@
 
 extern "C" {
 
+/* Non-inline C99 snprintf/vsnprintf over XDK 5849's _vsnprintf (guarantees NUL-termination). */
+int __cdecl vsnprintf(char *buffer, size_t count, const char *format, va_list args)
+{
+    if (!buffer || count == 0)
+        return 0;
+    int len = _vsnprintf(buffer, count - 1, format ? format : "", args);
+    buffer[count - 1] = '\0';
+    if (len < 0)
+        return (int)(count - 1);
+    return len;
+}
+
+int __cdecl snprintf(char *buffer, size_t count, const char *format, ...)
+{
+    va_list args;
+    va_start(args, format);
+    int len = vsnprintf(buffer, count, format, args);
+    va_end(args);
+    return len;
+}
+
 static unsigned long g_mounted_mask = 0;
 
 static int drive_bit(char letter)

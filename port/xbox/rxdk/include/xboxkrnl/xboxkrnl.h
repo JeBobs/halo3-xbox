@@ -384,7 +384,9 @@ typedef struct _ETHREAD {
 XBSYSAPI extern XBOX_KRNL_VERSION  XboxKrnlVersion;
 XBSYSAPI extern XBOX_HARDWARE_INFO XboxHardwareInfo;
 XBSYSAPI extern UCHAR              XboxHDKey[16];
-XBSYSAPI extern POBJECT_STRING     XeImageFileName;
+/* xboxkrnl.exe exports the OBJECT_STRING struct directly, so _XeImageFileName in the
+ * IAT already holds POBJECT_STRING (plain extern matches xapilib.lib codegen). */
+extern POBJECT_STRING              XeImageFileName;
 XBSYSAPI extern PLAUNCH_DATA_PAGE  LaunchDataPage;
 XBSYSAPI extern volatile ULONG     KeTickCount;
 
@@ -466,6 +468,8 @@ XBSYSAPI ULONG NTAPI RtlNtStatusToDosError(NTSTATUS Status);
 
 XBSYSAPI NTSTATUS NTAPI ExQueryNonVolatileSetting(ULONG ValueIndex, PULONG Type, PVOID Value,
     ULONG ValueLength, PULONG ResultLength);
+XBSYSAPI NTSTATUS NTAPI AvSetDisplayMode(PVOID RegisterBase, ULONG Step, ULONG Mode, ULONG Format,
+    ULONG Pitch, ULONG FrameBuffer);
 XBSYSAPI LONG NTAPI AvSendTVEncoderOption(PVOID RegisterBase, ULONG Option, ULONG Param, PULONG Result);
 XBSYSAPI PVOID NTAPI AvGetSavedDataAddress(VOID);
 XBSYSAPI VOID NTAPI AvSetSavedDataAddress(PVOID Address);

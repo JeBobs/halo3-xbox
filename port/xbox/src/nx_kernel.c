@@ -12,15 +12,10 @@ headers, never the XDK declarations.
 #include <hal/video.h>
 #include <nxdk/mount.h>
 #include <nxdk/net.h>
-#ifdef HALO3_RXDK
 #include <winsockx.h>
 #define lwip_socket socket
 #define lwip_sendto sendto
 #include "../rxdk/rx_remote.h"
-#else
-#include <lwip/sockets.h>
-#include <lwip/inet.h>
-#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -223,7 +218,7 @@ static void log_file_drain(int force_flush)
 static void log_file_start(void)
 {
 	const char *setting = port_xbox_getenv("HALO3_XBOX_LOG_FILE");
-	const char *candidates[3] = { NULL, NULL, NULL };
+	const char *candidates[4] = { NULL, NULL, NULL, NULL };
 	int count = 0, index;
 
 	if (log_file != INVALID_HANDLE_VALUE)
@@ -235,6 +230,7 @@ static void log_file_start(void)
 	}
 	if (setting && setting[0] && strcmp(setting, "auto") != 0)
 		candidates[count++] = setting;
+	candidates[count++] = "D:\\halo3.log";
 	candidates[count++] = "T:\\halo3.log";
 	candidates[count++] = "Z:\\halo3.log";
 	for (index = 0; index < count; index++)
@@ -299,7 +295,7 @@ static unsigned long ring_text(char *text, unsigned long cap);
 
 void nx_log_write_crash_dump(const char *summary)
 {
-	static const char *const paths[2] = { "T:\\crash_dump.txt", "Z:\\crash_dump.txt" };
+	static const char *const paths[3] = { "D:\\crash_dump.txt", "T:\\crash_dump.txt", "Z:\\crash_dump.txt" };
 	HANDLE file = INVALID_HANDLE_VALUE;
 	const char *chosen = NULL;
 	DWORD written = 0;
@@ -307,7 +303,7 @@ void nx_log_write_crash_dump(const char *summary)
 
 	if (KeGetCurrentIrql() != PASSIVE_LEVEL)
 		return;
-	for (index = 0; index < 2; index++)
+	for (index = 0; index < 3; index++)
 	{
 		file = CreateFileA(paths[index], GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
 		if (file != INVALID_HANDLE_VALUE)
@@ -372,9 +368,7 @@ static unsigned long __stdcall log_thread(void *parameter)
 		log_file_drain((++ticks % 20) == 0);
 		if (log_socket >= 0)
 			log_send_pending();
-#ifdef HALO3_RXDK
 		rx_remote_poll();
-#endif
 	}
 	return 0;
 }
@@ -473,14 +467,12 @@ static void log_start(void)
 			KeGetCurrentThread()->StackLimit, KeGetCurrentThread()->StackBase);
 		nx_print(text);
 	}
-#ifdef HALO3_RXDK
 	{
 		const char *remote_setting = port_xbox_getenv("HALO3_XBOX_REMOTE");
 
 		if (!remote_setting || remote_setting[0] != '0')
 			rx_remote_init();
 	}
-#endif
 }
 
 /* ---------- start-up */
@@ -1567,7 +1559,6 @@ static int reserve_pool_unmanaged(void)
 	void *low_block = NULL;
 	char text[200];
 
-#ifdef HALO3_RXDK
 	/* Under retail RXDK d3d8.lib, DMA contexts stay in low 64 MB by default;
 	keep CPU-only pool in the upper 64 MB so d3d8 can DMA textures/VBs/IBs directly. */
 	{
@@ -1576,7 +1567,6 @@ static int reserve_pool_unmanaged(void)
 		if (!low_gpu || low_gpu[0] != '0')
 			low = 0;
 	}
-#endif
 	for (; low >= 0x100000UL; low -= 0x100000UL)
 	{
 		low_block = MmAllocateContiguousMemoryEx(low, 0, XBOX_PHYSICAL_HIGHEST, XBOX_POOL_GRANULE, PAGE_READWRITE);
@@ -2098,29 +2088,18 @@ the lobby's picture decodes grew it by 192 KB that no map gave back, and a conso
 the main menu loaded again (build 70). Before the game's constructors (nx_crash.c run_constructors): blocks of 128 KB
 and more become the kernel's own pages, given back when freed. At every map's load (xbox_pager_tags_placed): the heap
 gives back what it no longer uses. */
-extern int dlmallopt(int parameter, int value);
-extern int dlmalloc_trim(size_t pad);
-extern size_t dlmalloc_footprint(void);
-
 void nx_heap_room(const char *when)
 {
 	MM_STATISTICS statistics;
-	unsigned long before;
-	char text[200];
+	char text[160];
 
 	if (!when)
-	{
-		dlmallopt(-3 /* M_MMAP_THRESHOLD */, 128 * 1024);
 		return;
-	}
-	before = (unsigned long)dlmalloc_footprint();
-	dlmalloc_trim(0);
 	memset(&statistics, 0, sizeof(statistics));
 	statistics.Length = sizeof(statistics);
 	MmQueryStatistics(&statistics);
-	snprintf(text, sizeof(text), "halo3-xbox: C heap at %s: %lu KB, %lu KB given back; the kernel's free memory %lu KB\n",
-		when, (unsigned long)dlmalloc_footprint() / 1024, (before - (unsigned long)dlmalloc_footprint()) / 1024,
-		(unsigned long)statistics.AvailablePages * 4);
+	snprintf(text, sizeof(text), "halo3-xbox: memory at %s: the kernel's free memory %lu KB\n",
+		when, (unsigned long)statistics.AvailablePages * 4);
 	nx_print(text);
 }
 

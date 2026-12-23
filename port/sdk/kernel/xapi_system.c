@@ -244,13 +244,19 @@ void PORT_MS_ABI pix_add_named_counter(float value, const char *name, ...)
 }
 
 // XboxKrnlVersion (xboxkrnl.exe): XDK 6130 (2.0.6130.0, >= 0x15eb so input_set_gamepad_vibration keeps standard rumble).
+// On original Xbox (PORT_XBOX / RXDK), keep this out of _XboxKrnlVersion so we never hijack xboxkrnl.lib's real import
+// (XapiApplyKernelPatches reads _XboxKrnlVersion at startup to patch the running kernel).
 typedef struct port_xbox_krnl_version {
     unsigned short Major;
     unsigned short Minor;
     unsigned short Build;
     unsigned short Qfe;
 } port_xbox_krnl_version;
+#ifdef PORT_XBOX
+port_xbox_krnl_version port_halo3_krnl_version = { 2, 0, 0x17f2, 0 };
+#else
 port_xbox_krnl_version XboxKrnlVersion = { 2, 0, 0x17f2, 0 };
+#endif
 
 // ---- cache-line copies ----
 //

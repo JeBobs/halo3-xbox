@@ -93,9 +93,6 @@ int halo3_shell_main(void)
 /* ---- Standalone smoke stubs for halo3_runtime / halo3_sdk / halo3_game hooks ----
  * Only linked in the standalone smoke XBE (never in the full game link). */
 #define SMOKE_ZERO(fn) int fn(void) { return 0; }
-SMOKE_ZERO(dlmalloc_footprint)
-SMOKE_ZERO(dlmalloc_trim)
-SMOKE_ZERO(dlmallopt)
 SMOKE_ZERO(live_host_delete_file)
 SMOKE_ZERO(network_memory_initialize)
 SMOKE_ZERO(network_memory_shared_initialize)

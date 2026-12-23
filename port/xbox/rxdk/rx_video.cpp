@@ -15,6 +15,8 @@
 extern "C" {
 
 enum {
+    VIDEO_BASE_ADDR = 0xFD000000UL,
+    AV_OPTION_BLANK_SCREEN = 9,
     AV_OPTION_WIDESCREEN = 19,
     WIDESCREEN_LOGICAL_WIDTH = 854,
 };
@@ -70,7 +72,7 @@ void nx_video_apply_widescreen(void)
     if (!g_configured)
         nx_video_configure();
     if (g_widescreen)
-        AvSendTVEncoderOption((PVOID)0xFD680000UL, AV_OPTION_WIDESCREEN, TRUE, NULL);
+        AvSendTVEncoderOption((PVOID)VIDEO_BASE_ADDR, AV_OPTION_WIDESCREEN, TRUE, NULL);
 }
 
 int nx_video_widescreen(void)
@@ -170,6 +172,34 @@ int XVideoSetMode(int width, int height, int bpp, int refresh)
     g_mode.height = height;
     g_mode.bpp = bpp;
     g_mode.refresh = refresh;
+
+    DWORD avpack = XGetAVPack();
+    DWORD standard = XGetVideoStandard();
+    DWORD flags = XGetVideoFlags();
+    ULONG av_mode = 0x04010101UL; /* 640x480i NTSC-M */
+    if (avpack == XC_AV_PACK_HDTV && standard != XC_VIDEO_STANDARD_PAL_I &&
+        (flags & XC_VIDEO_FLAGS_HDTV_480p))
+    {
+        av_mode = 0x88070701UL; /* 640x480p NTSC */
+    }
+    else if (standard == XC_VIDEO_STANDARD_PAL_I)
+    {
+        av_mode = (flags & XC_VIDEO_FLAGS_PAL_60Hz) ? 0x04010103UL : 0x04020203UL;
+    }
+    else if (standard == XC_VIDEO_STANDARD_NTSC_J)
+    {
+        av_mode = 0x04010102UL;
+    }
+
+    ULONG phys = (ULONG)MmGetPhysicalAddress(g_boot_fb);
+    NTSTATUS st = AvSetDisplayMode((PVOID)VIDEO_BASE_ADDR, 0, av_mode,
+        0x1E /* D3DFMT_LIN_X8R8G8B8 */, (ULONG)width * 4UL, phys);
+    if (!NT_SUCCESS(st) && av_mode != 0x04010101UL)
+    {
+        AvSetDisplayMode((PVOID)VIDEO_BASE_ADDR, 0, 0x04010101UL,
+            0x1E /* D3DFMT_LIN_X8R8G8B8 */, (ULONG)width * 4UL, phys);
+    }
+    AvSendTVEncoderOption((PVOID)VIDEO_BASE_ADDR, AV_OPTION_BLANK_SCREEN, FALSE, NULL);
     AvSetSavedDataAddress(g_boot_fb);
     return 1;
 }

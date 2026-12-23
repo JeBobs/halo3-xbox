@@ -132,19 +132,7 @@ DWORD  cdecl_WaitForSingleObjectEx(HANDLE h, DWORD ms, BOOL alert) CDECL_THUNK(W
 DWORD  cdecl_WaitForSingleObjectEx(HANDLE h, DWORD ms, BOOL alert) { return WaitForSingleObjectEx(h, ms, alert); }
 
 /* ---- MSVC 2005+ safe CRT / C99 helpers missing from XDK 5849 libcmt.lib ---- */
-int crt_snprintf_game(char *buf, size_t count, const char *fmt, ...) CDECL_THUNK(snprintf);
-int crt_snprintf_game(char *buf, size_t count, const char *fmt, ...)
-{
-    if (!buf || count == 0)
-        return 0;
-    va_list args;
-    va_start(args, fmt);
-    int len = _vsnprintf(buf, count - 1, fmt, args);
-    va_end(args);
-    buf[count - 1] = '\0';
-    return len < 0 ? (int)(count - 1) : len;
-}
-
+/* (snprintf/vsnprintf are provided non-inline by rx_platform.cpp for both game and smoke builds.) */
 int crt_vsprintf_s_game(char *buf, size_t size, const char *fmt, va_list args) CDECL_THUNK(vsprintf_s);
 int crt_vsprintf_s_game(char *buf, size_t size, const char *fmt, va_list args)
 {
