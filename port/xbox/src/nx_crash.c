@@ -533,6 +533,7 @@ static void sse_fixup_self_test(void)
 	unsigned char loaded[16], stored[16], expected_product[16];
 	unsigned char *misaligned = bytes + 4;
 	const char *setting = port_xbox_getenv("HALO3_XBOX_SSE_FIXUP");
+	const char *selftest = port_xbox_getenv("HALO3_XBOX_SSE_SELFTEST");
 	char text[200];
 	long count;
 
@@ -540,6 +541,12 @@ static void sse_fixup_self_test(void)
 	{
 		sse_fixup_state = -1;
 		nx_print("halo3-xbox: SSE fix-up: off (HALO3_XBOX_SSE_FIXUP=0): a misaligned access is reported as a crash\n");
+		return;
+	}
+	if (!selftest || selftest[0] != '1')
+	{
+		sse_fixup_state = 1;
+		nx_print("halo3-xbox: SSE fix-up: on (boot self-test skipped; set HALO3_XBOX_SSE_SELFTEST=1 to verify)\n");
 		return;
 	}
 	memcpy(misaligned, values, sizeof(values));
@@ -689,6 +696,8 @@ static int __cdecl exception_handler(EXCEPTION_RECORD *record, void *frame, CONT
 		values[0], values[1], values[2], values[3], values[4]);
 	nx_print(text);
 	nx_print("halo3-xbox: holding this thread; reset the console\n");
+	nx_log_write_crash_dump(text);
+	nx_log_flush();
 	/* (the text may have run over the squares) */
 	nx_mark_fault(0, values, 6);
 	reporting_thread = 0;
@@ -740,6 +749,8 @@ void _xbox_assert(const char *expression, const char *file, const char *function
 	}
 	nx_report_memory("at the assertion");
 	nx_print("halo3-xbox: holding this thread; reset the console\n");
+	nx_log_write_crash_dump(text);
+	nx_log_flush();
 	for (;;)
 		Sleep(1000);
 }
@@ -810,6 +821,7 @@ static void NTAPI shutdown_notification(PHAL_SHUTDOWN_REGISTRATION registration)
 		nx_gpu_show_console();
 	}
 	nx_print("halo3-xbox: holding 20 seconds before the console restarts\n");
+	nx_log_flush();
 	Sleep(20000);
 }
 
@@ -974,6 +986,7 @@ static void watchdog_report(unsigned long quiet_seconds, unsigned long calls)
 	}
 	strcat(text, found ? "\n" : " nothing of the executable's\n");
 	nx_print(text);
+	nx_log_flush();
 }
 
 static unsigned long __stdcall watchdog_thread(void *parameter)
@@ -1072,21 +1085,28 @@ static void early_start(void)
 	find_code_range();
 	register_shutdown_notification();
 	nx_startup();
+	/* start the watchdog before any risky self-test, GPU init, or static constructor */
+	watchdog_start();
+	nx_log_breadcrumb("sse_fixup init");
 	/* (after the settings: nx_startup reads them) */
 	sse_fixup_self_test();
-	/* the NV2A's first frames, before anything of the game's runs, and the
-	renderer's own test screen (nx_gpu_test.c) */
+	nx_log_breadcrumb("renderer configure");
+	nx_renderer_configure();
+	nx_log_breadcrumb("gpu/renderer selftests");
+	/* the NV2A's first frames and the renderer's test screen (both off by default) */
 	nx_gpu_selftest();
 	nx_renderer_selftest();
 	/* (the tests showed the console from this thread; the game draws from its render thread) */
-	nx_gpu_release_console();
-	watchdog_start();
+	if (nx_gpu_started())
+		nx_gpu_release_console();
+	nx_log_breadcrumb("profiler & stall watch");
 	nx_profile_code_range(code_begin, code_end);
 	xbox_stall_start(code_begin, code_end);
 	nx_profile_start();
+	nx_log_breadcrumb("static constructors");
 	run_constructors();
 	nx_mark(NX_MARK_CONSTRUCTORS);
-	nx_print("halo3-xbox: entering the game\n");
+	nx_log_breadcrumb("entering main");
 	POP_EXCEPTION_FRAME(frame);
 	/* (not back to nxdk's loop, which would run the constructors again) */
 	exit(main(0, NULL));
@@ -1106,6 +1126,8 @@ int main(int argc, char **argv)
 	register_shutdown_notification();
 	PUSH_EXCEPTION_FRAME(frame);
 	nx_mark(NX_MARK_MAIN);
+	nx_log_breadcrumb("entering halo3_shell_main");
+	nx_log_set_boot_mode(0);
 	result = halo3_shell_main();
 	POP_EXCEPTION_FRAME(frame);
 	return result;

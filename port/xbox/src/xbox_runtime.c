@@ -27,7 +27,7 @@ port_config_init loads through setenv.
 
 /* ---------- settings */
 
-#define SETTING_COUNT 96
+#define SETTING_COUNT 128
 #define SETTING_NAME 48
 #define SETTING_VALUE 208
 
@@ -85,11 +85,24 @@ static const char *const console_defaults[][2] =
 	{ "HALO3_XBOX_STALL_PHYSICS", "0" },
 	{ "HALO3_FPS", "30" },
 	{ "HALO3_INTERPOLATE", "0" },
-	/* the start-up's tests (nx_gpu_test.c): the colour bars are off now that
-	the renderer's own test screen covers the same ground; that one runs
-	three seconds at every start until the game's own picture is trusted */
+	/* the start-up's tests (nx_gpu_test.c): off by default so boots go straight
+	to the game without exercising untested GPU/SEH/file paths. Enable via
+	halo3-xbox.txt or halo3.ini when diagnosing a console. */
 	{ "HALO3_XBOX_GPU_TEST", "0" },
-	{ "HALO3_XBOX_RENDER_TEST", "1" },
+	{ "HALO3_XBOX_RENDER_TEST", "0" },
+	{ "HALO3_XBOX_FILE_SELFTEST", "0" },
+	{ "HALO3_XBOX_SSE_SELFTEST", "0" },
+	{ "HALO3_XBOX_POOL_PAUSE", "0" },
+	{ "HALO3_XBOX_MEM_PROBE", "1" },
+	{ "HALO3_XBOX_NETWORK", "1" },
+	/* persistent HDD log file ("auto": T:\halo3.log with Z:\halo3.log fallback,
+	rotated to *.prev.log; "0": disabled) and optional UDP log target override */
+	{ "HALO3_XBOX_LOG_FILE", "auto" },
+	{ "HALO3_XBOX_LOG_HOST", "" },
+	{ "HALO3_XBOX_LOG_PORT", "9999" },
+	/* 1: force a full cache write-back (wbinvd) at the start of every frame;
+	0: write back only after CPU writes to GPU-visible memory (default) */
+	{ "HALO3_XBOX_FRAME_WBINVD", "0" },
 	/* the game's picture: "auto" is the dashboard's (xbox_game_resolution): 640x480, or 854x480 (16:9, which the
 	renderer squeezes into the same 640x480 frame buffer) when its video settings say widescreen; not the Xbox 360's
 	1152x640. A WxH here is taken as it is. */
@@ -384,6 +397,7 @@ void port_exit(int code)
 
 	snprintf(text, sizeof(text), "halo3-xbox: exit %d\n", code);
 	nx_print(text);
+	nx_log_flush();
 	for (port = 0; port < NX_INPUT_PORTS; port++)
 		nx_input_rumble(port, 0, 0);
 	exit(code);

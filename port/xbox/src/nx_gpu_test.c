@@ -210,6 +210,21 @@ it instead of three (for a test rig's screenshot). */
 
 #include "../render/xr.h"
 
+void nx_renderer_configure(void)
+{
+	static int configured;
+	unsigned long total = 0, available = 0;
+
+	if (configured)
+		return;
+	configured = 1;
+	nx_memory_status(&total, &available);
+	/* (2 MB: with 3D textures capped at 64 texels a side the main menu and its lobbies use under 1 MB of it,
+	and a converted map's textures are drawn where they lie, outside it) */
+	xr_set_texture_cache_bytes(total > 80UL * 1024 * 1024 || xbox_pool_leaves_low_memory() ? 2UL * 1024 * 1024 :
+		512UL * 1024);
+}
+
 void nx_renderer_selftest(void)
 {
 	const char *setting = port_xbox_getenv("HALO3_XBOX_RENDER_TEST");
@@ -217,7 +232,8 @@ void nx_renderer_selftest(void)
 	char text[160];
 	int frame, FRAMES = 180;
 
-	if (setting && setting[0] == '0')
+	nx_renderer_configure();
+	if (!setting || setting[0] == '0')
 		return;
 	if (setting)
 	{
@@ -228,22 +244,7 @@ void nx_renderer_selftest(void)
 		if (seconds > 1)
 			FRAMES = seconds * 60;
 	}
-	nx_print("halo3-xbox: renderer test: three seconds of the renderer's test screen\n");
-	/* the renderer's texture cache, which the game's textures then share:
-	4 MB where the console has 128 MB (the pool is its upper half and the
-	lower is free, less what the pool takes of it for the retail menu's
-	resources), whether or not the kernel counts the upper half; 512 KB
-	on 64 MB until the memory cuts make room (the test screen's own textures
-	take about 60 KB) */
-	{
-		unsigned long total = 0, available = 0;
-
-		nx_memory_status(&total, &available);
-		/* (2 MB: with 3D textures capped at 64 texels a side the main menu and its lobbies use under 1 MB of it,
-		and a converted map's textures are drawn where they lie, outside it) */
-		xr_set_texture_cache_bytes(total > 80UL * 1024 * 1024 || xbox_pool_leaves_low_memory() ? 2UL * 1024 * 1024 :
-			512UL * 1024);
-	}
+	nx_print("halo3-xbox: renderer test: running the renderer's test screen\n");
 	if (!xr_start())
 	{
 		nx_gpu_show_console();
