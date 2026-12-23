@@ -1434,12 +1434,6 @@ void xr_clear(unsigned long flags, unsigned long color, float depth, unsigned lo
 		depth = 0.0f;
 	if (depth > 1.0f)
 		depth = 1.0f;
-	if (viewport->left == 0 && viewport->top == 0 &&
-		viewport->right == (long)core.width && viewport->bottom == (long)core.height)
-	{
-		rx_gpu_clear(flags, color, depth, stencil);
-		return;
-	}
 	fill_depth = rx_gpu_float_z_enabled()
 		? (xr_float_bits(depth) & 0xFFFFFF00UL)
 		: ((unsigned long)(depth * DEPTH_SCALE) << 8);
@@ -1471,6 +1465,15 @@ void xr_clear(unsigned long flags, unsigned long color, float depth, unsigned lo
 		p = xr_push1(p, NV097_CLEAR_SURFACE, flags);
 	}
 	xr_push_end(p);
+	{
+		static int first_clear_logged;
+
+		if (!first_clear_logged)
+		{
+			first_clear_logged = 1;
+			nx_log_breadcrumb("xr_clear: first clear pushed");
+		}
+	}
 }
 
 /* ---------- start */
@@ -1580,6 +1583,8 @@ void xr_frame_begin(void)
 {
 	if (core.in_frame || !xr_start())
 		return;
+	if (core.frames == 0)
+		nx_log_breadcrumb("xr_frame_begin: calling write_back_caches/push_target");
 	/* write back CPU caches only when dirty (newly paged resources, glyph
 	cache updates, or texture/vertex writes), or every frame if forced via
 	HALO3_XBOX_FRAME_WBINVD=1 */
@@ -1625,6 +1630,8 @@ void xr_frame_begin(void)
 	/* (sent at every frame's start, whatever was sent before: nothing else need have left the window clip as it was) */
 	core.scissor_known = 0;
 	xr_reset_scissor();
+	if (core.frames == 0)
+		nx_log_breadcrumb("xr_frame_begin: target and scissor pushed");
 }
 
 void xr_frame_end(void)
@@ -1634,6 +1641,8 @@ void xr_frame_end(void)
 	if (!core.in_frame)
 		return;
 	core.in_frame = 0;
+	if (core.frames == 0)
+		nx_log_breadcrumb("xr_frame_end: pushing fence and calling D3DDevice_Swap");
 	if (core.rx_fence_active)
 	{
 		/* the frame's fence; and the GPU has drawn the frame before this

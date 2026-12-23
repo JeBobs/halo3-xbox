@@ -213,6 +213,9 @@ void rx_video_release_boot_fb(void)
 {
     if (g_boot_fb)
     {
+        AvSendTVEncoderOption((PVOID)VIDEO_BASE_ADDR, AV_OPTION_BLANK_SCREEN, TRUE, NULL);
+        if (AvGetSavedDataAddress() == g_boot_fb)
+            AvSetSavedDataAddress(NULL);
         MmFreeContiguousMemory(g_boot_fb);
         g_boot_fb = NULL;
         g_boot_fb_bytes = 0;

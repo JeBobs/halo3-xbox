@@ -132,7 +132,7 @@ static void open_push_chunk(unsigned long min_dwords)
     if (want < RX_DEFAULT_PUSH_CHUNK)
         want = RX_DEFAULT_PUSH_CHUNK;
     ULONGLONG t0 = KeQueryPerformanceCounter();
-    DWORD *ptr = D3DDevice_BeginPush(want);
+    DWORD *ptr = D3DDevice_BeginStateBig(want);
     ULONGLONG elapsed = KeQueryPerformanceCounter() - t0;
     if (elapsed > 2000)
         note_wait(elapsed);
@@ -267,6 +267,15 @@ int nx_gpu_start(unsigned long push_buffer_size)
     D3DDevice_SetVerticalBlankCallback(on_vblank);
     D3DDevice_SetSwapCallback(on_swap);
 
+    /* Flush D3D8's initial lazy state once, then clear dirty flags so raw NV2A
+       pushbuffer chunks using BeginStateBig do not get clobbered. */
+    {
+        DWORD *init_p = D3DDevice_BeginPush(1);
+        if (init_p)
+            D3DDevice_EndPush(init_p);
+        D3D__DirtyFlags = 0;
+    }
+
     g_memory_top = xbox_gpu_memory_top();
     if (nx_high_memory_placed() && nx_physical_top() - 0x5000 > g_memory_top)
         g_memory_top = nx_physical_top() - 0x5000;
@@ -287,6 +296,7 @@ int nx_gpu_start(unsigned long push_buffer_size)
         nx_log_breadcrumb(crumb);
     }
     nx_video_apply_widescreen();
+    AvSendTVEncoderOption((PVOID)0xFD000000UL, 9, FALSE, NULL);
     nx_print_screen_hidden();
     g_console_visible = 0;
     g_started = 1;
@@ -535,7 +545,9 @@ int nx_gpu_finish(void)
     park_unless_console_owner();
     close_active_chunk();
     InterlockedIncrement(&g_frames_pending);
-    g_last_swap_fence = D3DDevice_Swap(D3DSWAP_DEFAULT);
+    (void)D3DDevice_Swap(D3DSWAP_DEFAULT);
+    D3D__DirtyFlags = 0;
+    g_last_swap_fence = D3DDevice_InsertFence();
     refresh_back_buffer_info();
     return 0;
 }
