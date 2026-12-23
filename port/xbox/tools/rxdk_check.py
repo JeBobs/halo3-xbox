@@ -74,6 +74,10 @@ def main() -> int:
     for tool in OPTIONAL_TOOLS:
         found = shutil.which(tool)
         if tool == "cxbe" and not found:
+            imagebld = rxdk_root / "bin" / "imagebld.exe"
+            if imagebld.is_file():
+                check_item("imagebld.exe", True, f"{imagebld} (RXDK PE -> XBE builder)")
+                continue
             # cxbe is often shipped outside PATH (e.g. OXDK/nxdk tools dir).
             print(f"[WARN] {tool}: not on PATH (needed for PE -> XBE conversion)")
             continue

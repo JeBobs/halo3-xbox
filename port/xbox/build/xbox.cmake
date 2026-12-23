@@ -10,24 +10,65 @@
 #                screen; after JackTulli/halo-ce-universal port/xbox) and the renderer (port/xbox/render).
 # The XBE is linked by port/xbox/build/link-xbox.sh.
 
-if(NOT DEFINED ENV{NXDK_DIR})
-  message(FATAL_ERROR "NXDK_DIR is not set: build inside localhost/halo3-xbox-build (port/xbox/container)")
-endif()
-set(HALO3_NXDK "$ENV{NXDK_DIR}")
 set(HALO3_XBOX "${HALO3_PORT}/xbox")
-message(STATUS "halo3: Xbox build over nxdk at ${HALO3_NXDK}")
+if(NOT DEFINED HALO3_XBOX_SDK)
+  if(DEFINED ENV{RXDK_LIBS} AND NOT DEFINED ENV{NXDK_DIR})
+    set(HALO3_XBOX_SDK rxdk CACHE STRING "Original Xbox SDK backend: rxdk or nxdk")
+  else()
+    set(HALO3_XBOX_SDK nxdk CACHE STRING "Original Xbox SDK backend: rxdk or nxdk")
+  endif()
+endif()
 
-# What nxdk's compiler wrapper (bin/nxdk-cc) gives every unit, less -fno-builtin and -nostdlib (the link decides the
-# libraries): its C library (PDCLib), its Win32 subset, its MSVC runtime pieces and the kernel's declarations.
-set(halo3_nxdk_includes
-    "${HALO3_NXDK}/lib"
-    "${HALO3_NXDK}/lib/xboxrt/libc_extensions"
-    "${HALO3_NXDK}/lib/pdclib/platform/xbox/include"
-    "${HALO3_NXDK}/lib/winapi"
-    "${HALO3_NXDK}/lib/xboxrt/vcruntime")
-set(halo3_nxdk_system_includes "${HALO3_NXDK}/lib/pdclib/include")
-set(halo3_nxdk_defines NXDK __STDC__=1)
-set(halo3_nxdk_flags -ffreestanding -U__STDC_NO_THREADS__ -fno-exceptions -Wno-builtin-macro-redefined)
+if(HALO3_XBOX_SDK STREQUAL "rxdk")
+  if(DEFINED ENV{RXDK_LIBS})
+    file(TO_CMAKE_PATH "$ENV{RXDK_LIBS}" HALO3_RXDK_DIR)
+  else()
+    set(HALO3_RXDK_DIR "C:/Program Files (x86)/RXDK/xbox")
+  endif()
+  string(REGEX REPLACE "/+$" "" HALO3_RXDK_DIR "${HALO3_RXDK_DIR}")
+  if(NOT EXISTS "${HALO3_RXDK_DIR}/lib/xboxkrnl.lib")
+    message(FATAL_ERROR "RXDK not found at ${HALO3_RXDK_DIR}: set RXDK_LIBS")
+  endif()
+  message(STATUS "halo3: Xbox build over RXDK at ${HALO3_RXDK_DIR}")
+  set(halo3_backend_includes
+      "${HALO3_XBOX}/rxdk/include"
+      "${HALO3_RXDK_DIR}/include")
+  set(halo3_backend_system_includes)
+  set(halo3_backend_defines _XBOX XBOX _X86_ WIN32_LEAN_AND_MEAN _NTOS_ _MT NDEBUG HALO3_RXDK=1)
+  set(halo3_backend_flags
+      -U_DLL
+      -fms-extensions -fms-compatibility -fms-compatibility-version=13.10
+      -fno-exceptions -Wno-builtin-macro-redefined
+      -Wno-microsoft-include -Wno-pragma-pack -Wno-ignored-pragmas
+      -Wno-deprecated-declarations -Wno-writable-strings
+      -Wno-microsoft-cast -Wno-unknown-pragmas -Wno-extra-tokens
+      -Wno-nonportable-include-path -Wno-typedef-redefinition
+      -Wno-comment -Wno-ignored-pragma-intrinsic
+      -Wno-missing-prototype-for-cc -Wno-incompatible-library-redeclaration
+      "SHELL:-include rxdk_compat.h")
+else()
+  if(NOT DEFINED ENV{NXDK_DIR})
+    message(FATAL_ERROR "NXDK_DIR is not set: build inside localhost/halo3-xbox-build (port/xbox/container)")
+  endif()
+  set(HALO3_NXDK "$ENV{NXDK_DIR}")
+  message(STATUS "halo3: Xbox build over nxdk at ${HALO3_NXDK}")
+
+  # What nxdk's compiler wrapper (bin/nxdk-cc) gives every unit, less -fno-builtin and -nostdlib (the link decides the
+  # libraries): its C library (PDCLib), its Win32 subset, its MSVC runtime pieces and the kernel's declarations.
+  set(halo3_backend_includes
+      "${HALO3_NXDK}/lib"
+      "${HALO3_NXDK}/lib/xboxrt/libc_extensions"
+      "${HALO3_NXDK}/lib/pdclib/platform/xbox/include"
+      "${HALO3_NXDK}/lib/winapi"
+      "${HALO3_NXDK}/lib/xboxrt/vcruntime")
+  set(halo3_backend_system_includes "${HALO3_NXDK}/lib/pdclib/include")
+  set(halo3_backend_defines NXDK __STDC__=1)
+  set(halo3_backend_flags -ffreestanding -U__STDC_NO_THREADS__ -fno-exceptions -Wno-builtin-macro-redefined)
+endif()
+set(halo3_nxdk_includes ${halo3_backend_includes})
+set(halo3_nxdk_system_includes ${halo3_backend_system_includes})
+set(halo3_nxdk_defines ${halo3_backend_defines})
+set(halo3_nxdk_flags ${halo3_backend_flags})
 
 # The Win32 calls that take a path (the game names the 360's drives: game:\, cache:, ...), the reads and writes
 # (completion ports and the map header hooks), and getenv (nxdk's C library has no environment) reach the console
@@ -138,24 +179,37 @@ message(STATUS "halo3: Xbox SDK implementations: ${halo3_sdk_count} files")
 target_compile_definitions(halo3_data PRIVATE PORT_XBOX=1)
 
 # --- halo3_xbox: the console layer ----------------------------------------------------------------------------------
-# port/xbox/src: plain C over nxdk's headers (nx.h is its interface: memory, files, threads, the GPU push buffer,
-# video modes, controllers, sound, network, the crash screen, the CRT's printf), after halo-ce-universal's port/xbox.
-# d3d8_nv2a.c is that port's Direct3D 8 device, kept as the renderer's reference until port/xbox/render takes over.
+# port/xbox/src: plain C over nxdk's or RXDK's headers (nx.h is its interface: memory, files, threads, the GPU push
+# buffer, video modes, controllers, sound, network, the crash screen).
 file(GLOB halo3_xbox_sources CONFIGURE_DEPENDS "${HALO3_XBOX}/src/*.c")
 list(FILTER halo3_xbox_sources EXCLUDE REGEX "/d3d8_nv2a\\.c$")
+if(HALO3_XBOX_SDK STREQUAL "rxdk")
+  # Exclude NXDK-only backends replaced by port/xbox/rxdk/*.cpp and RXDK libcmt.lib.
+  list(FILTER halo3_xbox_sources EXCLUDE REGEX
+       "/(nx_gpu|nx_video|nx_input|nx_audio|nx_apu|nx_net|nx_lan|nx_live|nx_stdlib|crt_printf|xbox_wide)\\.c$")
+  file(GLOB halo3_xbox_rxdk_sources CONFIGURE_DEPENDS "${HALO3_XBOX}/rxdk/*.cpp")
+  list(FILTER halo3_xbox_rxdk_sources EXCLUDE REGEX "/rx_smoke_main\\.cpp$")
+  set_source_files_properties(${halo3_xbox_rxdk_sources} PROPERTIES COMPILE_OPTIONS
+      "-std=c++17;-fno-rtti;-fno-threadsafe-statics;-fno-sized-deallocation;-Wno-dynamic-exception-spec")
+  list(APPEND halo3_xbox_sources ${halo3_xbox_rxdk_sources})
+endif()
 # port/xbox/render: the console's renderer (xr.h; port/xbox/render/README.md), plain C over nx.h as well
 file(GLOB halo3_xbox_render_sources CONFIGURE_DEPENDS "${HALO3_XBOX}/render/*.c")
 add_library(halo3_xbox OBJECT ${halo3_xbox_sources} ${halo3_xbox_render_sources})
 # (h3_fps.py) the renderer's files with the compiler's own memcpy, memset and memcmp (small copies and compares of
 # its state caches inline); not port/xbox/src, whose nx_string.c is the memcpy itself
 set_source_files_properties(${halo3_xbox_render_sources} PROPERTIES COMPILE_OPTIONS "-fbuiltin")
-target_compile_definitions(halo3_xbox PRIVATE ${halo3_nxdk_defines} PORT_XBOX=1
-                           "USBH_USE_EXTERNAL_CONFIG=\"usbh_config_xbox.h\"")
-# The image's lwIP was built with these options (container/Containerfile); several change its structures (the
-# loopback fields and client data of struct netif, the socket table that sizes fd_set), so the files that include
-# its headers are compiled with the same ones.
-file(STRINGS "${HALO3_XBOX}/container/nxdk-patches/lwip-options.txt" halo3_lwip_options_text)
-separate_arguments(halo3_lwip_options UNIX_COMMAND "${halo3_lwip_options_text}")
+target_compile_definitions(halo3_xbox PRIVATE ${halo3_nxdk_defines} PORT_XBOX=1)
+if(NOT HALO3_XBOX_SDK STREQUAL "rxdk")
+  target_compile_definitions(halo3_xbox PRIVATE "USBH_USE_EXTERNAL_CONFIG=\"usbh_config_xbox.h\"")
+  # The image's lwIP was built with these options (container/Containerfile); several change its structures (the
+  # loopback fields and client data of struct netif, the socket table that sizes fd_set), so the files that include
+  # its headers are compiled with the same ones.
+  file(STRINGS "${HALO3_XBOX}/container/nxdk-patches/lwip-options.txt" halo3_lwip_options_text)
+  separate_arguments(halo3_lwip_options UNIX_COMMAND "${halo3_lwip_options_text}")
+else()
+  set(halo3_lwip_options)
+endif()
 # -mno-implicit-float: no SSE register behind the code's back (structure copies, zeroed locals). Some of this runs
 # from interrupts and deferred calls (controllers, sound, the copy routines nxdk's drivers call), where the
 # kernel has not saved the interrupted thread's floating-point state.
@@ -167,11 +221,16 @@ option(HALO3_XBOX_CONTROL "Build the start-up control: the executable prints hel
 if(HALO3_XBOX_CONTROL)
   target_compile_definitions(halo3_xbox PRIVATE NX_CONTROL_HELLO=1)
 endif()
-target_include_directories(halo3_xbox PRIVATE "${HALO3_XBOX}/src" "${HALO3_XBOX}/include" ${halo3_nxdk_includes}
-                           "${HALO3_NXDK}/lib/net/lwip/src/include" "${HALO3_NXDK}/lib/net/nforceif/include"
-                           "${HALO3_NXDK}/lib/usb/libusbohci/inc" "${HALO3_NXDK}/lib/usb/libusbohci_xbox/"
-                           "${HALO3_XBOX}/third_party/bearssl/inc")
-target_include_directories(halo3_xbox SYSTEM PRIVATE ${halo3_nxdk_system_includes})
+if(HALO3_XBOX_SDK STREQUAL "rxdk")
+  target_include_directories(halo3_xbox PRIVATE "${HALO3_XBOX}/rxdk" "${HALO3_XBOX}/src" "${HALO3_XBOX}/include"
+                             ${halo3_nxdk_includes} "${HALO3_XBOX}/third_party/bearssl/inc")
+else()
+  target_include_directories(halo3_xbox PRIVATE "${HALO3_XBOX}/src" "${HALO3_XBOX}/include" ${halo3_nxdk_includes}
+                             "${HALO3_NXDK}/lib/net/lwip/src/include" "${HALO3_NXDK}/lib/net/nforceif/include"
+                             "${HALO3_NXDK}/lib/usb/libusbohci/inc" "${HALO3_NXDK}/lib/usb/libusbohci_xbox/"
+                             "${HALO3_XBOX}/third_party/bearssl/inc")
+  target_include_directories(halo3_xbox SYSTEM PRIVATE ${halo3_nxdk_system_includes})
+endif()
 
 # --- halo3_bearssl: TLS for the console's HTTPS (port/xbox/src/nx_tls.c; port/xbox/third_party/bearssl/README.md) ---
 # For the Pentium III over nxdk's C library: none of BearSSL's x86 extensions or system services (nx_tls.c gives it
@@ -191,5 +250,8 @@ target_compile_options(halo3_bearssl PRIVATE ${halo3_nxdk_flags} -mno-implicit-f
 target_include_directories(halo3_bearssl PRIVATE "${HALO3_XBOX}/third_party/bearssl/inc"
                            "${HALO3_XBOX}/third_party/bearssl/src" ${halo3_nxdk_includes})
 target_include_directories(halo3_bearssl SYSTEM PRIVATE ${halo3_nxdk_system_includes})
+if(HALO3_XBOX_SDK STREQUAL "rxdk")
+  set_target_properties(halo3_xbox halo3_bearssl halo3_runtime PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
+endif()
 # (built with the console layer, so the scripts that build "halo3_xbox" build it too)
 target_sources(halo3_xbox PRIVATE $<TARGET_OBJECTS:halo3_bearssl>)
