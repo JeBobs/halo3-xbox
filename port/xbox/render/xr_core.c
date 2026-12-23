@@ -1512,8 +1512,12 @@ int xr_start(void)
 	}
 	/* the frames on the display, whatever showed the text console since
 	the GPU started */
+#ifdef HALO3_RXDK
+	nx_gpu_show_frames();
+#else
 	pb_show_front_screen();
 	nx_print_screen_hidden();
+#endif
 	/* Textures and vertices through the console layer's window on all of
 	memory rather than pbkit's own, which end at 64 MB: on a machine with
 	more, the game's pool is above that, and its vertex buffers are read

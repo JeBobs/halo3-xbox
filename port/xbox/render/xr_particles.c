@@ -43,9 +43,17 @@ fade against the depth buffer, distortion, collisions of GPU particles.
 #define SAMPLES XR_GAME_PARTICLE_SAMPLES
 
 /* a console of 64 MB (port/xbox/src/nx_kernel.c, where the tree has it) */
+#ifdef HALO3_RXDK
+extern int xbox_memory_small(void);
+#else
 extern int xbox_memory_small(void) __attribute__((weak));
+#endif
 /* the count of maps loaded (port/xbox/src/nx_pager.c) */
+#ifdef HALO3_RXDK
+extern unsigned long xbox_map_generation(void);
+#else
 extern unsigned long xbox_map_generation(void) __attribute__((weak));
+#endif
 
 struct particle
 {

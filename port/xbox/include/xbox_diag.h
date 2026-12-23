@@ -30,4 +30,8 @@ void nx_log_breadcrumb(const char *stage);
 (fallback Z:\crash_dump.txt). Safe only at PASSIVE_LEVEL. */
 void nx_log_write_crash_dump(const char *summary);
 
+/* Copy up to max_bytes of the trailing ring-buffer log into dst (oldest first,
+NUL-terminated when max_bytes > 0). Returns number of bytes written (excluding NUL). */
+unsigned long nx_log_ring_snapshot(char *dst, unsigned long max_bytes);
+
 #endif

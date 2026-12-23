@@ -10,6 +10,10 @@ nxdk's headers.
 #ifndef __HALO_XBOX_NX_H
 #define __HALO_XBOX_NX_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* the video mode, the pool, the drives (U:, T:, Z:), the log and the
 settings; once. nx_startup_screen is its first part alone (the video mode,
 the screen console and the log's ring) */
@@ -441,5 +445,9 @@ void *nx_framebuffer(void);
 void nx_wait_for_vblank(void);
 /* a pseudo-random word, seeded from the clock */
 unsigned long nx_random(void);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

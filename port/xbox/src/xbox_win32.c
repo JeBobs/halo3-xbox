@@ -635,6 +635,7 @@ pointer is in the running thread's stack and stays above its limit, which is wha
 in registers; anything else (a fiber's stack, an overflow, a size under 16, whose saved registers would lie below the
 new stack pointer) takes nxdk's own way through the check. KTHREAD's StackBase and StackLimit are at 0x1c and 0x20. */
 _Static_assert(offsetof(KTHREAD, StackBase) == 0x1c && offsetof(KTHREAD, StackLimit) == 0x20, "KTHREAD's stack bounds moved");
+#ifndef HALO3_RXDK
 __attribute__((naked)) void _chkstk(void)
 {
 	__asm__ __volatile__(
@@ -678,6 +679,7 @@ __attribute__((naked)) void _chkstk(void)
 		"subl %esp, %eax\n\t"
 		"ret\n\t");
 }
+#endif /* HALO3_RXDK */
 
 /* saves the kept registers and the stack pointer to *save, loads target's */
 __attribute__((naked)) static void fiber_switch(void **save, void *target)

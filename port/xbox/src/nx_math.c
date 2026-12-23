@@ -37,6 +37,7 @@ long long llrint(double value) { return round_to_long_long(value); }
 long long llrintf(float value) { return round_to_long_long(value); }
 long long llrintl(long double value) { return round_to_long_long((double)value); }
 
+#ifndef HALO3_RXDK
 /* (fast78) floor, floorf and floorl, in place of PDCLib's floor.obj (which these names keep the linker from pulling
 in): that one saved the x87 control word, loaded one that rounds down, ran FRNDINT and loaded the old word again,
 about 65 cycles on the Pentium III (two FLDCWs and FRNDINT's 30) and 0.4% of the main thread. Here: the same
@@ -269,3 +270,4 @@ long double lgammal(long double value) { return lgamma((double)value); }
 double tgamma(double value) { return exp(lgamma(value)); }
 float tgammaf(float value) { return (float)tgamma(value); }
 long double tgammal(long double value) { return tgamma((double)value); }
+#endif /* HALO3_RXDK */

@@ -20,6 +20,9 @@ clears it again there.
 
 #include <stddef.h>
 #include <stdint.h>
+#ifdef HALO3_RXDK
+#include <string.h>
+#endif
 
 typedef uint32_t __attribute__((__may_alias__, __aligned__(1))) unaligned_word;
 
@@ -127,6 +130,7 @@ static inline __attribute__((always_inline)) void copy_apart(void *to, const voi
 fastest for large blocks (nx_copy_pages) */
 static int large_by_string;
 
+#ifndef HALO3_RXDK
 void *memcpy(void *destination, const void *source, size_t size)
 {
 	void *to = destination;
@@ -204,6 +208,7 @@ void *memcpy(void *destination, const void *source, size_t size)
 	__asm__ __volatile__("rep movsb" : "+D"(to), "+S"(from), "+c"(size) : : "memory");
 	return destination;
 }
+#endif /* HALO3_RXDK */
 
 /* (build 94) Whole pages (nx_kernel.c, xbox_mirror_copy: some hundreds of
 kilobytes a frame, several times the second-level cache), both 16-byte
@@ -316,6 +321,7 @@ void nx_copy_pages(void *destination, const void *source, unsigned long size)
 	}
 }
 
+#ifndef HALO3_RXDK
 void *memmove(void *destination, const void *source, size_t size)
 {
 	unsigned char *to = destination;
@@ -564,3 +570,4 @@ void qsort(void *base, size_t nmemb, size_t size, int (*compar)(const void *, co
 		}
 	}
 }
+#endif /* HALO3_RXDK */

@@ -95,6 +95,9 @@ static const char *const console_defaults[][2] =
 	{ "HALO3_XBOX_POOL_PAUSE", "0" },
 	{ "HALO3_XBOX_MEM_PROBE", "1" },
 	{ "HALO3_XBOX_NETWORK", "1" },
+	{ "HALO3_XBOX_REMOTE", "1" },
+	{ "HALO3_XBOX_FLOAT_Z", "0" },
+	{ "HALO3_XBOX_LOW_GPU_POOL", "1" },
 	/* persistent HDD log file ("auto": T:\halo3.log with Z:\halo3.log fallback,
 	rotated to *.prev.log; "0": disabled) and optional UDP log target override */
 	{ "HALO3_XBOX_LOG_FILE", "auto" },

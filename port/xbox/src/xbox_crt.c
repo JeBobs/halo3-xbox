@@ -31,6 +31,7 @@ int port_xbox_vsprintf(char *buffer, const char *format, va_list arguments);
 
 /* ---------- MSVC's printf names */
 
+#ifndef HALO3_RXDK
 /* _vsnprintf: -1 when the text does not fit, and then no terminator */
 int crt_vsnprintf(char *buffer, size_t count, const char *format, va_list arguments) GAME_NAME(_vsnprintf);
 int crt_vsnprintf(char *buffer, size_t count, const char *format, va_list arguments)
@@ -88,6 +89,25 @@ static int crt_vsprintf(char *buffer, const char *format, va_list arguments)
 {
 	return port_xbox_vsprintf(buffer, format, arguments);
 }
+#else
+static int crt_sprintf_s(char *buffer, size_t size, const char *format, ...)
+{
+	va_list arguments;
+	int length;
+
+	if (!buffer || !size)
+		return -1;
+	va_start(arguments, format);
+	length = vsnprintf(buffer, size, format, arguments);
+	va_end(arguments);
+	return length;
+}
+
+static int crt_vsprintf(char *buffer, const char *format, va_list arguments)
+{
+	return vsprintf(buffer, format, arguments);
+}
+#endif /* HALO3_RXDK */
 
 /* ---------- a wide printf: the conversions the game's text uses (%s and %ls
 wide, %S and %hs narrow, %c and %C, integers, reals); the numbers go through

@@ -12,8 +12,15 @@ headers, never the XDK declarations.
 #include <hal/video.h>
 #include <nxdk/mount.h>
 #include <nxdk/net.h>
+#ifdef HALO3_RXDK
+#include <winsockx.h>
+#define lwip_socket socket
+#define lwip_sendto sendto
+#include "../rxdk/rx_remote.h"
+#else
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -349,6 +356,9 @@ static unsigned long __stdcall log_thread(void *parameter)
 		log_file_drain((++ticks % 20) == 0);
 		if (log_socket >= 0)
 			log_send_pending();
+#ifdef HALO3_RXDK
+		rx_remote_poll();
+#endif
 	}
 	return 0;
 }
@@ -447,6 +457,14 @@ static void log_start(void)
 			KeGetCurrentThread()->StackLimit, KeGetCurrentThread()->StackBase);
 		nx_print(text);
 	}
+#ifdef HALO3_RXDK
+	{
+		const char *remote_setting = port_xbox_getenv("HALO3_XBOX_REMOTE");
+
+		if (!remote_setting || remote_setting[0] != '0')
+			rx_remote_init();
+	}
+#endif
 }
 
 /* ---------- start-up */
@@ -871,6 +889,29 @@ static unsigned long ring_text(char *text)
 	for (index = start; index < used; index++)
 		text[length++] = log_ring[LOG_RING_HEADER + index % size];
 	text[length] = 0;
+	return length;
+}
+
+unsigned long nx_log_ring_snapshot(char *dst, unsigned long max_bytes)
+{
+	const unsigned long size = LOG_RING_BYTES - LOG_RING_HEADER;
+	unsigned long used, start, available, index, length = 0;
+
+	if (!dst || max_bytes == 0)
+		return 0;
+	if (!log_ring)
+	{
+		dst[0] = 0;
+		return 0;
+	}
+	used = *(volatile unsigned long *)(log_ring + 4);
+	available = used > size ? size : used;
+	if (available > max_bytes - 1)
+		available = max_bytes - 1;
+	start = used - available;
+	for (index = start; index < used; index++)
+		dst[length++] = log_ring[LOG_RING_HEADER + index % size];
+	dst[length] = 0;
 	return length;
 }
 
@@ -1505,6 +1546,16 @@ static int reserve_pool_unmanaged(void)
 	void *low_block = NULL;
 	char text[200];
 
+#ifdef HALO3_RXDK
+	/* Under retail RXDK d3d8.lib, DMA contexts stay in low 64 MB by default;
+	keep CPU-only pool in the upper 64 MB so d3d8 can DMA textures/VBs/IBs directly. */
+	{
+		const char *low_gpu = port_xbox_getenv("HALO3_XBOX_LOW_GPU_POOL");
+
+		if (!low_gpu || low_gpu[0] != '0')
+			low = 0;
+	}
+#endif
 	for (; low >= 0x100000UL; low -= 0x100000UL)
 	{
 		low_block = MmAllocateContiguousMemoryEx(low, 0, XBOX_PHYSICAL_HIGHEST, XBOX_POOL_GRANULE, PAGE_READWRITE);

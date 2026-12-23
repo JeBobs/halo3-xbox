@@ -14,6 +14,10 @@ made only of 32-bit members so both sides agree on the layout.
 #ifndef __HALO_LINUX_POSIX_H
 #define __HALO_LINUX_POSIX_H
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 /* 32-bit on both sides of the boundary. The Android port compiles these
 files into its 64-bit host, where long is 64-bit, and calls them from its
 ILP32 guest (port/android/README.md). */
@@ -150,5 +154,9 @@ int posix_discord_write(int handle, const void *buffer, int length);
 or -1 if the connection closed */
 int posix_discord_read(int handle, void *buffer, int length);
 void posix_discord_close(int handle);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
