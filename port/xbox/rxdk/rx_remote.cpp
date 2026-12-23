@@ -6,11 +6,13 @@
  * reboot to dashboard even if the main game thread stalls during boot/play.
  *
  * Protocol (line-oriented \r\n):
- *   PING             -> 200 PONG halo3-xbox rxdk\r\n
+ *   PING             -> OK GAME halo3-xbox rxdk\r\n (Sunder's role word; its launcher says OK LAUNCHER)
+ *   LOAD             -> ERR usage...\r\n (not supported; "usage" is how Sunder's tools tell a game from the launcher)
  *   STATUS | MEM     -> 200 STATUS mem_total=... mem_free=... gpu=... vbl=... calls=... last_call=...\r\n
  *   LOGS             -> 200 LOGS <bytes>\r\n<raw log tail bytes>
  *   SCREENSHOT | SHOT-> 200 BMP <bytes>\r\n<54-byte top-down 24bpp BMP header + BGR pixels>
- *   EXIT             -> 200 BYE\r\n (then flushes log and reboots to dashboard)
+ *   EXIT             -> OK EXITING\r\n (then starts the launcher: nx_exit_to_launcher)
+ *   REBOOT           -> OK REBOOTING\r\n (then flushes log and reboots to dashboard)
  */
 #include <xboxkrnl/xboxkrnl.h>
 
@@ -135,7 +137,7 @@ static void handle_client(SOCKET client)
 
     if (_stricmp(cmd, "PING") == 0)
     {
-        send_line(client, "200 PONG halo3-xbox rxdk\r\n");
+        send_line(client, "OK GAME halo3-xbox rxdk\r\n");
     }
     else if (_stricmp(cmd, "STATUS") == 0 || _stricmp(cmd, "MEM") == 0)
     {
@@ -178,6 +180,8 @@ static void handle_client(SOCKET client)
         {
             unsigned long max_bytes = w * h * 3UL;
             unsigned char *bmp = (unsigned char *)malloc(54UL + max_bytes);
+            if (!bmp)   /* a campaign level leaves some 600 KB: half the size, every second pixel, then */
+                bmp = (unsigned char *)malloc(54UL + (max_bytes /= 4UL));
             if (!bmp)
             {
                 send_line(client, "ERR out of memory\r\n");
@@ -201,9 +205,20 @@ static void handle_client(SOCKET client)
             }
         }
     }
+    else if (_strnicmp(cmd, "LOAD", 4) == 0)
+    {
+        send_line(client, "ERR usage: halo3-xbox has no LOAD\r\n");
+    }
     else if (_stricmp(cmd, "EXIT") == 0)
     {
-        send_line(client, "200 BYE\r\n");
+        send_line(client, "OK EXITING\r\n");
+        closesocket(client);
+        nx_exit_to_launcher();
+        return;
+    }
+    else if (_stricmp(cmd, "REBOOT") == 0)
+    {
+        send_line(client, "OK REBOOTING\r\n");
         closesocket(client);
         nx_log_flush();
         nx_launch_dashboard();

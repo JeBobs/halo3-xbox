@@ -73,25 +73,17 @@ typedef char havok_overflow_pool_fits[(sizeof(c_overflow_pool) <= k_overflow_poo
 s_havok_memory_globals g_havok_memory_globals;
 
 // The original Xbox (port/xbox/override: this file is the game's with what follows, its uses below and
-// xbox_report_havok at its end). The runtime pool is 450 pages of 8 KB inside the executable's zeroed data: 3.6 MB
-// of a console's 64. It takes its small pages from the first up and its large ones from the last down, and stops when
-// the two counts make 450. On a console of 64 MB (xbox_memory_small, port/xbox/src/nx_kernel.c) the pool starts with
-// its last 386 pages counted as taken, so it uses the first 64 only, from both ends as before; the console layer
-// gives the 386 it never touches back to the kernel at start-up (it asks xbox_havok_small_range which they are), and
-// what the game asks of the pool (how full, how much in use) is answered of the pages it may use.
-extern "C" int xbox_memory_small(void);
+// xbox_report_havok at its end). On a console of 64 MB (xbox_memory_small, port/xbox/src/nx_kernel.c) the runtime pool
+// keeps its first 64 pages of 450 and the console layer gives the rest back to the kernel at start-up (it asks
+// xbox_havok_small_range which they are); what the game asks of the pool (how full, how much in use) is answered of the
+// pages it may use, page_limit in the override of havok_runtime_pool_class.h.
 extern "C" void xbox_tags_log(const char *step, unsigned long a, unsigned long b);
 enum
 {
-    k_small_runtime_pool_page_count = 64, // (the main menu had taken 6 on the rig: xbox_report_havok)
     // the overflow pool's own memory, 800 KB of the executable's zeroed data, of which a console of 64 MB uses the
     // first 128 KB and gives the rest back (the main menu had put nothing in it)
     k_small_overflow_pool_memory_size = 0x20000,
 };
-static __forceinline long havok_runtime_pool_held_pages()
-{
-    return xbox_memory_small() ? k_runtime_pool_page_count - k_small_runtime_pool_page_count : 0;
-}
 // (addresses only: called before the static constructors run)
 extern "C" void xbox_havok_small_range(int index, void **begin, void **end)
 {
@@ -175,8 +167,7 @@ extern "C" bool havok_memory_is_runtime_pool_full(const c_runtime_pool *runtime_
 {
     bool result = false;
     if (runtime_pool)
-        result = (float)(runtime_pool->get_pages_in_use() - havok_runtime_pool_held_pages()) /
-            (float)(k_runtime_pool_page_count - havok_runtime_pool_held_pages()) > 0.89f;
+        result = (float)runtime_pool->get_pages_in_use() / (float)runtime_pool->page_limit() > 0.89f;
     return result;
 }
 
@@ -278,8 +269,6 @@ void havok_memory_initialize(void)
     g_havok_memory_globals.initialized = true;
     g_havok_memory_globals.startup_pool = havok_memory_initialize_startup_pool(g_havok_memory_globals.memory_allocator_buffer);
     g_havok_memory_globals.runtime_pool = havok_memory_initialize_runtime_pool(g_havok_memory_globals.memory_allocator_buffer + k_startup_pool_size);
-    // (the original Xbox with 64 MB: the pages it must not touch count as taken)
-    static_cast<c_runtime_pool *>(g_havok_memory_globals.runtime_pool)->m_large_page_count = havok_runtime_pool_held_pages();
     csmemset(&g_havok_memory, 0, sizeof(g_havok_memory));
     new (&g_havok_memory) c_havok_memory();
     g_havok_memory.add_object_reference();
@@ -421,8 +410,8 @@ void havok_compute_memory_in_use(s_havok_memory_usage *usage)
             phys_memory *memory = g_havok_memory_globals.runtime_pool;
             c_runtime_pool *runtime_memory = static_cast<c_runtime_pool *>(memory);
             out->pool_size = k_runtime_pool_size;
-            out->block_count = k_runtime_pool_page_count - havok_runtime_pool_held_pages();
-            out->bytes_in_use = runtime_memory->m_small_page_count + runtime_memory->m_large_page_count - havok_runtime_pool_held_pages();
+            out->block_count = runtime_memory->page_limit();
+            out->bytes_in_use = runtime_memory->m_small_page_count + runtime_memory->m_large_page_count;
             out->block_size = k_runtime_pool_page_size;
             out->free_blocks = (int)(runtime_memory->m_page_end - runtime_memory->m_page_next) + 1;
             out->fragmentation = havok_memory_runtime_pool_memory_fraction(memory);
@@ -554,7 +543,7 @@ float havok_memory_runtime_pool_memory_fraction(phys_memory *memory)
     }
     long pages = (long)(small_bytes / (float)k_runtime_pool_page_size + 1.0f) - (long)(large_bytes / (float)k_runtime_pool_page_size) + runtime_pool->m_large_page_count;
     // (the original Xbox with 64 MB: of the pages the pool may use)
-    return (pages - havok_runtime_pool_held_pages()) / (float)(k_runtime_pool_page_count - havok_runtime_pool_held_pages());
+    return pages / (float)runtime_pool->page_limit();
 }
 
 // Reset the component array and install the entity listeners for a new map
@@ -622,9 +611,8 @@ extern "C" void xbox_report_havok(void)
     if (!g_havok_memory_globals.initialized || !g_havok_memory_globals.runtime_pool)
         return;
     c_runtime_pool *runtime = static_cast<c_runtime_pool *>(g_havok_memory_globals.runtime_pool);
-    long held = havok_runtime_pool_held_pages();
     xbox_tags_log("memory: havok's runtime pool: 8 KB pages taken, pages it may take",
-        (unsigned long)(runtime->m_small_page_count + runtime->m_large_page_count - held), (unsigned long)(450 - held));
+        (unsigned long)runtime->get_pages_in_use(), (unsigned long)runtime->page_limit());
     // (not havok_compute_memory_in_use: it asks the calling thread's own Havok allocator, and the watchdog's thread,
     // which prints these lines, has none: an access violation at 0x44 on the rig)
     struct c_pool_reader : public c_havok_memory_pool

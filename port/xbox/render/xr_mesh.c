@@ -66,6 +66,7 @@ static struct
 	unsigned long draws, indices, refused;
 	/* (h3_terrain.py) terrain parts drawn with their layers, the second passes, their indices */
 	unsigned long terrain_draws, terrain_passes, terrain_indices;
+	float screen_scale[4];      /* the last draw's, for xr_mesh_draw_again */
 } meshes;
 
 void xr_mesh_statistics(unsigned long *draws, unsigned long *indices, unsigned long *refused)
@@ -89,6 +90,7 @@ static void push_indices(int primitive, const unsigned short *indices, unsigned 
 {
 	unsigned long *p;
 
+	xr_push_primitive_room(count / 2 + count / 4094 + 8);
 	xr_push_end(xr_push1(xr_push_begin(2), NV097_SET_BEGIN_END, (unsigned long)primitive));
 	while (count >= 2)
 	{
@@ -996,7 +998,7 @@ static int fog_target(int blend)
 /* (build 84) The fog over a draw (xr_fog.c): per_vertex, the one mesh program's, with the fog's constants; else one
 fog for the draw, at the middle of its box (rigid) or its first node (skinned), as the final combiner's constant. The
 mode set; returns it. */
-static int mesh_fog(const struct xr_mesh *mesh, int per_vertex)
+static int mesh_fog(const struct xr_mesh *mesh, int per_vertex, const float *screen_scale)
 {
 	static float last_point[3];
 	static unsigned long last_fog, last_views;
@@ -1012,7 +1014,10 @@ static int mesh_fog(const struct xr_mesh *mesh, int per_vertex)
 	}
 	if (per_vertex)
 	{
-		xr_state_constants(XR_MESH_CONSTANT_FOG, xr_fog_constants(), XR_MESH_FOG_CONSTANTS);
+		const float *constants = xr_fog_constants(mesh->view_projection, screen_scale);
+
+		xr_state_constants(XR_MESH_CONSTANT_FOG, constants, XR_MESH_FOG_CONSTANTS);
+		xr_state_constants(XR_MESH_CONSTANT_SUN, constants + 4 * XR_MESH_FOG_CONSTANTS, 1);
 		xr_state_fog(mode, 0);
 		return mode;
 	}
@@ -1122,6 +1127,32 @@ static const unsigned long program_mesh_skinned_shaded[] =
 {
 #include "programs/xr_mesh_skinned_shaded.inl"
 };
+
+/* The vertex as it is stored to clip space in one matrix (xr_mesh.vp, c[76] to c[79]): the position's scale and
+offset (packed), the mesh's node, the view and projection, and the frame buffer's scales. */
+static void clip_matrix(const struct xr_mesh *mesh, int packed, const float *screen_scale, float (*out)[4])
+{
+	const float *node = mesh->nodes && mesh->node_count ? mesh->nodes : NULL;
+	int row, column;
+
+	for (row = 0; row < 4; row++)
+	{
+		const float *view = mesh->view_projection + 4 * row;
+		const float scale = row < 3 ? screen_scale[row] : 1.0f;
+
+		for (column = 0; column < 4; column++)
+			out[row][column] = scale * (node ? view[0] * node[column] + view[1] * node[4 + column] +
+				view[2] * node[8 + column] + (column == 3 ? view[3] : 0.0f) : view[column]);
+		if (packed)
+		{
+			for (column = 0; column < 3; column++)
+			{
+				out[row][3] += out[row][column] * mesh->position_shift[column];
+				out[row][column] *= mesh->position_scale[column] * UNSIGNED_SHORT_SCALE;
+			}
+		}
+	}
+}
 
 int xr_mesh_draw(const struct xr_mesh *mesh)
 {
@@ -1284,13 +1315,18 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 		combine = XR_COMBINE_MODULATE;
 
 	/* ---------- the constants */
-	memcpy(CONSTANT(XR_MESH_CONSTANT_VIEW_PROJECTION), mesh->view_projection, 16 * sizeof(float));
 	half_width = (float)(viewport->right - viewport->left) * 0.5f;
 	half_height = (float)(viewport->bottom - viewport->top) * 0.5f;
 	depth_low = viewport->min_depth * xr_depth_scale();
 	depth_range = (viewport->max_depth - viewport->min_depth) * xr_depth_scale();
 	/* (the scale's w is the programs' zero, the offset's w adds nothing to
 	the position's) */
+	if (xr_depth_reversed())
+	{
+		/* the same range seen from the other end */
+		depth_low = xr_depth_scale() - depth_low;
+		depth_range = -depth_range;
+	}
 	if (mesh->reversed_depth)
 	{
 		set4(CONSTANT(XR_MESH_CONSTANT_SCREEN_SCALE), half_width, -half_height, -depth_range, 0.0f);
@@ -1303,6 +1339,12 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 		set4(CONSTANT(XR_MESH_CONSTANT_SCREEN_OFFSET), (float)viewport->left + half_width + PIXEL_CENTER,
 			(float)viewport->top + half_height + PIXEL_CENTER, depth_low, 0.0f);
 	}
+	memcpy(meshes.screen_scale, CONSTANT(XR_MESH_CONSTANT_SCREEN_SCALE), sizeof(meshes.screen_scale));
+	/* (the skinned and the shaded programs take the node, the view and the scales one after the other) */
+	if (mesh->kind == XR_MESH_SKINNED || shade)
+		memcpy(CONSTANT(XR_MESH_CONSTANT_VIEW_PROJECTION), mesh->view_projection, 16 * sizeof(float));
+	else
+		clip_matrix(mesh, packed, CONSTANT(XR_MESH_CONSTANT_SCREEN_SCALE), &CONSTANT(XR_MESH_CONSTANT_VIEW_PROJECTION));
 	/* a linear texture is addressed in texels (and cannot repeat: xr_core.c) */
 	if (mesh->texture && mesh->texture->linear)
 	{
@@ -1358,11 +1400,11 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 			meshes.table_writes = xr_state_node_table_writes();
 		}
 	}
-	else if (mesh->nodes && mesh->node_count)
+	else if (shade && mesh->nodes && mesh->node_count)
 	{
 		xr_state_constants(XR_MESH_CONSTANT_NODE, mesh->nodes, 3);
 	}
-	else
+	else if (shade)
 	{
 		static const float identity[3][4] = { { 1.0f, 0.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f } };
 
@@ -1476,7 +1518,7 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 			mesh->texture != NULL);
 	/* (build 84) the fog: the one mesh program's own a vertex, or one for the whole draw (the skinned and the shaded
 	programs have no room for it) */
-	fog = mesh_fog(mesh, mesh->kind != XR_MESH_SKINNED && !shade);
+	fog = mesh_fog(mesh, mesh->kind != XR_MESH_SKINNED && !shade, CONSTANT(XR_MESH_CONSTANT_SCREEN_SCALE));
 
 	/* (h3_vbcopy.py) this draw's copies written back from the processor's cache before the GPU reads them (a
 	textured draw's bind above has already done it) */
@@ -1576,8 +1618,14 @@ int xr_mesh_draw_again(const struct xr_mesh *mesh, unsigned long first, unsigned
 		return 0;
 	xr_state_constants(XR_MESH_CONSTANT_COLOR, mesh->color, 1);
 	if (mesh->nodes && mesh->node_count)
-		xr_state_constants(XR_MESH_CONSTANT_NODE, mesh->nodes, 3);
+	{
+		float matrix[4][4];
+
+		clip_matrix(mesh, mesh->kind != XR_MESH_WORLD, meshes.screen_scale, matrix);
+		xr_state_constants(XR_MESH_CONSTANT_VIEW_PROJECTION, &matrix[0][0], 4);
+	}
 	xr_state_alpha_test(mesh->alpha_test);
+	xr_push_primitive_room(count / 256 + 8);
 	xr_push_end(xr_push1(xr_push_begin(2), NV097_SET_BEGIN_END,
 		(unsigned long)(mesh->primitive == XR_TRIANGLE_STRIP ? XR_TRIANGLE_STRIP : XR_TRIANGLES)));
 	if (mesh->primitive != XR_TRIANGLE_STRIP)

@@ -45,6 +45,7 @@ extern "C" volatile unsigned int port_cache_swap_failure;
 extern "C" volatile unsigned int port_cache_swap_last_header_va, port_cache_swap_last_size, port_cache_swap_last_base;
 // (with the tags' paging, only the part of that room that is memory while the tags load: port/xbox/src/nx_pager.c)
 extern "C" unsigned long xbox_pager_scratch(void *begin, unsigned long size);
+extern "C" int xbox_pager_load_paged(void);
 extern "C" void xbox_tags_do_not_fit(unsigned long tags, unsigned long room);
 // (large_scratch_patch.py) the large paging on a console of 128 MB (HALO3_XBOX_LARGE_PAGING=1): the tags load in the
 // top of the pool's memory as on 64 MB, and a campaign level's tables (4.8 MB of visited bits for Sierra 117's 38 MB
@@ -825,8 +826,14 @@ bool scenario_tags_load(const char *scenario_path)
             if (success)
             {
                 loading_basic_progress_phase_begin(1, (unsigned int)cache_file_round_up_read_size(cache_file_globals_get_header()->total_tags_size));
-                success = cache_file_blocking_read(2, cache_file_globals_get_header()->tags_offset,
-                    cache_file_round_up_read_size(cache_file_globals_get_header()->total_tags_size), g_cache_file_globals.tag_cache_base_address);
+                // (a map with more tags than the console's memory, Sierra 117: a piece at a time, each kept in memory while
+                // the drive writes it and then the pager's to put away: nx_pager.c load_paged)
+                const long tags_read_size = (long)cache_file_round_up_read_size(cache_file_globals_get_header()->total_tags_size);
+                const long tags_piece = xbox_pager_load_paged() ? 0x100000 : tags_read_size;
+                for (long at = 0; success && at < tags_read_size; at += tags_piece)
+                    success = cache_file_blocking_read(2, cache_file_globals_get_header()->tags_offset + at,
+                        tags_read_size - at < tags_piece ? tags_read_size - at : tags_piece,
+                        (char *)g_cache_file_globals.tag_cache_base_address + at);
                 loading_basic_progress_phase_end();
                 xbox_tags_log("the tags read: ok, first word", (unsigned long)success,
                     *(const unsigned long *)g_cache_file_globals.tag_cache_base_address);

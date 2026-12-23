@@ -983,6 +983,7 @@ static void push_triangles(const unsigned short *indices, unsigned long count)
 {
 	unsigned long *p;
 
+	xr_push_primitive_room(count / 2 + count / 4094 + 8);
 	xr_push_end(xr_push1(xr_push_begin(2), NV097_SET_BEGIN_END, XR_TRIANGLES));
 	while (count >= 2)
 	{
@@ -1110,6 +1111,11 @@ void xr_game_draw_water(const struct xr_game_water *source)
 	half_height = (float)(viewport->bottom - viewport->top) * 0.5f;
 	depth_low = viewport->min_depth * xr_depth_scale();
 	depth_range = (viewport->max_depth - viewport->min_depth) * xr_depth_scale();
+	if (xr_depth_reversed())
+	{
+		depth_low = xr_depth_scale() - depth_low;
+		depth_range = -depth_range;
+	}
 	/* (the game's projection has the near plane at depth 1: xr_game.c) */
 	set4(CONSTANT(WATER_CONSTANT_SCREEN_SCALE), half_width, -half_height, -depth_range, 0.0f);
 	set4(CONSTANT(WATER_CONSTANT_SCREEN_OFFSET), (float)viewport->left + half_width + PIXEL_CENTER,

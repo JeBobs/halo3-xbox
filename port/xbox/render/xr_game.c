@@ -952,7 +952,7 @@ static void skinned_debug(const struct xr_game_mesh *source)
 			return;
 	}
 	seen[seen_count++] = (const void *)((const unsigned char *)source->vertices + (unsigned long)(source->indices - (const unsigned short *)0) % 8191);
-	node_offset = source->vertex_stride == 20 ? 12 : 24;
+	node_offset = source->vertex_stride < 32 ? source->vertex_stride - 8 : 24;
 	weight_offset = node_offset + 4;
 	if (source->vertex_stride < (long)weight_offset + 4)
 		return;
@@ -1557,12 +1557,12 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 		mesh.weight_offset = 28;
 		skinned_debug(source);
 		/* a vertex the console's map converter stripped of its normal,
-		tangent and binormal (20 bytes): the node numbers and weights follow
-		the texture coordinates */
-		if (source->vertex_stride == 20)
+		tangent and binormal (20 bytes), or of the last two (24): the node
+		numbers and weights are its last eight bytes */
+		if (source->vertex_stride == 20 || source->vertex_stride == 24)
 		{
-			mesh.node_offset = 12;
-			mesh.weight_offset = 16;
+			mesh.node_offset = source->vertex_stride - 8;
+			mesh.weight_offset = source->vertex_stride - 4;
 		}
 		else if (source->vertex_stride < 32)
 			mesh.kind = -1;
@@ -1789,9 +1789,10 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 
 			mesh.color[channel] = value > 1.0f ? 1.0f : value;
 		}
-		if (source->light_kind == 2 && source->light_vertices && source->light_stride >= 8)
+		if (source->light_kind == 2 && source->light_vertices && source->light_stride >= 4)
 		{
-			mesh.vertex_colors = (const unsigned char *)source->light_vertices + 4;
+			/* (word 1 of the light's five: the second of the words a map keeps, or its only one) */
+			mesh.vertex_colors = (const unsigned char *)source->light_vertices + (source->light_stride >= 8 ? 4 : 0);
 			mesh.vertex_color_stride = (unsigned long)source->light_stride;
 		}
 		game.mesh_lit++;

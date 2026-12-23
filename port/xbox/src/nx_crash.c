@@ -584,6 +584,15 @@ static void sse_fixup_self_test(void)
 	nx_print(text);
 }
 
+/* The thread restarting the console, once the pager has given the page fault's gate back to the kernel: from then on
+any other thread's touch of a page on the disk is an access violation that means nothing, and is held, not reported. */
+static void *volatile restarting_thread;
+
+void nx_restarting(void)
+{
+	restarting_thread = KeGetCurrentThread();
+}
+
 static int __cdecl exception_handler(EXCEPTION_RECORD *record, void *frame, CONTEXT *context,
 	void *dispatcher_context)
 {
@@ -596,6 +605,8 @@ static int __cdecl exception_handler(EXCEPTION_RECORD *record, void *frame, CONT
 	(void)dispatcher_context;
 	if (record->ExceptionFlags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND))
 		return DISPOSITION_CONTINUE_SEARCH;
+	while (restarting_thread && restarting_thread != (void *)KeGetCurrentThread())
+		Sleep(1000);
 	/* an aligned SSE access to a misaligned address, done the slow way: the thread goes on (above) */
 	if (sse_fixup(record, context))
 		return DISPOSITION_CONTINUE_EXECUTION;
@@ -847,6 +858,15 @@ static void register_shutdown_notification(void)
 	shutdown_registration.NotificationRoutine = shutdown_notification;
 	shutdown_registration.Priority = 100;
 	HalRegisterShutdownNotification(&shutdown_registration, TRUE);
+}
+
+/* a restart that is meant: without the report above, its 20 seconds and its use of the device, which the render
+thread may be using (the remote EXIT comes from the log's thread) */
+void nx_shutdown_expected(void)
+{
+	if (shutdown_registration.NotificationRoutine)
+		HalRegisterShutdownNotification(&shutdown_registration, FALSE);
+	shutdown_registration.NotificationRoutine = NULL;
 }
 
 /* ---------- the start-up, before the game's static constructors

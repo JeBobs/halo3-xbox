@@ -250,11 +250,6 @@ void c_restricted_memory::clear_user_addresses_internal()
 void restricted_region_unlock_primary(long index)
 {
     c_restricted_memory *region = &g_restricted_regions[index];
-    // The original Xbox: a region with mirrors gives its primary up only when the game halts the render thread (a
-    // level's start, a saved state's load, which the disc's driver writes without the page tables seeing it): every
-    // mirror is copied whole the next time.
-    if (region->m_mirror_count > 0)
-        xbox_mirror_all_stale();
     g_restricted_address[index] = 0;
     region->clear_user_addresses_internal();
     region->m_primary_section->unlock();

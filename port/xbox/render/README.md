@@ -63,11 +63,11 @@ Subfolders (not globbed):
 
 | Folder | What |
 |---|---|
-| `programs/` | The vertex programs (`xr_2d.vp`, `xr_mesh.vp`, `xr_mesh_skinned.vp`: 5, 21 and 40 instructions of the NV2A's 136) and their compiled tables (`.inl`, checked in; included by `xr_core.c`). `build.sh` regenerates the tables with nxdk's vp20compiler, inside the build image. |
+| `programs/` | The vertex programs (`xr_2d.vp`, `xr_mesh.vp`, `xr_mesh_skinned.vp`: 5, 21 and 40 instructions of the NV2A's 136) and their compiled tables (`.inl`, checked in; included by `xr_core.c`). `build.py` regenerates the tables with the RXDK's xsasm. |
 | `hooks/tu/` | Replacement game units, each at the path it has under `tu/` (see "Hooks"). |
 | `hooks/base/` | The unit each hook was made from, unchanged, as it stood when the hook was made. |
 | `hooks/patches/` | `diff -u base hook`: the whole of each change, for review and for re-applying when a base moves on. |
-| `check/` | `run.sh` and `mesh_check.c`: the mesh path's arithmetic checked on the build machine, with no GPU. It compiles the real `xr_mesh.c` and `xr_test.c` for the host inside the build image, stubs what is under them, and runs each test cube's vertex program in a small interpreter of the NV2A's instruction words over the constants and vertices the real code set; every vertex's output is compared with the vertex worked out directly. Objects go to `build-xbox-render/check`. Run it after changing a mesh program, its constants or `xr_mesh.c`. |
+| `check/` | `run.sh` and `mesh_check.c`: the mesh path's arithmetic checked on the build machine, with no GPU (`bash port/xbox/render/check/run.sh`). It compiles the real `xr_mesh.c` and `xr_test.c` for the host, stubs what is under them, and runs each test cube's vertex program in a small interpreter of the NV2A's instruction words over the constants and vertices the real code set; every vertex's output is compared with the vertex worked out directly. Run it after changing a mesh program, its constants or `xr_mesh.c`. |
 
 ## Building it in
 

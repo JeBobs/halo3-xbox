@@ -78,6 +78,8 @@ static struct
 	unsigned long stats_from_vblank;
 	unsigned long buffer_waits;
 	unsigned long long_frames, worst_frame_microseconds, fence_waits;
+	unsigned long write_backs; /* wbinvd since the start */
+	unsigned long long frame_from;
 } core;
 
 /* ---------- the log */
@@ -941,6 +943,7 @@ static int stage_modes_forced;
 /* the processor's caches written back to memory, where the GPU reads (the console runs in ring 0) */
 static void write_back_caches(void)
 {
+	core.write_backs++;
 	__asm__ __volatile__("wbinvd" ::: "memory");
 }
 
@@ -1305,6 +1308,8 @@ static void push_target(void)
 	p = xr_push2(p, NV097_SET_SURFACE_CLIP_HORIZONTAL, core.width << 16, core.height << 16);
 	/* stencil writes on, textures in perspective; bit 12 enables float Z (F24S8) */
 	p = xr_push1(p, NV097_SET_CONTROL0, rx_gpu_float_z_enabled() ? 0x00101001UL : 0x00100001UL);
+	/* (over the baseline's: greater or equal when the depth is kept reversed) */
+	p = xr_push1(p, NV097_SET_DEPTH_FUNC, xr_depth_reversed() ? 0x0206 : 0x0203);
 	p = xr_push1(p, NV097_SET_DEPTH_TEST_ENABLE, 0);
 	p = xr_push1(p, NV097_SET_STENCIL_TEST_ENABLE, 0);
 	p = xr_push1(p, NV097_SET_SURFACE_FORMAT, SURFACE_FORMAT_LINEAR_A8R8G8B8_Z24S8);
@@ -1324,6 +1329,13 @@ float xr_depth_scale(void)
 	if (rx_gpu_float_z_enabled())
 		return 1.0f;
 	return DEPTH_SCALE;
+}
+
+/* A float depth buffer holds the game's own depth, 1 near and 0 far: a float is finest about 0, which is where a
+perspective's depth is coarsest. xr_clear's depth and the viewport's stay 0 near and 1 far either way. */
+int xr_depth_reversed(void)
+{
+	return rx_gpu_float_z_enabled();
 }
 
 void xr_set_viewport(long left, long top, long right, long bottom, float min_depth, float max_depth)
@@ -1434,8 +1446,9 @@ void xr_clear(unsigned long flags, unsigned long color, float depth, unsigned lo
 		depth = 0.0f;
 	if (depth > 1.0f)
 		depth = 1.0f;
-	fill_depth = rx_gpu_float_z_enabled()
-		? (xr_float_bits(depth) & 0xFFFFFF00UL)
+	/* (F24 is a float without its sign: 8 bits of exponent, 16 of mantissa, as D3DDevice_Clear packs it) */
+	fill_depth = xr_depth_reversed()
+		? ((xr_float_bits(1.0f - depth) << 1) & 0xFFFFFF00UL)
 		: ((unsigned long)(depth * DEPTH_SCALE) << 8);
 	/* the rectangle's ends are its last column and line; it is within the
 	surface (the console clears past a surface's end, where the emulator
@@ -1579,10 +1592,41 @@ unsigned long xr_frame_count(void)
 	return core.frames;
 }
 
+/* Where a slow frame's time went, a line a second at most: the statistics' line below comes every 600 frames, which at
+a frame every few seconds is half an hour. Counts are of the one frame; the paging is every thread's. */
+static void slow_frame_line(unsigned long long now, unsigned long frame_microseconds)
+{
+	static unsigned long last_faults, last_paging, last_evictions, last_write_backs;
+	static unsigned long long last_gpu, line_at;
+	unsigned long faults, paging, evictions, texture_bytes, texture_count;
+	const unsigned long long gpu = nx_gpu_waited_microseconds;
+
+	xbox_pager_totals(&faults, &paging);
+	xr_texture_cache_usage(&texture_bytes, &texture_count, &evictions);
+	if (frame_microseconds > 100000 && now - line_at > 1000000)
+	{
+		char text[320];
+
+		line_at = now;
+		snprintf(text, sizeof(text), "halo3-xbox: slow frame %lu: %lu ms, %lu of them between its first and last draw; paging "
+			"%lu ms in %lu faults; waiting for the GPU %lu ms; %lu textures evicted (%lu KB in %lu held); %lu cache "
+			"write-backs\n", core.frames, frame_microseconds / 1000, (unsigned long)(now - core.frame_from) / 1000,
+			(paging - last_paging) / 1000, faults - last_faults, (unsigned long)(gpu - last_gpu) / 1000,
+			evictions - last_evictions, texture_bytes / 1024, texture_count, core.write_backs - last_write_backs);
+		nx_log_quiet(text);
+	}
+	last_faults = faults;
+	last_paging = paging;
+	last_evictions = evictions;
+	last_write_backs = core.write_backs;
+	last_gpu = gpu;
+}
+
 void xr_frame_begin(void)
 {
 	if (core.in_frame || !xr_start())
 		return;
+	core.frame_from = nx_microseconds();
 	if (core.frames == 0)
 		nx_log_breadcrumb("xr_frame_begin: calling write_back_caches/push_target");
 	/* write back CPU caches only when dirty (newly paged resources, glyph
@@ -1680,6 +1724,7 @@ void xr_frame_end(void)
 			core.long_frames++;
 		if (frame_microseconds > core.worst_frame_microseconds)
 			core.worst_frame_microseconds = frame_microseconds;
+		slow_frame_line(now, frame_microseconds);
 	}
 	if (++core.frames == 1)
 		nx_log_breadcrumb("xr_frame_end: first frame swapped");

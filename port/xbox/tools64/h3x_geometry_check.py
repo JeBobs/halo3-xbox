@@ -60,6 +60,10 @@ FIELDS = {
     (2, 24, 12): [("position", 0, 0, 8, 2), ("texture coordinates", 8, 8, 4, 2)],
     (3, 32, 20): [("position", 0, 0, 8, 2), ("texture coordinates", 8, 8, 4, 2), ("node numbers", 24, 12, 4, 4),
                   ("weights", 28, 16, 4, 4)],
+    # --geometry-packed-normals (the normal is converted: compared after the same conversion of the retail one)
+    (2, 24, 16): [("position", 0, 0, 8, 2), ("texture coordinates", 8, 8, 4, 2), ("normal", 12, 12, 4, 4)],
+    (3, 32, 24): [("position", 0, 0, 8, 2), ("texture coordinates", 8, 8, 4, 2), ("normal", 12, 12, 4, 4),
+                  ("node numbers", 24, 16, 4, 4), ("weights", 28, 20, 4, 4)],
 }
 EMPTIED = {9: 4, 10: 4, 11: 12}
 PORT_SOURCES = ("cache_swap.cpp", "resource_swap.cpp", "geometry_swap.cpp")
@@ -203,6 +207,22 @@ def build_port_library(build_dir):
     return lib
 
 
+def with_converted_normals(data, stride):
+    """The retail vertices with the big-endian DHenN3 at +12 as a NORMPACKED3, worked out here in floats."""
+    out = bytearray(data)
+    for at in range(12, len(data), stride):
+        word = int.from_bytes(data[at:at + 4], "big")
+        packed = 0
+        for shift, bits, to_shift, to_bits in ((0, 10, 0, 11), (10, 11, 11, 11), (21, 11, 22, 10)):
+            value = (word >> shift) & ((1 << bits) - 1)
+            value -= (value >> (bits - 1)) << bits
+            top = (1 << (to_bits - 1)) - 1
+            scaled = max(-top - 1, min(top, round(value / ((1 << (bits - 1)) - 1) * top)))
+            packed |= (scaled & ((1 << to_bits) - 1)) << to_shift
+        out[at:at + 4] = packed.to_bytes(4, "big")
+    return bytes(out)
+
+
 def port_swap_vertices(lib, declaration, stride, count, data):
     """(result code, the buffer as the console's loader leaves it)."""
     buffer = ctypes.create_string_buffer(data, len(data)) if data else ctypes.create_string_buffer(1)
@@ -224,8 +244,8 @@ class Checks:
 
 def run(m, pages, options, lib, checks):
     check = checks.check
-    classes, light_words = h3x_geometry.settings(options)
-    label = ",".join(sorted(classes)) or "none"
+    classes, light_words, packed_normals = h3x_geometry.settings(options)
+    label = (",".join(sorted(classes)) or "none") + (" --geometry-packed-normals" if packed_normals else "")
     print(f"\n== {os.path.basename(m.path)}, --geometry-strip {label}"
           + (f" --geometry-light-words {','.join(map(str, light_words))}" if "light" in classes else ""), flush=True)
     started = time.time()
@@ -335,6 +355,8 @@ def run(m, pages, options, lib, checks):
                     if fields is None or sum(f[3] for f in fields) != b["stride"]:
                         counts[f"A STRIDE THIS FILE DOES NOT KNOW {shape}"] += 1
                     else:
+                        if any(name == "normal" for name, *_ in fields):
+                            before = with_converted_normals(before, a["stride"])
                         same = True
                         for name, at_old, at_new, length, unit in fields:
                             ok = columns_equal(before, at_old, a["stride"], after, at_new, b["stride"], length)
@@ -345,10 +367,11 @@ def run(m, pages, options, lib, checks):
                         counts["vertices compared"] += a["count"]
                         if d == 3:      # the weights of a skinned vertex add up to 255, or to 256 where they were rounded
                             # (a check of which bytes were kept: the four node numbers before them do not)
-                            total = bytes(after[16::20]), bytes(after[17::20]), bytes(after[18::20]), bytes(after[19::20])
+                            step = b["stride"]
+                            total = [bytes(after[k::step]) for k in range(step - 4, step)]
                             sane["skinned vertices"] += a["count"]
                             sane["whose four weights add up to 255"] += sum(1 for w in zip(*total) if sum(w) in (255, 256))
-                            nodes = bytes(after[12::20]), bytes(after[13::20]), bytes(after[14::20]), bytes(after[15::20])
+                            nodes = [bytes(after[k::step]) for k in range(step - 8, step - 4)]
                             sane["whose node numbers would pass for weights"] += sum(1 for w in zip(*nodes) if sum(w) in (255, 256))
                         if lib is not None:
                             result_new, host_new = port_swap_vertices(lib, d, b["stride"], b["count"], after)
@@ -394,8 +417,8 @@ def run(m, pages, options, lib, checks):
         print(f"        declaration {d} {name}: {count} bytes the same")
     if sane["skinned vertices"]:
         share = sane["whose four weights add up to 255"] / sane["skinned vertices"]
-        check(share > 0.99, f"the four bytes kept at +16 of a skinned vertex are its weights: they add up to 255 or 256 in "
-              f"{share * 100:.2f}% of {sane['skinned vertices']} vertices (the four at +12, the node numbers, in "
+        check(share > 0.99, f"the last four bytes kept of a skinned vertex are its weights: they add up to 255 or 256 in "
+              f"{share * 100:.2f}% of {sane['skinned vertices']} vertices (the four before them, the node numbers, in "
               f"{sane['whose node numbers would pass for weights'] * 100 / sane['skinned vertices']:.2f}%)")
     # resources that share a fix-up list
     shared = defaultdict(list)
@@ -476,6 +499,7 @@ def main():
     parser.add_argument("maps", nargs="+")
     parser.add_argument("--geometry-strip", default=None)
     parser.add_argument("--geometry-light-words", default=None)
+    parser.add_argument("--geometry-packed-normals", action="store_true")
     parser.add_argument("--maps-dir", help="where the shared maps are (default: beside each map)")
     parser.add_argument("--no-port-code", action="store_true", help="do not compile and run port/data's loader code")
     parser.add_argument("--build-dir", help="where the loader code is compiled (default: a temporary folder, removed after)")
@@ -497,7 +521,8 @@ def main():
             m = MapFile(path)
             pages = Pages(m, args.maps_dir or os.path.dirname(os.path.abspath(path)))
             for classes in sets:
-                options = argparse.Namespace(geometry_strip=classes, geometry_light_words=args.geometry_light_words)
+                options = argparse.Namespace(geometry_strip=classes, geometry_light_words=args.geometry_light_words,
+                                             geometry_packed_normals=args.geometry_packed_normals)
                 run(m, pages, options, lib, checks)
             m.close()
     finally:

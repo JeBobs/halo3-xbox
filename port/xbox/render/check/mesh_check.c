@@ -24,6 +24,8 @@ Built and run by run.sh, inside the build image. Not part of the console build
 
 double fabs(double value);
 double floor(double value);
+double sqrt(double value);
+double pow(double base, double exponent);
 
 /* ---------- the push buffer, captured */
 
@@ -76,7 +78,10 @@ static int cull, depth;
 int xr_in_frame(void) { return 1; }
 int xr_scissor_empty(void) { return 0; }
 const struct xr_viewport *xr_viewport(void) { return &viewport; }
-float xr_depth_scale(void) { return 16777215.0f; }
+/* 1: a float depth buffer, 1 at the near plane and 0 at the far one */
+static int depth_reversed;
+float xr_depth_scale(void) { return depth_reversed ? 1.0f : 16777215.0f; }
+int xr_depth_reversed(void) { return depth_reversed; }
 unsigned long xr_frame_count(void) { return frame; }
 unsigned long xr_screen_width(void) { return 640; }
 unsigned long xr_screen_height(void) { return 480; }
@@ -268,6 +273,9 @@ static void run_program(const unsigned long *w, unsigned long vertex, float out[
 		case 3: for (component = 0; component < 4; component++) mac_out[component] = in[0][component] + in[2][component]; break;
 		case 4: for (component = 0; component < 4; component++) mac_out[component] = in[0][component] * in[1][component] + in[2][component]; break;
 		case 5: mac_out[0] = mac_out[1] = mac_out[2] = mac_out[3] = in[0][0] * in[1][0] + in[0][1] * in[1][1] + in[0][2] * in[1][2]; break;
+		case 6: mac_out[0] = mac_out[1] = mac_out[2] = mac_out[3] = in[0][0] * in[1][0] + in[0][1] * in[1][1] + in[0][2] * in[1][2] + in[1][3]; break;
+		case 9: for (component = 0; component < 4; component++) mac_out[component] = in[0][component] < in[1][component] ? in[0][component] : in[1][component]; break;
+		case 10: for (component = 0; component < 4; component++) mac_out[component] = in[0][component] > in[1][component] ? in[0][component] : in[1][component]; break;
 		case 7: mac_out[0] = mac_out[1] = mac_out[2] = mac_out[3] = in[0][0] * in[1][0] + in[0][1] * in[1][1] + in[0][2] * in[1][2] + in[0][3] * in[1][3]; break;
 		case 11: for (component = 0; component < 4; component++) mac_out[component] = in[0][component] < in[1][component] ? 1.0f : 0.0f; break;
 		case 12: for (component = 0; component < 4; component++) mac_out[component] = in[0][component] >= in[1][component] ? 1.0f : 0.0f; break;
@@ -292,6 +300,8 @@ static void run_program(const unsigned long *w, unsigned long vertex, float out[
 			ilu_out[0] = ilu_out[1] = ilu_out[2] = ilu_out[3] = value;
 			break;
 		}
+		case 4: ilu_out[0] = ilu_out[1] = ilu_out[2] = ilu_out[3] = (float)(1.0 / sqrt(fabs((double)in[2][0]))); break; /* RSQ */
+		case 5: ilu_out[2] = (float)pow(2.0, (double)in[2][0]); break;                                      /* EXP (z alone) */
 		default:
 			if (run_errors++ < 5)
 				printf("  ERROR: ILU operation %lu not interpreted\n", ilu);
@@ -307,8 +317,9 @@ static void run_program(const unsigned long *w, unsigned long vertex, float out[
 
 				if (mac_mask & bit)
 					R[out_register][component] = mac_out[component];
+				/* (paired with a MAC operation, the other unit's register is R1) */
 				if (ilu_mask & bit)
-					R[out_register][component] = ilu_out[component];
+					R[mac ? 1 : out_register][component] = ilu_out[component];
 				if (out_mask & bit)
 				{
 					if (field(w, 3, 11, 1))
@@ -393,20 +404,163 @@ static void expect(const struct xr_mesh *mesh, unsigned long index, struct expec
 	out->w = clip[3];
 	out->x = clip[0] / clip[3] * half_width + viewport.left + half_width + 0.53125;
 	out->y = -clip[1] / clip[3] * half_height + viewport.top + half_height + 0.53125;
-	/* the near plane (clip depth 1) at 0, the far one at the buffer's largest value */
-	out->depth = (1.0 - clip[2] / clip[3]) * 16777215.0;
+	/* the near plane (clip depth 1) at 0, the far one at the buffer's largest value; a reversed buffer keeps the
+	clip depth */
+	out->depth = depth_reversed ? clip[2] / clip[3] : (1.0 - clip[2] / clip[3]) * 16777215.0;
 	out->u = t[0];
 	out->v = t[1];
 }
 
-/* ---------- a draw: the real one, then the check */
+/* (the rest of the core that a cube does not reach) */
+int xr_texture_cache_written;
+void nx_physical_free(void *address) { (void)address; }
+unsigned long long nx_microseconds(void) { return 0; }
+unsigned long xr_fence_after_draws(void) { return 0; }
+int xr_fence_passed(unsigned long fence) { (void)fence; return 1; }
+void xr_fence_wait(unsigned long fence) { (void)fence; }
+void xr_log(const char *format, ...) { (void)format; }
+void xr_state_fog(int mode, unsigned long constant) { (void)mode; (void)constant; }
+void xr_state_terrain_gain(int gain) { (void)gain; }
+void xr_state_overlay_program(const unsigned long *code, unsigned long count) { (void)code; (void)count; }
+void xr_state_combine_change_colors(int count, const float colors[4][3]) { (void)count; (void)colors; }
+void xr_state_combine_terrain(int pass, unsigned long factors[2][8]) { (void)pass; (void)factors; }
+void xr_state_combiner_factors(unsigned long factor0, unsigned long factor1) { (void)factor0; (void)factor1; }
+void xr_state_combiners(unsigned long id, unsigned long count, const unsigned long (*stages)[4], unsigned long final0,
+	unsigned long final1) { (void)id; (void)count; (void)stages; (void)final0; (void)final1; }
+int xr_texture_cache_is_wc(void) { return 0; }
+void xr_texture_cache_usage(unsigned long *bytes, unsigned long *count, unsigned long *evictions) { *bytes = *count = *evictions = 0; }
+int xr_texture_cache_normal_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes)
+	{ (void)memory; (void)physical; (void)bytes; return 0; }
+int xr_texture_cache_vertex_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes)
+	{ (void)memory; (void)physical; (void)bytes; return 0; }
 
-static int failures;
+/* ---------- the fog (xr_fog.c, the real one), worked out by the program at a vertex and by the processor's model */
+
+float xr_game_level_fog_light(int channel) { (void)channel; return 1.0f; }
+char *port_xbox_getenv(const char *name) { (void)name; return NULL; }
+void xr_game_atmosphere(const float *values, int valid, const float *eye, const float *forward, float exposure);
+
+static int fog_failures;
 
 static double worst(double a, double b)
 {
 	return a > b ? a : b;
 }
+
+/* a world triangle whose corners lie all round an eye, in the atmospheres the maps have */
+static void check_fog(void)
+{
+	static const float air[][6] = {   /* beta_m, beta_p, g, height_p, height_m, bias */
+		{ 0.000697f, 0.003634f, 0.4f, 10.0f, 30.0f, -20.0f }, { 0.001068f, 0.0f, 0.4f, 1.0f, 250.0f, -15.0f },
+		{ 0.000498f, 0.001817f, 0.2f, 6.0f, 150.0f, 0.0f } };
+	static const float eye[3] = { 12.0f, -30.0f, 6.0f }, forward[3] = { 0.6f, 0.64f, 0.48f };
+	/* (right and up of that view; the projection's scales 1.4 and 1.9) */
+	static const float right[3] = { 0.729537f, -0.683941f, 0.0f }, up[3] = { -0.328292f, -0.350178f, 0.877268f };
+	static float projection[16];
+	static const unsigned short indices[3] = { 0, 1, 2 };
+	float *vertices = nx_physical_alloc(3 * 20, 0, 0, 0);
+	int which, turn, i, k;
+
+	for (i = 0; i < 3; i++)
+	{
+		projection[i] = 1.4f * right[i];
+		projection[4 + i] = 1.9f * up[i];
+		projection[12 + i] = forward[i];
+	}
+	for (i = 0; i < 4; i++)
+		projection[4 * i + 3] = -(projection[4 * i] * eye[0] + projection[4 * i + 1] * eye[1] + projection[4 * i + 2] * eye[2]);
+	projection[11] = 0.01f;
+	for (which = 0; which < 3; which++)
+	{
+		const float *a = air[which];
+		float values[24] = { 3.0f, 3.5f, 5.0f, 0.33f, 0.907f, 0.258f, 0, 65536.0f, 0, 0, 0, 0, 0, 0 };
+		double worst_through = 0, worst_color = 0;
+		struct xr_mesh mesh;
+
+		values[6] = a[5];
+		for (i = 0; i < 3; i++)
+		{
+			values[8 + i] = a[0];
+			values[11 + i] = a[1];
+		}
+		/* (each kind of light in its share of the air: some 0.05 to 0.4 of white before the display's gamma) */
+		for (i = 0; i < 3; i++)
+		{
+			values[14 + i] = 0.06f * a[0];
+			values[17 + i] = 0.08f * a[1];
+		}
+		values[20] = a[2];
+		values[22] = a[3];
+		values[23] = a[4];
+		xr_game_atmosphere(values, 1, eye, forward, 0.4f);
+		memset(&mesh, 0, sizeof(mesh));
+		mesh.kind = XR_MESH_WORLD;
+		mesh.primitive = XR_TRIANGLES;
+		mesh.vertices = vertices;
+		mesh.vertex_count = 3;
+		mesh.vertex_stride = 20;
+		mesh.texcoord_offset = 12;
+		mesh.indices = indices;
+		mesh.index_count = 3;
+		mesh.view_projection = projection;
+		mesh.texture_scale[0] = mesh.texture_scale[1] = 1.0f;
+		mesh.alpha_test = -1;
+		mesh.fog = 1;
+		for (turn = 0; turn < 64; turn++)
+		{
+			for (i = 0; i < 3; i++)
+			{
+				vertices[5 * i] = eye[0] + (float)((turn * 7 + i * 13) % 41 - 20) * 9.0f;
+				vertices[5 * i + 1] = eye[1] + (float)((turn * 11 + i * 5) % 37 - 18) * 9.0f;
+				vertices[5 * i + 2] = (float)((turn * 3 + i) % 9) * 2.0f;
+				vertices[5 * i + 3] = vertices[5 * i + 4] = 0.0f;
+			}
+			if (!xr_mesh_draw(&mesh))
+				fog_failures++;
+			for (i = 0; i < 3; i++)
+			{
+				const unsigned long wanted = xr_fog_at(vertices + 5 * i);
+				float out[16][4];
+
+				run_program(words_mesh, (unsigned long)i, out);
+				worst_through = worst(worst_through, fabs((out[5][0] > 1.0f ? 1.0f : out[5][0]) * 255.0 - (double)(wanted >> 24)));
+				for (k = 0; k < 3; k++)
+					worst_color = worst(worst_color, fabs(out[4][k] * 255.0 - (double)((wanted >> (16 - 8 * k)) & 255)));
+			}
+		}
+		printf("fog %d: worst difference from the model %.1f (transmittance), %.1f (colour), in steps of 255\n", which,
+			worst_through, worst_color);
+		if (worst_through > 14.0 || worst_color > 10.0)
+			fog_failures++;
+		/* another copy of it, at another node (xr_mesh_draw_again) */
+		if (which == 2)
+		{
+			static const float node[12] = { 0, -2, 0, 40, 2, 0, 0, -9, 0, 0, 2, 1 };
+			struct expectation e;
+			float out[16][4];
+
+			mesh.nodes = node;
+			mesh.node_count = 1;
+			mesh.kind = XR_MESH_RIGID;   /* (expect() takes a node for a rigid mesh only) */
+			mesh.position_scale[0] = mesh.position_scale[1] = mesh.position_scale[2] = 3.0f;
+			mesh.vertex_stride = 20;
+			if (!xr_mesh_draw_again(&mesh, 0, 3))
+				fog_failures++;
+			for (k = 0; k < 3; k++)
+				table[XR_CONSTANT_BASE + XR_MESH_CONSTANT_POSITION_UNSIGN][k] = 65536.0f;
+			formats[XR_SLOT_POSITION] = XR_SLOT_SHORTS(4, 20);
+			run_program(words_mesh, 1, out);
+			expect(&mesh, 1, &e);
+			printf("another copy: %.3f %.3f (wanted %.3f %.3f)\n", out[0][0], out[0][1], e.x, e.y);
+			if (fabs(out[0][0] - e.x) > 0.05 || fabs(out[0][1] - e.y) > 0.05)
+				fog_failures++;
+		}
+	}
+}
+
+/* ---------- a draw: the real one, then the check */
+
+static int failures;
 
 int check_mesh_draw(const struct xr_mesh *mesh)
 {
@@ -474,7 +628,7 @@ int check_mesh_draw(const struct xr_mesh *mesh)
 						run_program(program_words, corner[i], out[i]);
 						expect(mesh, corner[i], &e);
 						error_xy = worst(error_xy, worst(fabs(out[i][0][0] - e.x), fabs(out[i][0][1] - e.y)));
-						error_depth = worst(error_depth, fabs(out[i][0][2] - e.depth));
+						error_depth = worst(error_depth, fabs(out[i][0][2] - e.depth) * (16777215.0 / xr_depth_scale()));
 						error_w = worst(error_w, fabs(out[i][0][3] - e.w));
 						error_uv = worst(error_uv, worst(fabs(out[i][9][0] - e.u), fabs(out[i][9][1] - e.v)));
 					}
@@ -522,12 +676,17 @@ int main(void)
 	static const unsigned long frames[] = { 0, 37, 200, 333, 479 };
 	unsigned long index;
 
-	for (index = 0; index < sizeof(frames) / sizeof(frames[0]); index++)
+	for (depth_reversed = 0; depth_reversed < 2; depth_reversed++)
 	{
-		frame = frames[index];
-		printf("---- frame %lu\n", frame);
-		xr_draw_test_screen();
+		for (index = 0; index < sizeof(frames) / sizeof(frames[0]); index++)
+		{
+			frame = frames[index];
+			printf("---- frame %lu, %s depth\n", frame, depth_reversed ? "reversed float" : "integer");
+			xr_draw_test_screen();
+		}
 	}
-	printf("%d cubes failed, %d interpreter errors\n", failures, run_errors);
-	return failures || run_errors ? 1 : 0;
+	depth_reversed = 0;
+	check_fog();
+	printf("%d cubes and %d fogs failed, %d interpreter errors\n", failures, fog_failures, run_errors);
+	return failures || fog_failures || run_errors ? 1 : 0;
 }

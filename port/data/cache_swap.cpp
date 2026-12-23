@@ -380,6 +380,11 @@ static inline int va_range_valid(const s_swap_ctx *ctx, uint32_t va, uint64_t by
 }
 
 static inline int test_and_mark_visited(uint8_t *bitmap, uint32_t byte_off) {
+#if defined(PORT_XBOX)
+    /* one bit a word there: everything that is marked starts on one, and a console loading a second map has no 2.4 MB
+     * for a bit a byte (Snowbound's tags: "the game data could not be read") */
+    byte_off >>= 2;
+#endif
     uint32_t idx = byte_off >> 3;
     uint8_t  bit = (uint8_t)(1u << (byte_off & 7u));
     if (bitmap[idx] & bit) return 1;
@@ -1411,7 +1416,11 @@ extern "C" int PORT_MS_ABI port_cache_swap_tags(
     /* the copies the last conversion of this buffer made belong to the tags it held */
     if (from_big_endian) release_private_copies(tag_buffer);
 
+#if defined(PORT_XBOX)
+    size_t visited_bytes = ((size_t)total_tags_size + 31u) >> 5; /* (test_and_mark_visited) */
+#else
     size_t visited_bytes = ((size_t)total_tags_size + 7u) >> 3;
+#endif
     uint8_t *visited = (uint8_t *)scratch_calloc(visited_bytes ? visited_bytes : 1u, 1u);
     if (!visited) { port_cache_swap_failure = __LINE__; return 0; }
 

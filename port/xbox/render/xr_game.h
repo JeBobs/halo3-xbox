@@ -141,8 +141,8 @@ struct xr_game_mesh
 	const void *light_vertices;
 	long light_stride;
 	float light_scale;
-	/* (light_kind 2: a colour a vertex in light_vertices, four bytes (blue, green, red, alpha) at byte 4 of every
-	light_stride bytes; 3: one colour for the whole part, light_color; both times light_scale) */
+	/* (light_kind 2: a colour a vertex in light_vertices, four bytes (blue, green, red, alpha) in every light_stride
+	bytes: the last of the map's words, at byte 4 of 8, or its only one, at byte 0 of 4; 3: one colour for the whole part, light_color; both times light_scale) */
 	float light_color[3];
 	/* with light_kind 1: a terrain's colour map (NULL: none): the diffuse map is then a detail map, and the
 	surface is four times their product */

@@ -1846,6 +1846,19 @@ extern "C" bool cache_files_windows_update_map_copy()
     return success;
 }
 
+// The original Xbox: one campaign level fits its cache at a time (xbox_storage.c cache_layout), where the Xbox 360 has two
+// slots. While no level runs the loader keeps Arrival copied ahead (loading.cpp loading_get_next_scenario_path, priority
+// 4), also from inside the wait for another level's copy (priority 2): with both on the disc the two took the one slot
+// from each other for ever (seen on the console, 2026-12-23). The level that is waited for goes first: from its request
+// on, nothing is copied ahead over it.
+extern "C" int xbox_cache_layout_on(void);     // xbox_storage.c
+static bool port_xbox_is_level(const char *path, const char *level, const char *file);
+static bool port_xbox_other_level_wanted;
+static bool port_xbox_is_intro(const char *path)
+{
+    return port_xbox_is_level(path, "levels\\solo\\005_intro\\005_intro", "005_intro.map");
+}
+
 // @address 0x81c70 cache_files_windows_request_map_load
 extern "C" long cache_files_windows_request_map_load(const char *path, long level)
 {
@@ -1853,6 +1866,8 @@ extern "C" long cache_files_windows_request_map_load(const char *path, long leve
     long status = cache_files_windows_get_map_status(path);
     c_static_string<256> canonical_path;
     cache_files_windows_get_canonical_map_path(path, &canonical_path);
+    if (level == 2)
+        port_xbox_other_level_wanted = !port_xbox_is_intro(path);
     if (status == 0)
     {
         bool request = false;
@@ -1916,6 +1931,9 @@ extern "C" void cache_files_windows_process_loading_requests(void)
         cache_files_windows_cancel_map_request(intro_path.get_string());
         return;
     }
+
+    if (xbox_cache_layout_on() && port_xbox_other_level_wanted && port_xbox_is_intro(next.path))
+        return;
 
     if (next.has_path)
     {

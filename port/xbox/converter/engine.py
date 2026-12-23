@@ -190,7 +190,7 @@ def deflate_library(folder):
     out = os.path.join(folder, "h3x_deflate" + LIBRARY_SUFFIX)
     try:
         if not os.path.exists(out) or any(os.path.getmtime(s) > os.path.getmtime(out) for s in sources):
-            subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-I", zlib_dir, "-o", out] + sources, check=True,
+            subprocess.run([shutil.which("cc") or shutil.which("gcc") or "cc", "-O2", "-shared", "-fPIC", "-I", zlib_dir, "-o", out] + sources, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return out
     except (OSError, subprocess.CalledProcessError):

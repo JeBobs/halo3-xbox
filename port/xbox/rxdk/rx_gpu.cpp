@@ -169,6 +169,57 @@ static void refresh_back_buffer_info(void)
     }
 }
 
+/* Logs the DMA windows D3D8 made for the GPU (found through the GPU's own hash table of handles) and returns the end
+   of the memory that its vertex, texture, colour and depth windows all reach; 0 when they are not found. */
+static unsigned long log_dma_windows(void)
+{
+    /* D3D8's handles (CDevice::Init, InitializeKelvin): 3 textures and vertices, 9 colour, 10 depth */
+    enum { NEEDED = 1 << 3 | 1 << 9 | 1 << 10 };
+    const unsigned long ramht = *(volatile unsigned long *)0xFD002210UL;
+    const unsigned long entries = 512UL << ((ramht >> 16) & 3);
+    volatile unsigned long *table = (volatile unsigned long *)(0xFD700000UL + ((ramht & 0x1F0UL) << 8));
+    unsigned long end = 0xFFFFFFFFUL, found = 0;
+
+    for (unsigned long i = 0; i < entries; i++)
+    {
+        const unsigned long handle = table[i * 2], context = table[i * 2 + 1];
+        if (!(context & 0x80000000UL) || !handle || handle > 12)
+            continue;
+        volatile unsigned long *object = (volatile unsigned long *)(0xFD700000UL + ((context & 0xFFFFUL) << 4));
+        const unsigned long flags = object[0], limit = object[1], frame = object[2];
+        char line[128];
+        snprintf(line, sizeof(line), "gpu: D3D8 DMA window %lu: class %02lx, base %08lx, limit %08lx",
+            handle, flags & 0xFFFUL, (frame & 0xFFFFF000UL) | (flags >> 20), limit);
+        nx_log_breadcrumb(line);
+        if (NEEDED & (1UL << handle))
+        {
+            found |= 1UL << handle;
+            if (limit + 1 < end)
+                end = limit + 1;
+        }
+    }
+    return found == NEEDED ? end : 0;
+}
+
+/* The tiles D3D8 put its surfaces in: a surface drawn with a pitch other than its tile's is a GPU error. */
+static void log_tiles(void)
+{
+    for (unsigned long i = 0; i < D3DTILE_MAXTILES; i++)
+    {
+        D3DTILE tile;
+        char line[128];
+
+        memset(&tile, 0, sizeof(tile));
+        g_device->GetTile(i, &tile);
+        if (!tile.pMemory)
+            continue;
+        snprintf(line, sizeof(line), "gpu: tile %lu: %08lx, %lu bytes, pitch %lu, flags %08lx, tags from %lu", i,
+            (unsigned long)tile.pMemory, (unsigned long)tile.Size, (unsigned long)tile.Pitch,
+            (unsigned long)tile.Flags, (unsigned long)tile.ZStartTag);
+        nx_log_breadcrumb(line);
+    }
+}
+
 int nx_gpu_start(unsigned long push_buffer_size)
 {
     if (g_started)
@@ -200,7 +251,7 @@ int nx_gpu_start(unsigned long push_buffer_size)
     }
 
     int two_buf = nx_video_low_memory_hd() || setting_or("HALO3_XBOX_TWO_BUFFERS", xbox_memory_small());
-    g_float_z = setting_or("HALO3_XBOX_FLOAT_Z", 0);
+    g_float_z = setting_or("HALO3_XBOX_FLOAT_Z", 1);
 
     memset(&g_pp, 0, sizeof(g_pp));
     g_pp.BackBufferWidth = nx_video_physical_width();
@@ -283,12 +334,24 @@ int nx_gpu_start(unsigned long push_buffer_size)
         g_memory_top = nx_physical_top() - 0x5000;
     if (g_memory_top < MAXRAM + 1UL)
         g_memory_top = MAXRAM + 1UL;
+    {
+        /* memory past D3D8's windows is not drawn from: xr_physical_run refuses it */
+        const unsigned long reach = log_dma_windows();
+        const unsigned long wanted = g_memory_top;
+        char crumb[128];
+        if (reach && reach < g_memory_top)
+            g_memory_top = reach;
+        snprintf(crumb, sizeof(crumb), "gpu: D3D8 reaches %08lx, the pool needs %08lx, the renderer uses up to %08lx%s",
+            reach, wanted, g_memory_top, !reach ? " (WINDOWS NOT FOUND)" : reach < wanted ? " (TOO SHORT)" : "");
+        nx_log_breadcrumb(crumb);
+    }
 
     g_reports = MmAllocateContiguousMemoryEx(NX_GPU_REPORT_BYTES, 0, MAXRAM, 4096,
         PAGE_READWRITE | PAGE_NOCACHE);
     if (g_reports)
         memset(g_reports, 0, NX_GPU_REPORT_BYTES);
 
+    log_tiles();
     refresh_back_buffer_info();
     {
         char crumb[160];
@@ -548,12 +611,87 @@ void nx_gpu_reset(void)
         D3DDevice_KickPushBuffer();
 }
 
+static int capture_back_buffer_bgr(unsigned char *dst_bgr, unsigned long max_bytes,
+    unsigned long *out_width, unsigned long *out_height)
+{
+    if (!dst_bgr || !out_width || !out_height || !g_started || !g_device)
+        return 0;
+
+    IDirect3DSurface8 *surface = NULL;
+    if (FAILED(g_device->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &surface)) || !surface)
+        return 0;
+
+    D3DSURFACE_DESC desc;
+    if (FAILED(surface->GetDesc(&desc)))
+    {
+        surface->Release();
+        return 0;
+    }
+
+    unsigned long w = desc.Width;
+    unsigned long h = desc.Height;
+    /* (a smaller buffer: half the size) */
+    const unsigned long step = w * h * 3UL > max_bytes ? 2UL : 1UL;
+    w /= step;
+    h /= step;
+    if (w == 0 || h == 0 || w * h * 3UL > max_bytes || ((w * 3UL) % 4UL) != 0)
+    {
+        surface->Release();
+        return 0;
+    }
+
+    D3DLOCKED_RECT locked;
+    if (FAILED(surface->LockRect(&locked, NULL, D3DLOCK_READONLY | D3DLOCK_TILED)))
+    {
+        surface->Release();
+        return 0;
+    }
+
+    const unsigned char *src_rows = (const unsigned char *)locked.pBits;
+    unsigned char *dst = dst_bgr;
+    for (unsigned long y = 0; y < h; ++y)
+    {
+        const unsigned char *row = src_rows + y * step * (unsigned long)locked.Pitch;
+        for (unsigned long x = 0; x < w; ++x)
+        {
+            /* D3DFMT_LIN_A8R8G8B8 / X8R8G8B8 in little-endian memory is B, G, R, A. */
+            dst[0] = row[x * step * 4 + 0];
+            dst[1] = row[x * step * 4 + 1];
+            dst[2] = row[x * step * 4 + 2];
+            dst += 3;
+        }
+    }
+
+    surface->UnlockRect();
+    surface->Release();
+    *out_width = w;
+    *out_height = h;
+    return 1;
+}
+
+/* A screenshot is asked for on the remote control's thread and taken by the renderer, at the end of a frame: D3D8 has no
+ * lock, and a call into it from another thread while a push chunk is open writes its fence over the chunk's first words
+ * (the GPU then ran indices as commands). state: 0 none, 1 asked, 2 being taken, 3 taken, 4 failed. */
+static struct
+{
+    volatile LONG state;
+    unsigned char *dst;
+    unsigned long max_bytes, width, height;
+} g_shot;
+
+static void take_asked_screenshot(void)
+{
+    if (g_shot.state == 1 && InterlockedCompareExchange(&g_shot.state, 2, 1) == 1)
+        g_shot.state = capture_back_buffer_bgr(g_shot.dst, g_shot.max_bytes, &g_shot.width, &g_shot.height) ? 3 : 4;
+}
+
 int nx_gpu_finish(void)
 {
     if (!g_started || !g_device)
         return 0;
     park_unless_console_owner();
     close_active_chunk();
+    take_asked_screenshot();
     InterlockedIncrement(&g_frames_pending);
     (void)D3DDevice_Swap(D3DSWAP_DEFAULT);
     D3D__DirtyFlags = 0;
@@ -644,56 +782,23 @@ void nx_gpu_stats(unsigned long *kicks, unsigned long *dwords, unsigned long *wa
 int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_bytes,
     unsigned long *out_width, unsigned long *out_height)
 {
-    if (!dst_bgr || !out_width || !out_height || !g_started || !g_device)
+    if (!dst_bgr || !out_width || !out_height || !g_started || g_shot.state)
         return 0;
-
-    IDirect3DSurface8 *surface = NULL;
-    if (FAILED(g_device->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &surface)) || !surface)
-        return 0;
-
-    D3DSURFACE_DESC desc;
-    if (FAILED(surface->GetDesc(&desc)))
+    g_shot.dst = dst_bgr;
+    g_shot.max_bytes = max_bytes;
+    InterlockedExchange(&g_shot.state, 1);
+    for (int waited = 0; g_shot.state < 3; waited += 5)
     {
-        surface->Release();
-        return 0;
+        /* (no frame for 8 s: a load, or a stop) */
+        if (waited >= 8000 && InterlockedCompareExchange(&g_shot.state, 0, 1) == 1)
+            return 0;
+        Sleep(5);
     }
-
-    unsigned long w = desc.Width;
-    unsigned long h = desc.Height;
-    unsigned long needed = w * h * 3UL;
-    if (w == 0 || h == 0 || needed > max_bytes || ((w * 3UL) % 4UL) != 0)
-    {
-        surface->Release();
-        return 0;
-    }
-
-    D3DLOCKED_RECT locked;
-    if (FAILED(surface->LockRect(&locked, NULL, D3DLOCK_READONLY)))
-    {
-        surface->Release();
-        return 0;
-    }
-
-    const unsigned char *src_rows = (const unsigned char *)locked.pBits;
-    unsigned char *dst = dst_bgr;
-    for (unsigned long y = 0; y < h; ++y)
-    {
-        const unsigned char *row = src_rows + y * (unsigned long)locked.Pitch;
-        for (unsigned long x = 0; x < w; ++x)
-        {
-            /* D3DFMT_LIN_A8R8G8B8 / X8R8G8B8 in little-endian memory is B, G, R, A. */
-            dst[0] = row[x * 4 + 0];
-            dst[1] = row[x * 4 + 1];
-            dst[2] = row[x * 4 + 2];
-            dst += 3;
-        }
-    }
-
-    surface->UnlockRect();
-    surface->Release();
-    *out_width = w;
-    *out_height = h;
-    return 1;
+    int taken = g_shot.state == 3;
+    *out_width = g_shot.width;
+    *out_height = g_shot.height;
+    g_shot.state = 0;
+    return taken;
 }
 
 } /* extern "C" */

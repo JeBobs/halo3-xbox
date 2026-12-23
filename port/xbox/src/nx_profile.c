@@ -35,7 +35,7 @@ one looks.
 
 #define THREAD_MAXIMUM 12
 #define TABLE_SIZE 16384 /* a power of two */
-#define REPORT_ADDRESSES 480
+#define REPORT_ADDRESSES 6000
 #define STACK_WORDS 160
 
 /* KTHREAD.State */
@@ -71,7 +71,7 @@ struct profile_pair
 };
 
 #define PAIR_TABLE_SIZE 8192
-#define REPORT_PAIRS 240
+#define REPORT_PAIRS 600
 
 static struct profile_pair *pairs;
 
@@ -324,6 +324,16 @@ static int by_count(const void *a, const void *b)
 	return x->count < y->count ? 1 : x->count > y->count ? -1 : 0;
 }
 
+/* a line of the report, and a pause for the log to send it: at once, most of them were dropped */
+static void report_line(const char *text)
+{
+	LARGE_INTEGER interval;
+
+	nx_log_quiet(text);
+	interval.QuadPart = -10 * 10000; /* ten milliseconds */
+	KeDelayExecutionThread(KernelMode, FALSE, &interval);
+}
+
 static void report(void)
 {
 	struct profile_entry *sorted = nx_cpu_alloc(TABLE_SIZE * sizeof(struct profile_entry));
@@ -354,7 +364,7 @@ static void report(void)
 		threads[thread].switches_before = switches_now;
 	}
 	strcat(text, "\n");
-	nx_log_quiet(text);
+	report_line(text);
 	shown = used < REPORT_ADDRESSES ? used : REPORT_ADDRESSES;
 	for (index = 0; index < shown; )
 	{
@@ -364,7 +374,7 @@ static void report(void)
 		for (in_line = 0; in_line < 16 && index < shown; in_line++, index++)
 			snprintf(text + strlen(text), sizeof(text) - strlen(text), " %08lx=%lu", sorted[index].key, sorted[index].count);
 		strcat(text, "\n");
-		nx_log_quiet(text);
+		report_line(text);
 	}
 	/* the pairs: the most frequent, unsorted beyond a threshold found by halving */
 	{
@@ -395,7 +405,7 @@ static void report(void)
 			if (in_line)
 			{
 				strcat(text, "\n");
-				nx_log_quiet(text);
+				report_line(text);
 			}
 		}
 		memset(pairs, 0, PAIR_TABLE_SIZE * sizeof(pairs[0]));

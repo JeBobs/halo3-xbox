@@ -398,6 +398,8 @@ XBSYSAPI PVOID NTAPI MmAllocateContiguousMemoryEx(SIZE_T NumberOfBytes, ULONG_PT
     ULONG_PTR HighestAcceptableAddress, ULONG_PTR Alignment, ULONG Protect);
 XBSYSAPI VOID NTAPI MmFreeContiguousMemory(PVOID BaseAddress);
 XBSYSAPI ULONG_PTR NTAPI MmGetPhysicalAddress(PVOID BaseAddress);
+XBSYSAPI PVOID NTAPI MmAllocateSystemMemory(ULONG NumberOfBytes, ULONG Protect);
+XBSYSAPI VOID NTAPI MmLockUnlockBufferPages(PVOID BaseAddress, SIZE_T NumberOfBytes, BOOLEAN UnlockPages);
 XBSYSAPI NTSTATUS NTAPI MmQueryStatistics(PMM_STATISTICS MemoryStatistics);
 XBSYSAPI BOOLEAN NTAPI MmIsAddressValid(PVOID VirtualAddress);
 XBSYSAPI ULONG NTAPI MmQueryAllocationSize(PVOID BaseAddress);

@@ -1376,12 +1376,18 @@ void (*g_game_state_load_callbacks[5])(long) =
 };
 }
 
+// The original Xbox: a saved state's bytes are the drive's writes, which the page tables do not see, so the next copy of
+// each mirror is whole. (This was at every unlock of a mirrored region's primary: with the main thread drawing,
+// c_rasterizer::dispose unlocks it each frame, and each frame copied all 3.3 MB, 12 ms on the console.)
+extern "C" void xbox_mirror_all_stale(void);
+
 // @address 0x1d6948 game_state_prepare_for_load
 extern "C" void game_state_prepare_for_load(int arg)
 {
     int fence;
     long token;
     int *marks;
+    xbox_mirror_all_stale();
     g_game_state_shared_lock.render_thread_lock = ::_internal_halt_render_thread_and_lock_resources("..\\saved_games\\game_state_procs.cpp", 0x134);
     fence = g_game_state_render_fence;
     D3DDevice_IsFencePending(fence);

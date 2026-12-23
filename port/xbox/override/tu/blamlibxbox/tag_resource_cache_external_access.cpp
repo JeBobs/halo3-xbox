@@ -1451,14 +1451,14 @@ extern "C" void tag_resource_cache_new_update_zones(c_tag_resource_cache_new *ca
     tag_resource_cache_new_update_pages(cache, 0);
     bool success;
     // (the original Xbox, the page cache split: a page of the GPU's refused while the required pages load is the map
-    // not fitting, which stops the game with the report, not a load that succeeded)
+    // not fitting, which stops the game with the report, not a load that succeeded; so too at a campaign level's zone
+    // set switch, which comes here not synchronous: Sierra 117's went on and drew from a vertex buffer that was null)
     const long refused_before = xbox_page_cache_refusals();
     if (!synchronous)
         success = tag_resource_page_table_read_required_pages(&cache->m_page_table, listener, false, synchronous, flag_receiver);
     else
         success = cache->m_page_table.load_required_pages(listener, false, synchronous, flag_receiver);
-    if (synchronous)
-        xbox_page_cache_check_required(&cache->m_page_table, refused_before);
+    xbox_page_cache_check_required(&cache->m_page_table, refused_before);
     {
         static long logged;
         if (logged < 16)

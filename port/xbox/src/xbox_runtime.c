@@ -96,8 +96,11 @@ static const char *const console_defaults[][2] =
 	{ "HALO3_XBOX_MEM_PROBE", "1" },
 	{ "HALO3_XBOX_NETWORK", "1" },
 	{ "HALO3_XBOX_REMOTE", "1" },
-	{ "HALO3_XBOX_FLOAT_Z", "0" },
-	{ "HALO3_XBOX_LOW_GPU_POOL", "1" },
+	/* what the main menu's QUIT TO XBOX DASHBOARD and the network's EXIT start (nx_exit_to_launcher): an XBE on C:, E:, F: or G:;
+	empty, or not there: the dashboard */
+	{ "HALO3_XBOX_LAUNCHER", "E:\\DEVKIT\\0_NXLauncher\\default.xbe" },
+	{ "HALO3_XBOX_FLOAT_Z", "1" },
+	{ "HALO3_XBOX_LOW_GPU_POOL", "0" },
 	{ "HALO3_XBOX_WC_CACHE", "1" },
 	{ "HALO3_XBOX_SHADOWS", "0" },
 	/* persistent HDD log file ("auto": T:\halo3.log with Z:\halo3.log fallback,
@@ -405,6 +408,9 @@ void port_exit(int code)
 	nx_log_flush();
 	for (port = 0; port < NX_INPUT_PORTS; port++)
 		nx_input_rumble(port, 0, 0);
+	/* the player left; anything else is a failure, whose notice exit shows (nx_kernel.c exit_notice) */
+	if (code == 0)
+		nx_exit_to_launcher();
 	exit(code);
 }
 

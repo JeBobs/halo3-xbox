@@ -241,9 +241,12 @@ void c_main_menu_screen_widget::update_main_menu()
                 if (get_alpha_is_internal_beta()) {
                     menu->set_disabled_element(_main_menu_string_name, _main_menu_string_campaign);
                     menu->set_disabled_element(_main_menu_string_name, _main_menu_string_mapeditor);
-                } else {
+                }
+#ifndef PORT_XBOX // the original Xbox shows QUIT TO XBOX DASHBOARD: it starts HALO3_XBOX_LAUNCHER
+                else {
                     menu->set_disabled_element(_main_menu_string_name, _main_menu_string_leave_game);
                 }
+#endif
                 if (get_alpha_custom_games_disabled())
                     menu->set_disabled_element(_main_menu_string_name, _main_menu_string_multiplayer);
                 if (get_alpha_is_locked_down()) {

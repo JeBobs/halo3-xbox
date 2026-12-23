@@ -68,6 +68,10 @@ _CAMPAIGN_EXTRA = {
                    "--drop=objects\\levels\\solo\\010_jungle\\foliage\\*"],
 }
 
+# the foliage alone, without the 128 MB level's look
+# (and Sierra 117 has no room for the normals of characters and weapons: 1.6 MB)
+_CAMPAIGN64_EXTRA = {"005_intro": ["--geometry-packed-normals"], "010_jungle": _CAMPAIGN_EXTRA["010_jungle"][1:]}
+
 _LOOK128_OWN = {"chill", "construct", "cyberdyne", "deadlock", "guardian", "isolation", "salvation", "shrine",
                 "snowbound", "zanzibar"}
 _LOOK128_LATE = {"guardian", "isolation", "salvation", "shrine"}
@@ -149,13 +153,18 @@ def _recipe(console, name):
             if name in _MB64_OWN:
                 options.append(f"@look/mb64/{name}68.args")
             return options + _look64(name)
+        if name in dict(CAMPAIGN):
+            # (tests: a 64 MB disc has no campaign, maps_for; one level at a time with --maps)
+            return (["@look/mb64/campaign64.args"] + _CAMPAIGN64_EXTRA.get(name, []) +
+                    ["@look/mb64/look68.args", "@look/mb64/weapons64.args", "--terrain-layer-side=0",
+                     "--terrain-colour-entry=base", "--lightmap-exposure=camera"])
     raise KeyError(f"no recipe for {name} on {console} MB")
 
 
 def map_environment(console, name):
     """Settings the map's converter reads from its environment: a 64 MB map's sheen masks (tools64 h3x_native.py:
     232, a mask this near white everywhere dropped; 0, every mask dropped)."""
-    if console == 64 and name in dict(MULTIPLAYER):
+    if console == 64 and name != "mainmenu":
         return {"H3X_MASK_FLOOR": "232" if name in _MB64_MASKS else "0"}
     return {}
 
@@ -164,7 +173,7 @@ def animation_options(console, name):
     """h3x_animpack.py's options: multiplayer maps' animations within 2 degrees and 10 mm of the original, first-person
     ones within a quarter of that, 0.5 degree and 2.5 mm (codec 10, build 91), the campaign's and the main menu's packed
     without loss (codec 9, build 88)."""
-    return ["--lossy", "2.0"] if name in dict(MULTIPLAYER) else []
+    return ["--lossy", "2.0"] if name in dict(MULTIPLAYER) or (console == 64 and name != "mainmenu") else []
 
 
 def map_tool(console):

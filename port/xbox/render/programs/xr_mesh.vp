@@ -23,23 +23,25 @@
 # c[67], c[68]    (build 87) the fourth texture's coordinate, likewise (a
 #                 second detail map: two_detail; ones and zeros for the
 #                 coordinate as it is: a terrain's layer weights).
-# c[59] to c[64]  the fog (xr_game.c, "the atmosphere"; zeros give none):
-#                 c[59] minus the eye (x, y, z), the distance's bias (w)
-#                 c[60] minus the sun's direction (x, y, z), one (w)
-#                 c[61] 0.5, half the eye's height less the sea's, then minus
-#                       log2(e) over each height scale (Mie's, Rayleigh's)
-#                 c[62] minus each extinction times log2(e) (Mie's, Rayleigh's),
-#                       minus twice the phase's g, one plus g
-#                 c[63] the Rayleigh light's colour for the display (xyz) and
-#                       its weight (w); c[64] the Mie light's, likewise
-# c[76] to c[79]  world to clip space, a row each (the game's view and projection)
-# c[80]           clip space to the frame buffer: the x, y and depth scales; its
-#                 w is 0, the program's zero
+# c[59] to c[64]  the fog (xr_fog.c, xr_fog_constants; zeros give none):
+#                 c[59] the screen's scales undone (x, y, w to the view's axes),
+#                       the distance's bias (w)
+#                 c[60] half the world's up in the view's axes, the middle's
+#                       height over the sea level at the eye (w)
+#                 c[61] minus each extinction times log2(e) (Mie's, Rayleigh's),
+#                       then minus log2(e) over each height scale
+#                 c[62] to c[64] the scattered light's colour for the display: a
+#                       parabola over the angle's cosine (one, x, x squared)
+# c[76] to c[79]  the vertex as it is stored to clip space, a row each, x, y and
+#                 depth times the frame buffer's scales (xr_mesh.c, clip_matrix:
+#                 the position's scale and offset, the mesh's node, the game's
+#                 view and projection in one)
+# c[80]           w is 0, the program's zero
 # c[81]           the frame buffer's offsets (w 0)
-# c[82] to c[84]  the position's sign repair, scale (w 0) and offset (w 1)
+# c[82]           the position's sign repair
 # c[85] to c[87]  the texture coordinates' sign repair, scale and offset
 # c[88]           the vertex colour: the material's
-# c[89] to c[91]  the mesh's node: model to world space, a row each
+# c[89]           minus the sun's direction in the view's axes
 # c[92]           x: 1 with a colour a vertex (v[COL0]), 0 without; y: one less x
 # c[93]           a lightmap's coordinates (v[TEX1]): x 65536, y 1 / 65535,
 #                 z 0, w 1; zeros without one
@@ -49,22 +51,15 @@
 # The position leaves as Direct3D's programs left it on this GPU: scaled to the
 # frame buffer, divided by w (RCC: clamped, so a vertex on the eye's plane
 # divides by a small number, not by zero), offset, with w itself passed on for
-# the clipping and the textures' perspective. (Its instructions are the same as
-# before, in the same order: a terrain's second pass, xr_mesh_terrain.vp, must
-# land on the same depths.)
+# the clipping and the textures' perspective. (A terrain's second pass,
+# xr_mesh_terrain.vp, must land on the same depths: its instructions here are
+# that program's, the sign repair of a world vertex adding nothing.)
 SLT R1, v[OPOS], c[80].w;
 MAD R0, R1, c[82], v[OPOS];
-MUL R0, R0, c[83];
-ADD R0, R0, c[84];
-DP4 R2.x, R0, c[89];
-DP4 R2.y, R0, c[90];
-DP4 R2.z, R0, c[91];
-MOV R2.w, R0.w;
-DP4 R3.x, R2, c[76];
-DP4 R3.y, R2, c[77];
-DP4 R3.z, R2, c[78];
-DP4 R3.w, R2, c[79];
-MUL R3.xyz, R3, c[80];
+DPH R3.x, R0, c[76];
+DPH R3.y, R0, c[77];
+DPH R3.z, R0, c[78];
+DPH R3.w, R0, c[79];
 RCC R1.x, R3.w;
 MAD o[HPOS].xyz, R3, R1.x, c[81];
 MOV o[HPOS].w, R3.w;
@@ -100,8 +95,10 @@ MUL o[COL0], R1, c[88];
 # final combiner takes as the fog's alpha), plus the light the air scatters
 # toward the eye (o[COL1], the fog's colour).
 #
-# The distance through the air: the eye's distance, less the bias, not below 0.
-ADD R4.xyz, R2, c[59];
+# The way from the eye, in the view's axes: the clip-space position over the
+# projection's and the frame buffer's scales. The distance through the air: its
+# length, less the bias, not below 0.
+MUL R4.xyz, R3.xyww, c[59];
 DP3 R4.w, R4, R4;
 RSQ R5.x, R4.w;
 MAD R5.y, R4.w, R5.x, c[59].w;
@@ -109,31 +106,20 @@ MAX R5.y, R5.y, c[80].w;
 # The air's density at the middle of the way, above the sea level (each height
 # scale's exponential), times each extinction, times the distance: the optical
 # depth (in powers of two, negated), and the transmittance.
-MAD R5.z, R2.z, c[61].x, c[61].y;
+DPH R5.z, R4, c[60];
 MAX R5.z, R5.z, c[80].w;
 MUL R6.xy, R5.z, c[61].zwzw;
 EXP R7.z, R6.x;
 EXP R8.z, R6.y;
-MUL R7.z, R7.z, c[62].x;
-MAD R7.z, R8.z, c[62].y, R7.z;
+MUL R7.z, R7.z, c[61].x;
+MAD R7.z, R8.z, c[61].y, R7.z;
 MUL R7.z, R7.z, R5.y;
 EXP R7.z, R7.z;
 MOV o[FOGC].x, R7.z;
-# The scattered light by the angle between the sun's light and the view: the
-# Rayleigh phase (1 + cos^2) and the Mie phase (1 + g - 2 g cos)^-1.5, each
-# with its colour; the display's gamma is a square root over their weighted
-# sum (xr_game.c scales the colours so that it is exact at the view's middle).
-DP3 R9.x, R4, c[60];
+# The scattered light by the angle between the sun's light and the view.
+DP3 R9.x, R4, c[89];
 MUL R9.x, R9.x, R5.x;
-MAD R9.y, R9.x, R9.x, c[60].w;
-MAD R9.z, R9.x, c[62].z, c[62].w;
-RSQ R9.w, R9.z;
-MUL R10.x, R9.w, R9.w;
-MUL R9.z, R10.x, R9.w;
-MUL R10.x, R9.y, c[63].w;
-MAD R10.x, R9.z, c[64].w, R10.x;
-RSQ R10.y, R10.x;
-MUL R11.xyz, R9.y, c[63];
-MAD R11.xyz, R9.z, c[64], R11;
-MUL o[COL1].xyz, R11, R10.y;
+MUL R10.xyz, R9.x, c[64];
+ADD R10.xyz, R10, c[63];
+MAD o[COL1].xyz, R10, R9.x, c[62];
 END

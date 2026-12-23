@@ -97,6 +97,7 @@ void xr_2d_draw(const struct xr_2d_state *state, int primitive, const struct xr_
 	xr_state_fog(XR_FOG_NONE, 0);
 	xr_state_immediate_vertices();
 
+	xr_push_primitive_room(vertex_count * VERTEX_DWORDS + 8);
 	p = xr_push_begin(2);
 	xr_push_end(xr_push1(p, NV097_SET_BEGIN_END, (unsigned long)primitive));
 	while (vertex_count)

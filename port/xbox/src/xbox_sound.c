@@ -1509,7 +1509,7 @@ static void fill_and_capture(short *stereo, unsigned long frames)
 	start = __builtin_ia32_rdtsc();
 	engine_fill(stereo, frames);
 	engine_cycles += __builtin_ia32_rdtsc() - start;
-	if (capture_socket < 0)
+	if (capture_socket == -1)
 		return;
 	for (done = 0; done < frames; done += 256)
 	{
@@ -1532,7 +1532,7 @@ static void (*capture_start(void (*fill)(short *stereo, unsigned long frames)))(
 		return fill_and_capture;
 	*colon = 0;
 	capture_socket = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-	if (capture_socket < 0)
+	if (capture_socket == -1)
 		return fill_and_capture;
 	memset(&capture_to, 0, sizeof(capture_to));
 	capture_to.sin_family = AF_INET;

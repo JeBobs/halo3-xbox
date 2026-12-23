@@ -998,6 +998,25 @@ sheets at half size (the UI agent's HUD work needs them).
 - The game state's first two regions (3.7 MB, about 350 KB of them touched a ten seconds) could be moved out too, but
   saved games are read into and written from them by the disk drivers, which do not take a page fault.
 
+## Campaign levels at 64 MB (2026-12-23)
+
+Converted only when named (`verify_recipes.py ... --console 64 --maps 005_intro,010_jungle`; `converter/recipes.py`,
+`tools/look/mb64/campaign64.args`). On the console Arrival holds 28 to 30 frames a second. Sierra 117 plays, at 25 to
+30 where its pages are in memory and 5 to 10 where they are read back from the drive.
+
+- **Tags larger than the memory** (Sierra 117: 39 MB) are paged from their first byte (`load_paged`, `nx_pager.c`) and
+  read a megabyte at a time.
+- **The program's own zeroed data** is lent to the pager as frames, 8 MB of it, and comes back a page at a time when it
+  is touched (`lend_zeroes`; `HALO3_XBOX_LEND=0`: none). What multiplayer does without and start-up gave back to the
+  kernel counts as lent too on a campaign level: more of Havok's runtime pool, and its overflow pool, which path finding
+  borrows.
+- **The light a vertex** is one word, its colour (`--geometry-light-words=1`): 2.7 MB less in Sierra 117's zone set 1.
+- **What does not fit.** A zone set's graphics pages must be in memory together: 19.5 MB on the console, 18.7 MB in
+  xemu. Sierra 117's need 16.6 to 19.3 MB, but 20.9 (zone set 9) and 22.4 (zone set 11). A switch to one that does not
+  fit stops with "THIS MAP DOES NOT FIT", not at a null vertex buffer.
+- **One campaign level is cached at a time** (`xbox_storage.c` cache_layout), so the loader's copy of Arrival ahead of
+  time waits while another level is loaded (`cache_files_windows_request_map_load`).
+
 ## Measuring
 
 - `HALO3_XBOX_MEMORY_REPORT=1`: with the watchdog's `memory now` lines (the first four, then every

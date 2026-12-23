@@ -1,7 +1,0 @@
-!!VP1.1
-# the 2D program
-MUL R0, v[OPOS], c[0];
-ADD o[HPOS], R0, c[1];
-MUL o[COL0], v[COL0], c[2];
-MUL o[TEX0], v[TEX0], c[3];
-END

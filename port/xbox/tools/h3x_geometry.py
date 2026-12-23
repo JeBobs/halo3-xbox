@@ -91,10 +91,11 @@ DECLARATION_NAMES = {1: "world", 2: "rigid", 3: "skinned", 4: "lightmap coordina
 # declaration: (retail stride, the 32-bit words of a vertex that stay, the vertex type of the meshes that use it)
 VECTORLESS = {1: (32, (0, 1, 2, 3, 4), 0), 2: (24, (0, 1, 2), 1), 3: (32, (0, 1, 2, 6, 7), 2)}
 # With --geometry-packed-normals: keep word 3 (normal at +12) converted from Xbox 360 DHenN3 (10:11:11 signed)
-# to NV2A D3DVSDT_NORMPACKED3 (11:11:10 signed), stripping tangent/binormal words 4 and 5.
-VECTOR_NORMAL_WORDS = {1: (32, (0, 1, 2, 3, 4, 5), 0), 2: (24, (0, 1, 2, 3), 1), 3: (32, (0, 1, 2, 3, 6, 7), 2)}
-NORMAL_WORD_IN = {1: 5, 2: 3, 3: 3}
-NORMAL_WORD_OUT = {1: 5, 2: 3, 3: 3}
+# to NV2A D3DVSDT_NORMPACKED3 (11:11:10 signed), stripping tangent/binormal words 4 and 5. Models only (the classes
+# rigid and skinned): the renderer lights a level from its lightmap and never reads its normals, and the game's
+# geometry sampler would take a converted one for a DHenN3.
+VECTOR_NORMAL_WORDS = {2: (24, (0, 1, 2, 3), 1), 3: (32, (0, 1, 2, 3, 6, 7), 2)}
+NORMAL_WORD = 3
 PRT_STRIDES = {9: 4, 10: 4, 11: 12}
 LIGHT_DECLARATION, LIGHT_STRIDE = 6, 20
 PRT_STREAM = 3                       # s_mesh.vertex_buffer_indices[3]
@@ -175,7 +176,7 @@ def add_arguments(parser):
                         help="with the class light: which of the five words of a per-vertex lighting vertex stay "
                              "(default 1, the constant term; 0,1 keeps the first two in their places)")
     parser.add_argument("--geometry-packed-normals", action="store_true",
-                        help="keep vertex normals converted offline from Xbox 360 DHenN3 (10:11:11) to native NV2A "
+                        help="keep the models' vertex normals converted offline from Xbox 360 DHenN3 (10:11:11) to native NV2A "
                              "D3DVSDT_NORMPACKED3 (11:11:10) so xr_mesh.c skips runtime CPU normal generation")
 
 
@@ -396,13 +397,13 @@ def _decide(geometry, shape, classes, light_words, packed_normals=False):
     if b.kind != "vertex":
         return
     if b.declaration in VECTORLESS:
-        table = VECTOR_NORMAL_WORDS if packed_normals else VECTORLESS
-        stride, words, vertex_type = table[b.declaration]
         shape.klass = "world" if b.declaration == 1 else "skinned" if b.declaration == 3 else \
             "instances" if geometry.group in LEVEL_GROUPS else "rigid"
+        packed_normals = packed_normals and shape.klass in ("rigid", "skinned")
+        stride, words, vertex_type = (VECTOR_NORMAL_WORDS if packed_normals else VECTORLESS)[b.declaration]
         wanted = (0, vertex_type)
         if packed_normals:
-            shape.convert_normal_word = NORMAL_WORD_OUT[b.declaration]
+            shape.convert_normal_word = NORMAL_WORD
     elif b.declaration in PRT_STRIDES:
         stride, words, shape.klass, wanted = PRT_STRIDES[b.declaration], (), "prt", None
     elif b.declaration == LIGHT_DECLARATION:

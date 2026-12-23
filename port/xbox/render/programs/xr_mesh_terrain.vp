@@ -8,24 +8,22 @@
 #
 # The position is xr_mesh.vp's to the bit, so that the second pass's
 # depth equals the first's and the depth test (less or equal) lets it through:
-# for a world mesh that program's sign repair adds 0, its scale and offset
-# give (x, y, z, 1) and its node is the identity, so the vertex as it is
-# (three floats; the GPU makes w 1) goes into the same four dot products.
+# for a world mesh that program's sign repair adds 0, so the vertex as it is
+# goes into the same four dot products, of the same constants.
 #
-# c[59] to c[62]   xr_mesh.vp's fog: this pass fades to grey (its blend's
+# c[59] to c[61]   xr_mesh.vp's fog: this pass fades to grey (its blend's
 #                  "nothing") as the first pass fades to the fog's colour, so
 #                  it takes only the transmittance
-# c[76] to c[81]   xr_mesh.vp's: world to clip space, the frame buffer's
-#                  scales and offsets
+# c[76] to c[81]   xr_mesh.vp's: the vertex to clip space, the frame buffer's
+#                  offsets
 # c[86], c[87]     the weights' and the first layer's scale: (u, v, 0, 1)
 # c[94], c[95]     the second and third layers' scales, likewise
 # (a world vertex's texture coordinate is (u, v, 0, 1): each product is the
 # scaled coordinate with q 1; no offsets)
-DP4 R3.x, v[OPOS], c[76];
-DP4 R3.y, v[OPOS], c[77];
-DP4 R3.z, v[OPOS], c[78];
-DP4 R3.w, v[OPOS], c[79];
-MUL R3.xyz, R3, c[80];
+DPH R3.x, v[OPOS], c[76];
+DPH R3.y, v[OPOS], c[77];
+DPH R3.z, v[OPOS], c[78];
+DPH R3.w, v[OPOS], c[79];
 RCC R1.x, R3.w;
 MAD o[HPOS].xyz, R3, R1.x, c[81];
 MOV o[HPOS].w, R3.w;
@@ -34,18 +32,18 @@ MUL o[TEX1], v[TEX0], c[87];
 MUL o[TEX2], v[TEX0], c[94];
 MUL o[TEX3], v[TEX0], c[95];
 # the transmittance, as xr_mesh.vp works it out
-ADD R4.xyz, v[OPOS], c[59];
+MUL R4.xyz, R3.xyww, c[59];
 DP3 R4.w, R4, R4;
 RSQ R5.x, R4.w;
 MAD R5.y, R4.w, R5.x, c[59].w;
 MAX R5.y, R5.y, c[80].w;
-MAD R5.z, v[OPOS].z, c[61].x, c[61].y;
+DPH R5.z, R4, c[60];
 MAX R5.z, R5.z, c[80].w;
 MUL R6.xy, R5.z, c[61].zwzw;
 EXP R7.z, R6.x;
 EXP R8.z, R6.y;
-MUL R7.z, R7.z, c[62].x;
-MAD R7.z, R8.z, c[62].y, R7.z;
+MUL R7.z, R7.z, c[61].x;
+MAD R7.z, R8.z, c[61].y, R7.z;
 MUL R7.z, R7.z, R5.y;
 EXP R7.z, R7.z;
 MOV o[FOGC].x, R7.z;

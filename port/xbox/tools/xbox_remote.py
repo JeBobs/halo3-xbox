@@ -7,7 +7,8 @@ Usage:
   python port/xbox/tools/xbox_remote.py <xbox-ip> status
   python port/xbox/tools/xbox_remote.py <xbox-ip> logs [--out halo3_tail.log]
   python port/xbox/tools/xbox_remote.py <xbox-ip> shot out.bmp
-  python port/xbox/tools/xbox_remote.py <xbox-ip> exit
+  python port/xbox/tools/xbox_remote.py <xbox-ip> exit      (starts the launcher)
+  python port/xbox/tools/xbox_remote.py <xbox-ip> reboot    (to the dashboard)
 """
 import argparse
 import socket
@@ -54,7 +55,7 @@ def send_cmd(host: str, port: int, cmd: str, timeout: float = 10.0) -> tuple[str
 def main() -> int:
     ap = argparse.ArgumentParser(description="halo3-xbox RXDK RemoteControl client (TCP port 1001)")
     ap.add_argument("host", help="Xbox IPv4 address or hostname")
-    ap.add_argument("command", choices=["ping", "status", "logs", "shot", "exit"])
+    ap.add_argument("command", choices=["ping", "status", "logs", "shot", "exit", "reboot"])
     ap.add_argument("output", nargs="?", help="Output file path for shot/logs")
     ap.add_argument("--port", type=int, default=1001)
     args = ap.parse_args()

@@ -148,6 +148,8 @@ void xbox_pager_pool(unsigned long window, unsigned long physical, unsigned long
 /* the page cache split (nx_pager.c): nonzero for an address of the cache's processor part, which the GPU is never
 given (a line for the first few); the line about the pages for the GPU that did not fit, "" when none */
 int xbox_pager_gpu_refused(unsigned long address);
+/* the pager's faults since the start and the microseconds they took, on every thread (both wrap: take differences) */
+void xbox_pager_totals(unsigned long *faults, unsigned long *microseconds);
 void xbox_pager_split_report(char *text, unsigned long size);
 /* the large paging on a console of 128 MB (nx_pager.c, HALO3_XBOX_LARGE_PAGING=1): the addresses reserve_pool adds
 above the pool's memory (0: none), and the page of addresses with a page table of ours the pager reaches frames by */
@@ -437,8 +439,13 @@ unsigned long nx_language(void);
 /* the launch data page: returns nonzero when there is one, with its type
 and 3072 bytes of data */
 int nx_launch_info(unsigned long *type, void *data);
+/* the next restart is no crash: no report on the screen (nx_crash.c) */
+void nx_shutdown_expected(void);
+void nx_restarting(void);
 /* reboots to the dashboard; never returns */
 void nx_launch_dashboard(void);
+/* starts the launcher HALO3_XBOX_LAUNCHER names, or reboots to the dashboard without one; never returns */
+void nx_exit_to_launcher(void);
 /* the display's buffer (640x480, A8R8G8B8), or NULL */
 void *nx_framebuffer(void);
 /* the display's vertical blank */

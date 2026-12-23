@@ -196,6 +196,15 @@ static inline void xr_push_end(unsigned long *end)
 	nx_gpu_end(end);
 }
 
+/* Before a primitive's begin: room for all of it. A chunk of the push buffer that ends within it ends with D3D8's fence,
+whose padding (0x1D90) the GPU refuses between a begin and its end: an "invalid operation" interrupt, some 50 a frame on
+Snowbound. (A draw past a quarter of the small console's push buffer keeps to the old way.) */
+static inline void xr_push_primitive_room(unsigned long dwords)
+{
+	if (dwords <= 16384)
+		(void)xr_push_begin(dwords);
+}
+
 static inline unsigned long *xr_push1(unsigned long *p, unsigned long method, unsigned long value)
 {
 	p[0] = XR_METHOD(1, method);
@@ -279,7 +288,8 @@ enum
 	XR_MESH_CONSTANT_TEXCOORD_SCALE,
 	XR_MESH_CONSTANT_TEXCOORD_OFFSET,
 	XR_MESH_CONSTANT_COLOR,
-	XR_MESH_CONSTANT_NODE,                                     /* three rows: 89 to 91 */
+	XR_MESH_CONSTANT_NODE,                                     /* three rows: 89 to 91 (the shaded program) */
+	XR_MESH_CONSTANT_SUN = XR_MESH_CONSTANT_NODE,              /* xr_mesh.vp's: the fog's */
 	XR_MESH_CONSTANT_SKINNING = 92,
 	XR_MESH_CONSTANT_LIGHT = 93,                               /* xr_mesh.vp's lightmap coordinates */
 	/* xr_mesh.vp's and xr_mesh_skinned.vp's second texture: its coordinates' scale and offset */
@@ -354,6 +364,8 @@ struct xr_viewport
 const struct xr_viewport *xr_viewport(void);
 /* the depth buffer's largest value, as a float (24 bits) */
 float xr_depth_scale(void);
+/* the depth buffer holds 1 at the near plane and 0 at the far one */
+int xr_depth_reversed(void);
 /* the scissor has nothing inside: draws are skipped */
 int xr_scissor_empty(void);
 
@@ -617,7 +629,7 @@ of four floats, at c[XR_MESH_CONSTANT_FOG]); the fog at a point of the world as 
 the colour the fog's, for the display); a sky direction's colour behind the air (background 0xAARRGGBB) as it shows
 through the whole thickness of it */
 int xr_fog_active(void);
-const float *xr_fog_constants(void);
+const float *xr_fog_constants(const float *view_projection, const float *screen_scale);
 unsigned long xr_fog_at(const float *point);
 unsigned long xr_fog_sky(const float *direction, unsigned long background);
 /* the views the atmosphere was given so far (a new view: a new number) */

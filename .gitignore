@@ -5,6 +5,7 @@
 /tmp/
 /local/
 /disc/
+/xbox_deploy.env
 live_account*.json
 *.o
 *.obj

@@ -39,7 +39,8 @@ void __stdcall ReportHardwareError(unsigned long type, unsigned long source,
     unsigned long method, unsigned long data)
 {
     LONG count = InterlockedIncrement(&g_hw_err_count);
-    if (count > 16)
+    /* the first 16, then each doubling: whether they go on */
+    if (count > 16 && (count & (count - 1)))
         return;
 
     unsigned long cls = (*(volatile unsigned long *)0xFD40014CUL) & 0xFFUL;

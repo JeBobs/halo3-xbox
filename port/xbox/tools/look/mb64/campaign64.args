@@ -1,0 +1,28 @@
+# campaign64.args: a campaign level for a console of 64 MB. base64.args' sizes (the budget is the same: the GPU's pages,
+# textures and geometry), without what only multiplayer can spare: every character, prop and weapon stays, because a
+# level's scripts place and name them.
+--sound=none
+--ui-side=128
+--ui-halve=2
+--side=ui\chud\bitmaps\hud_reticles=256
+--side=ui\chud\bitmaps\hud_vehicle_reticles=256
+--side=ui\chud\bitmaps\scopes\*_elements=64
+--side=ui\chud\bitmaps\scopes\spartan_laser_reticule=128
+--side=ui\halox\common\common_bitmaps\emblems=none
+--side=ui\halox\start_menu\panes\common\start_menu_emblems_ui=none
+--side=ui\halox\director\*=none
+--texture-side=64
+--fp-side=64
+--policy=bump=none
+--lightmap-side=256
+--geometry-strip=all
+# the light of a vertex: its colour alone (word 0, the light's direction, only turned an object's shading beside such a
+# surface): Sierra 117's first area has 712,414 of them, 2.7 MB
+--geometry-light-words=1
+# the Arbiter's own arms (the player is the Chief) and the birds
+--drop=objects\characters\dervish\fp\*
+--drop-flocks
+--half-pairs=none
+# the Chief, his arms and the marines' faces a step up: what the player looks at most
+--raise=objects\characters\masterchief\bitmaps\masterchief=128
+--raise=objects\characters\masterchief\fp\bitmaps\efp_arms_x=128
