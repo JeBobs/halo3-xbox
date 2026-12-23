@@ -18,14 +18,10 @@ for it, and the log says to set the clock.
 
 #include <xboxkrnl/xboxkrnl.h>
 #include <windows.h>
-#ifdef HALO3_RXDK
 #include <winsockx.h>
 #define lwip_select select
 #define lwip_send send
 #define lwip_recv recv
-#else
-#include <lwip/sockets.h>
-#endif
 
 #include <errno.h>
 #include <stdlib.h>
@@ -308,20 +304,12 @@ struct live_host_tls
 
 static int would_block(int error)
 {
-#ifdef HALO3_RXDK
 	return error == WSAEWOULDBLOCK;
-#else
-	return error == EWOULDBLOCK || error == EAGAIN;
-#endif
 }
 
 static int last_sock_error(void)
 {
-#ifdef HALO3_RXDK
 	return WSAGetLastError();
-#else
-	return errno;
-#endif
 }
 
 /* waits until the socket can be read (writing 0) or written (writing 1), or the deadline */

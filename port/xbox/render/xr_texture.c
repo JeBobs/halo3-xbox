@@ -27,9 +27,7 @@ console has that much to give until the game's own memory is cut down.
 #include <string.h>
 
 #include "xr_internal.h"
-#ifdef HALO3_RXDK
 #include "../rxdk/rx_gpu.h"
-#endif
 
 /* (a converted map's textures are wrapped where they lie, a slot each: a level has well over a thousand) */
 #define TEXTURE_MAXIMUM 2048
@@ -236,7 +234,6 @@ int xr_texture_cache_start(unsigned long bytes)
 	(the same holds for the game's own memory under xr_texture_wrap). If a
 	console ever shows stale texels, this flag is the first thing to try. */
 	extra = large_memory_title() ? NORMAL_SPACE_BYTES : 0;
-#ifdef HALO3_RXDK
 	{
 		const char *wc_setting = port_xbox_getenv("HALO3_XBOX_WC_CACHE");
 		int want_wc = !wc_setting || wc_setting[0] != '0';
@@ -255,15 +252,6 @@ int xr_texture_cache_start(unsigned long bytes)
 		}
 		cache.write_combined = cache.base ? want_wc : 0;
 	}
-#else
-	cache.base = nx_physical_alloc(bytes + extra, 0xffffffffUL, 4096, PAGE_READWRITE);
-	if (!cache.base && extra)
-	{
-		extra = 0;
-		cache.base = nx_physical_alloc(bytes, 0xffffffffUL, 4096, PAGE_READWRITE);
-	}
-	cache.write_combined = 0;
-#endif
 	if (!cache.base)
 		return 0;
 	cache.physical = nx_physical_address(cache.base);
@@ -727,12 +715,10 @@ void xr_texture_write(struct xr_texture *texture, unsigned long level, const voi
 			__asm__ __volatile__("sfence" ::: "memory");
 		return;
 	}
-#ifdef HALO3_RXDK
 	rx_gpu_swizzle_rect(source, pitch, destination, width, height, bytes);
 	if (cache.write_combined)
 		__asm__ __volatile__("sfence" ::: "memory");
 	return;
-#endif
 	xr_swizzle_masks(width, height, &mask_x, &mask_y);
 	offset_y = 0;
 	for (row = 0; row < height; row++)

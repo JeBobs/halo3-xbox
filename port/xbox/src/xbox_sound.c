@@ -71,14 +71,9 @@ log names the sound tags the game asked for, played or refused).
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef HALO3_RXDK
 #include <winsockx.h>
 #define lwip_socket socket
 #define lwip_sendto sendto
-#else
-#include <lwip/sockets.h>
-#include <lwip/inet.h>
-#endif
 
 #include "nx.h"
 #include "xbox_sound.h"

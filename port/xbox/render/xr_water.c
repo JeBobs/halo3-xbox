@@ -88,11 +88,7 @@ enum
 };
 
 /* a console of 64 MB (port/xbox/src/nx_kernel.c, where the tree has it) */
-#ifdef HALO3_RXDK
 extern int xbox_memory_small(void);
-#else
-extern int xbox_memory_small(void) __attribute__((weak));
-#endif
 
 static double setting_number(const char *name, double fallback, double low, double high)
 {

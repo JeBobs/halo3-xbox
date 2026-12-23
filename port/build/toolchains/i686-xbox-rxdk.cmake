@@ -12,6 +12,6 @@ set(CMAKE_C_COMPILER_TARGET i386-pc-windows-msvc)
 set(CMAKE_CXX_COMPILER_TARGET i386-pc-windows-msvc)
 set(CMAKE_LINKER lld-link)
 set(HALO3_PORT_TARGET xbox)
-set(HALO3_XBOX_SDK rxdk CACHE STRING "Original Xbox SDK backend: rxdk or nxdk")
+set(HALO3_XBOX_SDK rxdk CACHE STRING "Original Xbox SDK backend (RXDK)")
 # Compiler checks would try to link before the port has a runtime.
 set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)

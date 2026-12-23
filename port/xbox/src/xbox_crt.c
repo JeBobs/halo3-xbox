@@ -31,65 +31,6 @@ int port_xbox_vsprintf(char *buffer, const char *format, va_list arguments);
 
 /* ---------- MSVC's printf names */
 
-#ifndef HALO3_RXDK
-/* _vsnprintf: -1 when the text does not fit, and then no terminator */
-int crt_vsnprintf(char *buffer, size_t count, const char *format, va_list arguments) GAME_NAME(_vsnprintf);
-int crt_vsnprintf(char *buffer, size_t count, const char *format, va_list arguments)
-{
-	char *scratch;
-	int length;
-
-	if (!count)
-		return -1;
-	/* formatted whole first, so the untruncated part matches MSVC's */
-	scratch = malloc(count + 1);
-	if (!scratch)
-		return -1;
-	length = port_xbox_vsnprintf(scratch, count + 1, format, arguments);
-	if (length < 0 || (size_t)length > count)
-	{
-		memcpy(buffer, scratch, count);
-		free(scratch);
-		return -1;
-	}
-	memcpy(buffer, scratch, (size_t)length + 1 > count ? count : (size_t)length + 1);
-	free(scratch);
-	return length;
-}
-
-/* vsprintf_s: an empty string and -1 when it does not fit */
-int crt_vsprintf_s(char *buffer, size_t size, const char *format, va_list arguments) GAME_NAME(vsprintf_s);
-int crt_vsprintf_s(char *buffer, size_t size, const char *format, va_list arguments)
-{
-	int length;
-
-	if (!buffer || !size)
-		return -1;
-	length = port_xbox_vsnprintf(buffer, size, format, arguments);
-	if (length < 0 || (size_t)length >= size)
-	{
-		buffer[0] = 0;
-		return -1;
-	}
-	return length;
-}
-
-static int crt_sprintf_s(char *buffer, size_t size, const char *format, ...)
-{
-	va_list arguments;
-	int length;
-
-	va_start(arguments, format);
-	length = crt_vsprintf_s(buffer, size, format, arguments);
-	va_end(arguments);
-	return length;
-}
-
-static int crt_vsprintf(char *buffer, const char *format, va_list arguments)
-{
-	return port_xbox_vsprintf(buffer, format, arguments);
-}
-#else
 static int crt_sprintf_s(char *buffer, size_t size, const char *format, ...)
 {
 	va_list arguments;
@@ -107,7 +48,6 @@ static int crt_vsprintf(char *buffer, const char *format, va_list arguments)
 {
 	return vsprintf(buffer, format, arguments);
 }
-#endif /* HALO3_RXDK */
 
 /* ---------- a wide printf: the conversions the game's text uses (%s and %ls
 wide, %S and %hs narrow, %c and %C, integers, reals); the numbers go through
