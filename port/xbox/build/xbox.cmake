@@ -256,6 +256,13 @@ target_include_directories(halo3_bearssl PRIVATE "${HALO3_XBOX}/third_party/bear
                            "${HALO3_XBOX}/third_party/bearssl/src" ${halo3_nxdk_includes})
 target_include_directories(halo3_bearssl SYSTEM PRIVATE ${halo3_nxdk_system_includes})
 if(HALO3_XBOX_SDK STREQUAL "rxdk")
+  # -O2 avoids -O3 unroll/inline bloat on 1,097 Halo 3 units (better PIII 16 KB I-cache & smaller XBE);
+  # -fdata-sections lets MSVC link.exe /opt:ref strip dead static/global arrays across all targets.
+  target_compile_options(halo3_game PRIVATE -O2 -fdata-sections)
+  target_compile_options(halo3_sdk PRIVATE -fdata-sections)
+  target_compile_options(halo3_runtime PRIVATE -fdata-sections)
+  target_compile_options(halo3_data PRIVATE -fdata-sections)
+  target_compile_options(halo3_xbox PRIVATE -fdata-sections)
   set_target_properties(halo3_game halo3_sdk halo3_data halo3_xbox halo3_bearssl halo3_runtime
                         PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endif()

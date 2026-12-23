@@ -295,15 +295,13 @@ void nx_log_breadcrumb(const char *stage)
 		log_file_drain(1);
 }
 
-static unsigned long ring_text(char *text);
+static unsigned long ring_text(char *text, unsigned long cap);
 
 void nx_log_write_crash_dump(const char *summary)
 {
 	static const char *const paths[2] = { "T:\\crash_dump.txt", "Z:\\crash_dump.txt" };
-	static char dump_ring[LOG_RING_BYTES];
 	HANDLE file = INVALID_HANDLE_VALUE;
 	const char *chosen = NULL;
-	unsigned long length;
 	DWORD written = 0;
 	int index;
 
@@ -330,14 +328,32 @@ void nx_log_write_crash_dump(const char *summary)
 		WriteFile(file, summary, (DWORD)strlen(summary), &written, NULL);
 		WriteFile(file, "\n", 1, &written, NULL);
 	}
-	length = ring_text(dump_ring);
-	if (length)
+	if (log_ring)
 	{
-		static const char tail_hdr[] = "\n--- LOG TAIL ---\n";
-		unsigned long start = length > 16384 ? length - 16384 : 0;
+		const unsigned long ring_size = LOG_RING_BYTES - LOG_RING_HEADER;
+		unsigned long used = *(volatile unsigned long *)(log_ring + 4);
+		unsigned long avail = used > ring_size ? ring_size : used;
+		unsigned long tail = avail > 16384UL ? 16384UL : avail;
+		unsigned long pos = used - tail;
+		char chunk[512];
 
-		WriteFile(file, tail_hdr, sizeof(tail_hdr) - 1, &written, NULL);
-		WriteFile(file, dump_ring + start, (DWORD)(length - start), &written, NULL);
+		if (tail > 0)
+		{
+			static const char tail_hdr[] = "\n--- LOG TAIL ---\n";
+
+			WriteFile(file, tail_hdr, sizeof(tail_hdr) - 1, &written, NULL);
+			while (tail > 0)
+			{
+				unsigned long n = tail > sizeof(chunk) ? (unsigned long)sizeof(chunk) : tail;
+				unsigned long i;
+
+				for (i = 0; i < n; i++)
+					chunk[i] = log_ring[LOG_RING_HEADER + (pos + i) % ring_size];
+				WriteFile(file, chunk, (DWORD)n, &written, NULL);
+				pos += n;
+				tail -= n;
+			}
+		}
 	}
 	nx_flush_file(file);
 	CloseHandle(file);
@@ -874,18 +890,23 @@ static void screen_print(const char *text)
 }
 
 /* the ring's text, oldest first, for the screen (a crash report, the exit) */
-static char ring_copy[LOG_RING_BYTES];
+/* Only kept for print_exit_summary's last 16 KB scan (was 64 KB). */
+#define RING_SUMMARY_BYTES 16384
+static char ring_copy[RING_SUMMARY_BYTES];
 
-/* the ring's text, oldest first, into text (LOG_RING_BYTES); its length */
-static unsigned long ring_text(char *text)
+/* the ring's trailing text, oldest first, into text (at most cap bytes); its length */
+static unsigned long ring_text(char *text, unsigned long cap)
 {
 	const unsigned long size = LOG_RING_BYTES - LOG_RING_HEADER;
-	unsigned long used, start, index, length = 0;
+	unsigned long used, start, avail, index, length = 0;
 
-	if (!log_ring)
+	if (!log_ring || cap == 0)
 		return 0;
 	used = *(volatile unsigned long *)(log_ring + 4);
-	start = used > size ? used - size : 0;
+	avail = used > size ? size : used;
+	if (avail > cap - 1)
+		avail = cap - 1;
+	start = used - avail;
 	for (index = start; index < used; index++)
 		text[length++] = log_ring[LOG_RING_HEADER + index % size];
 	text[length] = 0;
@@ -926,7 +947,7 @@ void nx_print_screen_shown(void)
 	/* (at 720p in the low 64 MB the screen was the depth buffer meanwhile,
 	nx_gpu_depth_buffer) */
 	debugClearScreen();
-	length = ring_text(text);
+	length = ring_text(text, sizeof(ring_copy));
 	/* the last lines, from the first whole one */
 	first = length > REPLAY_BYTES ? strchr(text + length - REPLAY_BYTES, '\n') : NULL;
 	screen_print(first ? first + 1 : text + (length > REPLAY_BYTES ? length - REPLAY_BYTES : 0));
@@ -1003,7 +1024,7 @@ static void print_exit_summary(void)
 	};
 	enum { MAXIMUM_FATAL = 3, MAXIMUM_FAILURES = 5, LAST_LINES = 7 };
 	char *text = ring_copy;
-	unsigned long length = ring_text(text);
+	unsigned long length = ring_text(text, sizeof(ring_copy));
 	const char *cursor, *end = text + length;
 	int found, lines = 0;
 

@@ -533,6 +533,8 @@ def finalize_xbe(
         f"/TESTNAME:{title}",
         f"/TESTID:0x{title_id}",
         "/NOLIBWARN",
+        "/NOPRELOAD:BINK",
+        "/NOPRELOAD:D3DX",
         "/STACK:0x80000",
         "/INITFLAGS:0x00000001",
     ]

@@ -326,10 +326,13 @@ static int by_count(const void *a, const void *b)
 
 static void report(void)
 {
-	static struct profile_entry sorted[TABLE_SIZE];
+	struct profile_entry *sorted = nx_cpu_alloc(TABLE_SIZE * sizeof(struct profile_entry));
 	unsigned long used = 0, index, shown;
 	char text[900];
 	long thread;
+
+	if (!sorted)
+		return;
 
 	for (index = 0; index < TABLE_SIZE; index++)
 		if (table[index].key)
@@ -402,6 +405,7 @@ static void report(void)
 	table_used = table_dropped = ticks = 0;
 	for (thread = 0; thread < thread_count; thread++)
 		threads[thread].samples = threads[thread].returning = threads[thread].waiting = 0;
+	nx_cpu_free(sorted);
 }
 
 static unsigned long __stdcall profile_thread_main(void *parameter)
