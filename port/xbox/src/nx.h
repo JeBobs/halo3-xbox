@@ -46,8 +46,10 @@ void nx_mark_fault(int slot, const unsigned long *values, int count);
 
 /* text to the kernel's debug output and the screen console */
 void nx_print(const char *text);
-/* text to the log alone (the ring and the network) */
+/* text to the log alone (the ring, the file log and the network) */
 void nx_log_quiet(const char *text);
+/* backend-neutral diagnostics contract (port/xbox/include/xbox_diag.h) */
+#include "xbox_diag.h"
 /* the name of the last Win32 call the platform layer traced (xbox_win32.c) */
 const char *platform_last_call(void);
 /* the last file the game could not open for writing, with its error ("" for none): xbox_win32.c */
@@ -277,6 +279,9 @@ void nx_gpu_selftest(void);
 /* ten seconds of the renderer's own test screen (port/xbox/render), on the
 same thread; HALO3_XBOX_RENDER_TEST=0 turns it off */
 void nx_renderer_selftest(void);
+/* size the renderer's texture cache for this console (must run even when
+HALO3_XBOX_RENDER_TEST=0 so 64 MB consoles keep their 512 KB cap) */
+void nx_renderer_configure(void);
 /* how many Win32 calls the platform layer traced (xbox_win32.c) */
 unsigned long platform_call_count(void);
 /* the first `count` addresses of the executable's code on the calling

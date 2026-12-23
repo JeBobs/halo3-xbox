@@ -38,6 +38,8 @@ keeps it on any computer of that network. */
 static int log_socket = -1;
 static struct sockaddr_in log_address;
 static struct sockaddr_in log_broadcast_address;
+static struct sockaddr_in log_custom_address;
+static int log_has_custom_host;
 
 unsigned long posix_local_ipv4_address(void); /* nx_net.c, network byte order */
 
@@ -48,6 +50,8 @@ static const struct sockaddr_in *log_destination(void)
 
 	if (!address)
 		return NULL;
+	if (log_has_custom_host)
+		return &log_custom_address;
 	if ((address & 0xFFFFFF00UL) == 0x0A000200UL)
 		return &log_address;
 	return &log_broadcast_address;
@@ -55,12 +59,20 @@ static const struct sockaddr_in *log_destination(void)
 
 /* every line also goes into a ring in contiguous memory, at any IRQL and
 without a lock, for reading out of a stopped emulator (pmemsave at the
-physical address the start-up log gives): the last words of a crash that
-the network could not carry */
-#define LOG_RING_BYTES 16384
+physical address the start-up log gives), draining to the HDD log file,
+and sending over UDP */
+#define LOG_RING_BYTES 65536
 #define LOG_RING_HEADER 16
 
 static char *log_ring;
+static HANDLE log_file = INVALID_HANDLE_VALUE;
+static char log_file_path[64];
+static unsigned long log_file_written;
+static volatile long log_file_busy;
+static volatile int log_boot_mode = 1;
+static int log_thread_started;
+
+unsigned long port_xbox_flush_volume(const char *folder); /* xbox_storage.c */
 
 static void log_ring_start(void)
 {
@@ -120,6 +132,8 @@ static void log_send_pending(void)
 		log_sent = used;
 		return;
 	}
+	if (log_socket < 0)
+		return;
 	/* (the ring keeps the lines until there is an address to send from) */
 	if (!destination)
 		return;
@@ -149,51 +163,280 @@ static void log_send_pending(void)
 	}
 }
 
+static void log_make_prev_path(const char *path, char *prev, size_t prev_size)
+{
+	const char *dot = strrchr(path, '.');
+	const char *sep = strrchr(path, '\\');
+
+	if (dot && (!sep || dot > sep) && !strcmp(dot, ".log"))
+	{
+		size_t base_len = (size_t)(dot - path);
+
+		if (base_len + 10 < prev_size)
+		{
+			memcpy(prev, path, base_len);
+			strcpy(prev + base_len, ".prev.log");
+			return;
+		}
+	}
+	snprintf(prev, prev_size, "%s.prev", path);
+}
+
+static void log_file_drain(int force_flush)
+{
+	const unsigned long size = LOG_RING_BYTES - LOG_RING_HEADER;
+	unsigned long used;
+	int wrote_any = 0;
+
+	if (log_file == INVALID_HANDLE_VALUE || !log_ring || KeGetCurrentIrql() != PASSIVE_LEVEL)
+		return;
+	/* non-blocking try-lock: never recurse or deadlock on a contended print */
+	if (__atomic_exchange_n(&log_file_busy, 1, __ATOMIC_ACQUIRE))
+		return;
+	used = *(volatile unsigned long *)(log_ring + 4);
+	if (used - log_file_written > size)
+		log_file_written = used - size;
+	while (log_file_written != used)
+	{
+		char chunk[1024];
+		unsigned long count = 0;
+		DWORD written = 0;
+
+		while (log_file_written != used && count < sizeof(chunk))
+			chunk[count++] = log_ring[LOG_RING_HEADER + log_file_written++ % size];
+		if (!WriteFile(log_file, chunk, count, &written, NULL))
+			break;
+		wrote_any = 1;
+	}
+	if (force_flush && wrote_any)
+		nx_flush_file(log_file);
+	__atomic_store_n(&log_file_busy, 0, __ATOMIC_RELEASE);
+}
+
+static void log_file_start(void)
+{
+	const char *setting = port_xbox_getenv("HALO3_XBOX_LOG_FILE");
+	const char *candidates[3] = { NULL, NULL, NULL };
+	int count = 0, index;
+
+	if (log_file != INVALID_HANDLE_VALUE)
+		return;
+	if (setting && setting[0] == '0' && setting[1] == 0)
+	{
+		nx_print("halo3-xbox: [boot] file logging disabled (HALO3_XBOX_LOG_FILE=0)\n");
+		return;
+	}
+	if (setting && setting[0] && strcmp(setting, "auto") != 0)
+		candidates[count++] = setting;
+	candidates[count++] = "T:\\halo3.log";
+	candidates[count++] = "Z:\\halo3.log";
+	for (index = 0; index < count; index++)
+	{
+		const char *path = candidates[index];
+		char prev[80];
+		HANDLE handle;
+
+		log_make_prev_path(path, prev, sizeof(prev));
+		DeleteFileA(prev);
+		MoveFileA(path, prev);
+		handle = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+		if (handle != INVALID_HANDLE_VALUE)
+		{
+			char text[128];
+
+			log_file = handle;
+			strncpy(log_file_path, path, sizeof(log_file_path) - 1);
+			log_file_path[sizeof(log_file_path) - 1] = 0;
+			log_file_written = 0;
+			log_file_drain(1);
+			snprintf(text, sizeof(text), "halo3-xbox: [boot] file log opened: %s\n", log_file_path);
+			nx_print(text);
+			return;
+		}
+	}
+	nx_print("halo3-xbox: [boot] WARNING: could not open HDD log file on T: or Z:\n");
+}
+
+void nx_log_set_boot_mode(int boot)
+{
+	log_boot_mode = boot != 0;
+	if (!log_boot_mode)
+		log_file_drain(1);
+}
+
+void nx_log_flush(void)
+{
+	if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+	{
+		log_file_drain(1);
+		if (log_file_path[0])
+			port_xbox_flush_volume(log_file_path);
+		if (log_socket >= 0)
+			log_send_pending();
+	}
+}
+
+void nx_log_breadcrumb(const char *stage)
+{
+	char text[192];
+
+	if (!stage)
+		return;
+	snprintf(text, sizeof(text), "halo3-xbox: [boot] %s\n", stage);
+	nx_print(text);
+	if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+		log_file_drain(1);
+}
+
+static unsigned long ring_text(char *text);
+
+void nx_log_write_crash_dump(const char *summary)
+{
+	static const char *const paths[2] = { "T:\\crash_dump.txt", "Z:\\crash_dump.txt" };
+	static char dump_ring[LOG_RING_BYTES];
+	HANDLE file = INVALID_HANDLE_VALUE;
+	const char *chosen = NULL;
+	unsigned long length;
+	DWORD written = 0;
+	int index;
+
+	if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+		return;
+	for (index = 0; index < 2; index++)
+	{
+		file = CreateFileA(paths[index], GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+		if (file != INVALID_HANDLE_VALUE)
+		{
+			chosen = paths[index];
+			break;
+		}
+	}
+	if (file == INVALID_HANDLE_VALUE)
+		return;
+	{
+		static const char header[] = "=== HALO3-XBOX CRASH DUMP ===\n";
+
+		WriteFile(file, header, sizeof(header) - 1, &written, NULL);
+	}
+	if (summary && summary[0])
+	{
+		WriteFile(file, summary, (DWORD)strlen(summary), &written, NULL);
+		WriteFile(file, "\n", 1, &written, NULL);
+	}
+	length = ring_text(dump_ring);
+	if (length)
+	{
+		static const char tail_hdr[] = "\n--- LOG TAIL ---\n";
+		unsigned long start = length > 16384 ? length - 16384 : 0;
+
+		WriteFile(file, tail_hdr, sizeof(tail_hdr) - 1, &written, NULL);
+		WriteFile(file, dump_ring + start, (DWORD)(length - start), &written, NULL);
+	}
+	nx_flush_file(file);
+	CloseHandle(file);
+	if (chosen)
+		port_xbox_flush_volume(chosen);
+}
+
 static unsigned long __stdcall log_thread(void *parameter)
 {
+	unsigned long ticks = 0;
+
 	(void)parameter;
 	for (;;)
 	{
 		Sleep(50);
-		log_send_pending();
+		log_file_drain((++ticks % 20) == 0);
+		if (log_socket >= 0)
+			log_send_pending();
 	}
 	return 0;
 }
 
+static void log_thread_ensure(void)
+{
+	HANDLE thread;
+
+	if (log_thread_started || !log_ring)
+		return;
+	log_thread_started = 1;
+	/* above the game, so a busy game thread does not hold the log back */
+	thread = nx_create_thread(16 * 1024, log_thread, NULL, 0, NULL);
+	if (thread)
+		SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL);
+}
+
 static void log_start(void)
 {
+	const char *net_setting = port_xbox_getenv("HALO3_XBOX_NETWORK");
+	const char *host_setting = port_xbox_getenv("HALO3_XBOX_LOG_HOST");
+	const char *port_setting = port_xbox_getenv("HALO3_XBOX_LOG_PORT");
+	unsigned long port = LOG_PORT;
 	int network;
 
 	if (!log_ring)
 		log_ring_start();
+	log_thread_ensure();
+	if (port_setting && port_setting[0])
+	{
+		unsigned long parsed = strtoul(port_setting, NULL, 10);
+
+		if (parsed > 0 && parsed <= 65535UL)
+			port = parsed;
+	}
+	if (net_setting && net_setting[0] == '0' && net_setting[1] == 0)
+	{
+		nx_print("halo3-xbox: [boot] network disabled (HALO3_XBOX_NETWORK=0); logging to HDD file only\n");
+		return;
+	}
+	nx_log_breadcrumb("network init (nxNetInit) begin");
 	/* -1: no network at all; -2: DHCP has not answered yet, but the
 	interface is up and DHCP (and AutoIP after it) carries on, and the ring
 	holds the lines until there is an address to send from */
 	network = nxNetInit(NULL);
+	{
+		char text[96];
+
+		snprintf(text, sizeof(text), "halo3-xbox: [boot] network init (nxNetInit) returned %d\n", network);
+		nx_print(text);
+	}
 	if (network == -1)
 	{
-		debugPrint("halo3-xbox: no network; the log stays on the screen\n");
+		nx_print("halo3-xbox: no network; the log stays on the screen and in HDD file\n");
 		return;
 	}
 	if (network != 0)
-		debugPrint("halo3-xbox: no DHCP address yet; the log goes out once the console has one (DHCP or link-local)\n");
+		nx_print("halo3-xbox: no DHCP address yet; the log goes out once the console has one (DHCP or link-local)\n");
 	log_socket = lwip_socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 	if (log_socket < 0)
 		return;
 	memset(&log_address, 0, sizeof(log_address));
 	log_address.sin_family = AF_INET;
-	log_address.sin_port = htons(LOG_PORT);
+	log_address.sin_port = htons((unsigned short)port);
 	log_address.sin_addr.s_addr = inet_addr(LOG_HOST);
 	log_broadcast_address = log_address;
 	log_broadcast_address.sin_addr.s_addr = htonl(0xFFFFFFFFUL);
-	debugPrint("halo3-xbox: logging to " LOG_HOST ":%d (in xemu), or by broadcast to port %d\n", LOG_PORT, LOG_PORT);
-	if (log_ring)
+	log_has_custom_host = 0;
+	if (host_setting && host_setting[0])
 	{
-		/* above the game, so a busy game thread does not hold the log back */
-		HANDLE thread = nx_create_thread(16 * 1024, log_thread, NULL, 0, NULL);
+		unsigned long custom = inet_addr(host_setting);
 
-		if (thread)
-			SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL);
+		if (custom != INADDR_NONE)
+		{
+			log_custom_address = log_address;
+			log_custom_address.sin_addr.s_addr = custom;
+			log_has_custom_host = 1;
+		}
+	}
+	{
+		char text[160];
+
+		if (log_has_custom_host)
+			snprintf(text, sizeof(text), "halo3-xbox: logging UDP to %s:%lu\n", host_setting, port);
+		else
+			snprintf(text, sizeof(text), "halo3-xbox: logging UDP to " LOG_HOST ":%lu (in xemu), or by broadcast to port %lu\n",
+				port, port);
+		nx_print(text);
 	}
 	{
 		char text[80];
@@ -244,8 +487,8 @@ static void exit_notice(void)
 	}
 	print_exit_summary();
 	nx_report_memory("at exit");
-	/* then the whole log to debug.txt (on the cache partition, Partition3),
-	in case the console is switched off during the wait */
+	/* flush the ring to T:\halo3.log (or Z:\halo3.log) before waiting */
+	nx_log_flush();
 	fflush(NULL);
 	Sleep(30000);
 }
@@ -513,11 +756,28 @@ void nx_startup(void)
 	/* (a second cache partition, for the game's data when neither E: nor Z: can take it: xbox_storage.c) */
 	mount('Y', "\\Device\\Harddisk0\\Partition4");
 	nx_mark(NX_MARK_DRIVES);
-	nx_print("halo3-xbox: starting the network and the log\n");
+	/* open the flushed HDD log right after mounting drives so every subsequent
+	step (settings, data-root probing, network init) is persisted before it runs */
+	log_file_start();
+	nx_log_breadcrumb("reading settings (port_config_init)");
+	port_config_init();
+	nx_log_breadcrumb("starting network and UDP log");
 	log_start();
 	nx_mark(NX_MARK_LOG);
-	file_self_test("U:\\selftest.bin");
-	file_self_test("Z:\\selftest.bin");
+	{
+		const char *fst = port_xbox_getenv("HALO3_XBOX_FILE_SELFTEST");
+
+		if (fst && fst[0] == '1')
+		{
+			nx_log_breadcrumb("file self-tests (HALO3_XBOX_FILE_SELFTEST=1)");
+			file_self_test("U:\\selftest.bin");
+			file_self_test("Z:\\selftest.bin");
+		}
+		else
+		{
+			nx_print("halo3-xbox: [boot] file self-tests skipped (HALO3_XBOX_FILE_SELFTEST=0)\n");
+		}
+	}
 	{
 		/* (the folder was chosen before the network log started: once more where that log has it) */
 		char text[220];
@@ -530,9 +790,6 @@ void nx_startup(void)
 	report_free_space('Z');
 	nx_report_memory("at start-up");
 	nx_mark(NX_MARK_SELF_TESTS);
-	/* upstream's settings (halo3.ini beside the XBE), before the game reads any: port/sdk/runtime/port_config.c */
-	nx_print("halo3-xbox: reading the settings\n");
-	port_config_init();
 	atexit(exit_notice);
 	nx_mark(NX_MARK_STARTED);
 }
@@ -546,6 +803,8 @@ start-up's record of each static constructor it runs */
 void nx_log_quiet(const char *text)
 {
 	log_ring_append(text);
+	if (log_boot_mode && log_file != INVALID_HANDLE_VALUE && KeGetCurrentIrql() == PASSIVE_LEVEL)
+		log_file_drain(1);
 }
 
 /* once the GPU shows the game, nxdk's text screen is hidden: drawing each
@@ -565,7 +824,7 @@ void nx_print_screen_hidden(void)
 	screen_hidden = 1;
 	debugClearScreen();
 	debugPrint("halo3-xbox: the GPU shows the game. A GPU error (pbkit's report below) stops the console;\n"
-		"the log's last lines are on the network (tools/xbox_log.py) and in debug.txt.\n");
+		"the log's last lines are on the network (port/xbox/tools/xbox_log.py) and in T:\\halo3.log / T:\\crash_dump.txt.\n");
 }
 
 /* nxdk's debugPrint formats into 512 bytes and drops the rest: longer text
@@ -733,6 +992,8 @@ static void print_exit_summary(void)
 void nx_print(const char *text)
 {
 	log_ring_append(text);
+	if (log_boot_mode && log_file != INVALID_HANDLE_VALUE && KeGetCurrentIrql() == PASSIVE_LEVEL)
+		log_file_drain(1);
 	if (!screen_hidden)
 	{
 		DbgPrint("%s", text);
@@ -1396,6 +1657,15 @@ static int reserve_pool_above_kernel(unsigned long kernel_pages, unsigned long a
 		nx_print("halo3-xbox:   the memory above 64 MB is the kernel's to give and it gives too little: left alone\n");
 		return 0;
 	}
+	{
+		const char *probe = port_xbox_getenv("HALO3_XBOX_MEM_PROBE");
+
+		if (probe && probe[0] == '0' && probe[1] == 0)
+		{
+			nx_print("halo3-xbox:   upper memory physical probe skipped (HALO3_XBOX_MEM_PROBE=0)\n");
+			return 0;
+		}
+	}
 	nx_print("halo3-xbox:   probing the memory above 64 MB\n");
 	answers = upper_memory_answers();
 	snprintf(text, sizeof(text), "halo3-xbox:   %d of 17 probed pages there answer as memory of their own\n", answers);
@@ -1580,13 +1850,17 @@ static int reserve_pool_gathered(unsigned long total_pages)
 		"; and %lu KB of single pages", virtual_size / 1024);
 	snprintf(text, sizeof(text), "halo3-xbox:   128 MB console: %s\n", pool_summary);
 	nx_print(text);
-	/* (held on the screen for the tester's camera: the game's picture replaces this text once it starts) */
-	nx_print("halo3-xbox:   (going on in 8 seconds; later, BACK and both sticks held for 2 seconds show the memory)\n");
 	{
-		LARGE_INTEGER wait;
+		const char *pause = port_xbox_getenv("HALO3_XBOX_POOL_PAUSE");
 
-		wait.QuadPart = -80000000LL;
-		KeDelayExecutionThread(KernelMode, FALSE, &wait);
+		if (pause && pause[0] == '1')
+		{
+			LARGE_INTEGER wait;
+
+			nx_print("halo3-xbox:   (pausing 8 seconds; HALO3_XBOX_POOL_PAUSE=1)\n");
+			wait.QuadPart = -80000000LL;
+			KeDelayExecutionThread(KernelMode, FALSE, &wait);
+		}
 	}
 	whole = total + virtual_size;
 	if (whole < 0x02000000UL)
