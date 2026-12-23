@@ -209,10 +209,18 @@ VIDEO_MODE XVideoGetMode(void)
     return g_mode;
 }
 
+void rx_video_release_boot_fb(void)
+{
+    if (g_boot_fb)
+    {
+        MmFreeContiguousMemory(g_boot_fb);
+        g_boot_fb = NULL;
+        g_boot_fb_bytes = 0;
+    }
+}
+
 void *XVideoGetFB(void)
 {
-    if (!g_boot_fb)
-        g_boot_fb = AvGetSavedDataAddress();
     return g_boot_fb;
 }
 

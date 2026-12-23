@@ -12,6 +12,9 @@
 extern "C" {
 #endif
 
+/* Frees the pre-D3D boot framebuffer so CreateDevice gets ~1.2 MB of low contiguous RAM back. */
+void rx_video_release_boot_fb(void);
+
 /* Returns the live IDirect3DDevice8* (or NULL before nx_gpu_start succeeds). */
 void *rx_gpu_device(void);
 

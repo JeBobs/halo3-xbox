@@ -1494,6 +1494,7 @@ int xr_start(void)
 		xr_log("the GPU did not start");
 		return 0;
 	}
+	nx_log_breadcrumb("xr_start: nx_gpu_start returned ok");
 	core.width = nx_gpu_back_buffer_width();
 	core.height = nx_gpu_back_buffer_height();
 	core.pitch = nx_gpu_back_buffer_pitch();
@@ -1504,6 +1505,13 @@ int xr_start(void)
 		xr_log("no depth buffer of %lu KB, or no back buffer (%lux%lu)", core.pitch * core.height / 1024, core.width,
 			core.height);
 		return 0;
+	}
+	{
+		char crumb[128];
+
+		snprintf(crumb, sizeof(crumb), "xr_start: depth_phys=%08lx (%lux%lu pitch=%lu)",
+			core.depth_buffer, core.width, core.height, core.pitch);
+		nx_log_breadcrumb(crumb);
 	}
 	/* the frames on the display, whatever showed the text console since
 	the GPU started */
@@ -1517,8 +1525,10 @@ int xr_start(void)
 	push_baseline();
 	push_depth_clip();
 	load_programs();
+	nx_log_breadcrumb("xr_start: baseline and vertex programs pushed");
 	if (!xr_texture_cache_start(core.texture_cache_bytes ? core.texture_cache_bytes : XR_DEFAULT_TEXTURE_CACHE_BYTES))
 		xr_log("no memory for the texture cache: textured draws will be plain");
+	nx_log_breadcrumb("xr_start: texture cache initialized");
 	core.viewport.right = (long)core.width;
 	core.viewport.bottom = (long)core.height;
 	core.viewport.max_depth = 1.0f;
@@ -1535,6 +1545,7 @@ int xr_start(void)
 	xr_log("started: %lux%lu (pitch %lu), back buffer %08lx, depth %08lx, %s", core.width, core.height, core.pitch,
 		nx_gpu_back_buffer(), core.depth_buffer, reports ? "fences" : "no report page: no fences");
 	nx_gpu_flush();
+	nx_log_breadcrumb("xr_start: initial push flushed");
 	return 1;
 }
 
@@ -1661,7 +1672,9 @@ void xr_frame_end(void)
 		if (frame_microseconds > core.worst_frame_microseconds)
 			core.worst_frame_microseconds = frame_microseconds;
 	}
-	if (++core.frames % STATISTICS_FRAMES == 0)
+	if (++core.frames == 1)
+		nx_log_breadcrumb("xr_frame_end: first frame swapped");
+	if (core.frames % STATISTICS_FRAMES == 0)
 	{
 		unsigned long long now = nx_microseconds();
 		unsigned long frame_microseconds = (unsigned long)((now - core.stats_from) / STATISTICS_FRAMES);

@@ -62,8 +62,8 @@ static void *g_extra_depth = NULL;
 static unsigned long g_extra_depth_bytes = 0;
 
 enum {
-    RX_DEFAULT_PUSH_CHUNK = 8192,
-    RX_ROOM_MARGIN        = 256,
+    RX_DEFAULT_PUSH_CHUNK = 1024,
+    RX_ROOM_MARGIN        = 64,
 };
 
 static int setting_or(const char *name, int fallback)
@@ -174,16 +174,28 @@ int nx_gpu_start(unsigned long push_buffer_size)
     if (g_started)
         return 1;
 
-    if (push_buffer_size < 512 * 1024)
+    if (xbox_memory_small())
+    {
+        if (push_buffer_size > 256 * 1024 || push_buffer_size == 0)
+            push_buffer_size = 256 * 1024;
+    }
+    else if (push_buffer_size < 512 * 1024)
+    {
         push_buffer_size = 512 * 1024;
+    }
 
     nx_video_configure();
+
+    /* Free the ~1.2 MB boot framebuffer before D3D8 allocates backbuffers/pushbuffer on 64 MB consoles. */
+    rx_video_release_boot_fb();
+    nx_log_breadcrumb("gpu: boot FB freed, calling Direct3DCreate8");
 
     Direct3D_SetPushBufferSize(push_buffer_size, 32 * 1024);
     g_d3d = Direct3DCreate8(D3D_SDK_VERSION);
     if (!g_d3d)
     {
         nx_print("halo3-xbox: rxdk Direct3DCreate8 failed\n");
+        nx_log_flush();
         return 0;
     }
 
@@ -200,7 +212,7 @@ int nx_gpu_start(unsigned long push_buffer_size)
     g_pp.hDeviceWindow = NULL;
     g_pp.Windowed = FALSE;
     g_pp.EnableAutoDepthStencil = TRUE;
-    g_pp.AutoDepthStencilFormat = g_float_z ? D3DFMT_F24S8 : D3DFMT_D24S8;
+    g_pp.AutoDepthStencilFormat = g_float_z ? D3DFMT_LIN_F24S8 : D3DFMT_LIN_D24S8;
     g_pp.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
     g_pp.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_ONE;
 
@@ -211,8 +223,18 @@ int nx_gpu_start(unsigned long push_buffer_size)
         ((g_pp.BackBufferHeight >= 720 && (vflags & XC_VIDEO_FLAGS_HDTV_720p)) ||
          (g_pp.BackBufferHeight < 720 && (vflags & XC_VIDEO_FLAGS_HDTV_480p))))
         g_pp.Flags |= D3DPRESENTFLAG_PROGRESSIVE;
-    else
-        g_pp.Flags |= D3DPRESENTFLAG_INTERLACED;
+
+    {
+        unsigned long total_b = 0, avail_b = 0;
+        char crumb[160];
+        nx_memory_status(&total_b, &avail_b);
+        snprintf(crumb, sizeof(crumb),
+            "gpu: calling CreateDevice (%lux%lu, %u bb, fmt=0x%lx, flags=0x%lx, push=%lu KB, free=%lu KB)",
+            (unsigned long)g_pp.BackBufferWidth, (unsigned long)g_pp.BackBufferHeight,
+            (unsigned)g_pp.BackBufferCount, (unsigned long)g_pp.AutoDepthStencilFormat,
+            (unsigned long)g_pp.Flags, push_buffer_size / 1024UL, avail_b / 1024UL);
+        nx_log_breadcrumb(crumb);
+    }
 
     HRESULT hr = g_d3d->CreateDevice(0, D3DDEVTYPE_HAL, NULL,
         D3DCREATE_HARDWARE_VERTEXPROCESSING, &g_pp, &g_device);
@@ -220,6 +242,13 @@ int nx_gpu_start(unsigned long push_buffer_size)
     {
         /* Fallback cleanly if F24S8 is rejected on any configuration. */
         g_float_z = 0;
+        g_pp.AutoDepthStencilFormat = D3DFMT_LIN_D24S8;
+        hr = g_d3d->CreateDevice(0, D3DDEVTYPE_HAL, NULL,
+            D3DCREATE_HARDWARE_VERTEXPROCESSING, &g_pp, &g_device);
+    }
+    if (FAILED(hr))
+    {
+        /* Fallback to swizzled D24S8 if linear depth is ever rejected. */
         g_pp.AutoDepthStencilFormat = D3DFMT_D24S8;
         hr = g_d3d->CreateDevice(0, D3DDEVTYPE_HAL, NULL,
             D3DCREATE_HARDWARE_VERTEXPROCESSING, &g_pp, &g_device);
@@ -229,6 +258,7 @@ int nx_gpu_start(unsigned long push_buffer_size)
         char line[128];
         snprintf(line, sizeof(line), "halo3-xbox: rxdk CreateDevice failed (%08lx)\n", (unsigned long)hr);
         nx_print(line);
+        nx_log_flush();
         g_d3d->Release();
         g_d3d = NULL;
         return 0;
@@ -249,6 +279,13 @@ int nx_gpu_start(unsigned long push_buffer_size)
         memset(g_reports, 0, NX_GPU_REPORT_BYTES);
 
     refresh_back_buffer_info();
+    {
+        char crumb[160];
+        snprintf(crumb, sizeof(crumb),
+            "gpu: CreateDevice ok (hr=%08lx, ds=0x%lx, bb_phys=%08lx, pitch=%lu)",
+            (unsigned long)hr, (unsigned long)g_pp.AutoDepthStencilFormat, g_bb_phys, g_bb_pitch);
+        nx_log_breadcrumb(crumb);
+    }
     nx_video_apply_widescreen();
     nx_print_screen_hidden();
     g_console_visible = 0;
@@ -260,6 +297,7 @@ int nx_gpu_start(unsigned long push_buffer_size)
         g_bb_width, g_bb_height, (unsigned)(g_pp.BackBufferCount + 1),
         g_float_z ? "F24S8" : "D24S8", push_buffer_size / 1024UL);
     nx_print(line);
+    nx_log_breadcrumb("gpu: nx_gpu_start complete");
     return 1;
 }
 
