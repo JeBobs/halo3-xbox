@@ -1,0 +1,593 @@
+/*
+ * RX_GPU.CPP
+ *
+ * RXDK Direct3D8 backend (replaces pbkit-based nx_gpu.c).
+ * Creates a real IDirect3DDevice8 and bridges nx.h's inline pushbuffer
+ * fast-path (nx_gpu_reserve / nx_gpu_end) directly onto RXDK's
+ * D3DDevice_BeginPush / D3DDevice_EndPush / D3DDevice_KickPushBuffer APIs.
+ *
+ * Also exposes rx_gpu_device() for Phase 3 D3D8 shaders/shadows and
+ * rx_gpu_capture_screenshot_bgr() for RemoteControl SHOT on port 1001.
+ */
+#include <xboxkrnl/xboxkrnl.h>
+#include <hal/video.h>
+
+#include <stdio.h>
+#include <string.h>
+
+#include "nx.h"
+#include "rx_gpu.h"
+
+extern "C" {
+
+extern int xbox_memory_small(void);
+
+/* Shared inline pushbuffer pointers (nx.h) */
+unsigned long *nx_gpu_put = NULL;
+unsigned long *nx_gpu_room_end = NULL;
+unsigned long *nx_gpu_kick_at = NULL;
+volatile unsigned long long nx_gpu_waited_microseconds = 0;
+
+static IDirect3D8 *g_d3d = NULL;
+static IDirect3DDevice8 *g_device = NULL;
+static D3DPRESENT_PARAMETERS g_pp;
+static int g_started = 0;
+static int g_float_z = 0;
+static void *g_reports = NULL;
+static unsigned long g_memory_top = MAXRAM + 1UL;
+static unsigned long long g_frames_shown_at = 0;
+
+static volatile unsigned long g_vblank_count = 0;
+static volatile LONG g_frames_pending = 0;
+static volatile DWORD g_last_swap_fence = 0;
+
+static unsigned long *g_chunk_head = NULL;
+static unsigned long *g_chunk_end = NULL;
+static unsigned long g_stat_kicks = 0;
+static unsigned long g_stat_dwords = 0;
+static ULONGLONG g_stat_wait_ticks = 0;
+
+static PKTHREAD volatile g_console_owner = NULL;
+static int g_console_visible = 0;
+
+/* Cached backbuffer geometry/physical address */
+static unsigned long g_bb_phys = 0;
+static unsigned long g_bb_pitch = 0;
+static unsigned long g_bb_width = 640;
+static unsigned long g_bb_height = 480;
+
+/* Optional custom depth buffer when requested via nx_gpu_depth_buffer() */
+static void *g_extra_depth = NULL;
+static unsigned long g_extra_depth_bytes = 0;
+
+enum {
+    RX_DEFAULT_PUSH_CHUNK = 8192,
+    RX_ROOM_MARGIN        = 256,
+};
+
+static int setting_or(const char *name, int fallback)
+{
+    const char *v = port_xbox_getenv(name);
+    if (v && (v[0] == '0' || v[0] == '1'))
+        return v[0] == '1';
+    return fallback;
+}
+
+static void note_wait(ULONGLONG ticks)
+{
+    ULONGLONG freq = KeQueryPerformanceFrequency();
+    g_stat_wait_ticks += ticks;
+    if (freq)
+        nx_gpu_waited_microseconds += ticks * 1000000ULL / freq;
+}
+
+static void __cdecl on_vblank(D3DVBLANKDATA *data)
+{
+    (void)data;
+    InterlockedIncrement((LONG volatile *)&g_vblank_count);
+}
+
+static void __cdecl on_swap(D3DSWAPDATA *data)
+{
+    (void)data;
+    if (g_frames_pending > 0)
+        InterlockedDecrement(&g_frames_pending);
+}
+
+static void park_unless_console_owner(void)
+{
+    PKTHREAD owner = g_console_owner;
+    if (owner && owner != KeGetCurrentThread())
+    {
+        for (;;)
+            Sleep(1000);
+    }
+}
+
+static void close_active_chunk(void)
+{
+    if (g_chunk_head && g_device)
+    {
+        DWORD *put = (DWORD *)nx_gpu_put;
+        if (put < (DWORD *)g_chunk_head)
+            put = (DWORD *)g_chunk_head;
+        if (put > (DWORD *)g_chunk_end)
+            put = (DWORD *)g_chunk_end;
+        g_stat_dwords += (unsigned long)(put - (DWORD *)g_chunk_head);
+        D3DDevice_EndPush(put);
+        g_stat_kicks++;
+    }
+    g_chunk_head = NULL;
+    g_chunk_end = NULL;
+    nx_gpu_room_end = nx_gpu_put;
+    nx_gpu_kick_at = nx_gpu_put;
+}
+
+static void open_push_chunk(unsigned long min_dwords)
+{
+    if (!g_device)
+        return;
+    unsigned long want = min_dwords + RX_ROOM_MARGIN;
+    if (want < RX_DEFAULT_PUSH_CHUNK)
+        want = RX_DEFAULT_PUSH_CHUNK;
+    ULONGLONG t0 = KeQueryPerformanceCounter();
+    DWORD *ptr = D3DDevice_BeginPush(want);
+    ULONGLONG elapsed = KeQueryPerformanceCounter() - t0;
+    if (elapsed > 2000)
+        note_wait(elapsed);
+    if (!ptr)
+        return;
+    g_chunk_head = (unsigned long *)ptr;
+    g_chunk_end = g_chunk_head + want;
+    nx_gpu_put = g_chunk_head;
+    nx_gpu_room_end = (want > RX_ROOM_MARGIN) ? (g_chunk_end - RX_ROOM_MARGIN) : g_chunk_head;
+    nx_gpu_kick_at = g_chunk_end;
+}
+
+static void refresh_back_buffer_info(void)
+{
+    if (!g_device)
+        return;
+    IDirect3DSurface8 *bb = NULL;
+    if (SUCCEEDED(g_device->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &bb)) && bb)
+    {
+        D3DSURFACE_DESC desc;
+        if (SUCCEEDED(bb->GetDesc(&desc)))
+        {
+            g_bb_width = desc.Width;
+            g_bb_height = desc.Height;
+        }
+        D3DLOCKED_RECT locked;
+        if (SUCCEEDED(bb->LockRect(&locked, NULL, D3DLOCK_NOOVERWRITE | D3DLOCK_READONLY)))
+        {
+            g_bb_pitch = (unsigned long)locked.Pitch;
+            g_bb_phys = (unsigned long)MmGetPhysicalAddress(locked.pBits) & 0x03FFFFFFUL;
+            bb->UnlockRect();
+        }
+        bb->Release();
+    }
+}
+
+int nx_gpu_start(unsigned long push_buffer_size)
+{
+    if (g_started)
+        return 1;
+
+    if (push_buffer_size < 512 * 1024)
+        push_buffer_size = 512 * 1024;
+
+    nx_video_configure();
+
+    Direct3D_SetPushBufferSize(push_buffer_size, 32 * 1024);
+    g_d3d = Direct3DCreate8(D3D_SDK_VERSION);
+    if (!g_d3d)
+    {
+        nx_print("halo3-xbox: rxdk Direct3DCreate8 failed\n");
+        return 0;
+    }
+
+    int two_buf = nx_video_low_memory_hd() || setting_or("HALO3_XBOX_TWO_BUFFERS", xbox_memory_small());
+    g_float_z = setting_or("HALO3_XBOX_FLOAT_Z", 0);
+
+    memset(&g_pp, 0, sizeof(g_pp));
+    g_pp.BackBufferWidth = nx_video_physical_width();
+    g_pp.BackBufferHeight = nx_video_physical_height();
+    g_pp.BackBufferFormat = D3DFMT_LIN_A8R8G8B8;
+    g_pp.BackBufferCount = two_buf ? 1 : 2;
+    g_pp.MultiSampleType = D3DMULTISAMPLE_NONE;
+    g_pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    g_pp.hDeviceWindow = NULL;
+    g_pp.Windowed = FALSE;
+    g_pp.EnableAutoDepthStencil = TRUE;
+    g_pp.AutoDepthStencilFormat = g_float_z ? D3DFMT_F24S8 : D3DFMT_D24S8;
+    g_pp.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
+    g_pp.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_ONE;
+
+    DWORD vflags = nx_video_flags();
+    if (vflags & XC_VIDEO_FLAGS_WIDESCREEN)
+        g_pp.Flags |= D3DPRESENTFLAG_WIDESCREEN;
+    if ((XGetAVPack() == XC_AV_PACK_HDTV) &&
+        ((vflags & XC_VIDEO_FLAGS_HDTV_480p) || (vflags & XC_VIDEO_FLAGS_HDTV_720p)))
+        g_pp.Flags |= D3DPRESENTFLAG_PROGRESSIVE;
+    else
+        g_pp.Flags |= D3DPRESENTFLAG_INTERLACED;
+    g_pp.Flags |= D3DPRESENTFLAG_LOCKABLE_BACKBUFFER;
+
+    HRESULT hr = g_d3d->CreateDevice(0, D3DDEVTYPE_HAL, NULL,
+        D3DCREATE_HARDWARE_VERTEXPROCESSING, &g_pp, &g_device);
+    if (FAILED(hr) && g_float_z)
+    {
+        /* Fallback cleanly if F24S8 is rejected on any configuration. */
+        g_float_z = 0;
+        g_pp.AutoDepthStencilFormat = D3DFMT_D24S8;
+        hr = g_d3d->CreateDevice(0, D3DDEVTYPE_HAL, NULL,
+            D3DCREATE_HARDWARE_VERTEXPROCESSING, &g_pp, &g_device);
+    }
+    if (FAILED(hr) || !g_device)
+    {
+        char line[128];
+        snprintf(line, sizeof(line), "halo3-xbox: rxdk CreateDevice failed (%08lx)\n", (unsigned long)hr);
+        nx_print(line);
+        g_d3d->Release();
+        g_d3d = NULL;
+        return 0;
+    }
+
+    D3DDevice_SetVerticalBlankCallback(on_vblank);
+    D3DDevice_SetSwapCallback(on_swap);
+
+    g_memory_top = xbox_gpu_memory_top();
+    if (nx_high_memory_placed() && nx_physical_top() - 0x5000 > g_memory_top)
+        g_memory_top = nx_physical_top() - 0x5000;
+    if (g_memory_top < MAXRAM + 1UL)
+        g_memory_top = MAXRAM + 1UL;
+
+    g_reports = MmAllocateContiguousMemoryEx(NX_GPU_REPORT_BYTES, 0, MAXRAM, 4096,
+        PAGE_READWRITE | PAGE_NOCACHE);
+    if (g_reports)
+        memset(g_reports, 0, NX_GPU_REPORT_BYTES);
+
+    refresh_back_buffer_info();
+    nx_video_apply_widescreen();
+    nx_print_screen_hidden();
+    g_console_visible = 0;
+    g_started = 1;
+
+    char line[160];
+    snprintf(line, sizeof(line),
+        "halo3-xbox: rxdk D3D8 ready (%lux%lu, %u buffers, %s, push=%lu KB)\n",
+        g_bb_width, g_bb_height, (unsigned)(g_pp.BackBufferCount + 1),
+        g_float_z ? "F24S8" : "D24S8", push_buffer_size / 1024UL);
+    nx_print(line);
+    return 1;
+}
+
+int nx_gpu_started(void)
+{
+    return g_started;
+}
+
+void *rx_gpu_device(void)
+{
+    return g_device;
+}
+
+int rx_gpu_float_z_enabled(void)
+{
+    return g_float_z;
+}
+
+int nx_gpu_flip_pending(void)
+{
+    return g_started && g_frames_pending > 0;
+}
+
+int nx_gpu_back_buffer_in_use(void)
+{
+    if (!g_started)
+        return 0;
+    return g_frames_pending >= (LONG)g_pp.BackBufferCount;
+}
+
+int nx_gpu_frames_pending(void)
+{
+    return g_started ? (int)g_frames_pending : 0;
+}
+
+void *nx_gpu_reports(void)
+{
+    return g_reports;
+}
+
+unsigned long nx_gpu_memory_top(void)
+{
+    return g_memory_top;
+}
+
+void nx_gpu_show_console(void)
+{
+    if (!g_started)
+        return;
+    if (!g_console_owner)
+        g_console_owner = KeGetCurrentThread();
+    close_active_chunk();
+    if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+        D3DDevice_BlockOnFence(D3DDevice_InsertFence());
+    void *fb = XVideoGetFB();
+    if (fb)
+        AvSetSavedDataAddress(fb);
+    g_console_visible = 1;
+    nx_print_screen_shown();
+}
+
+void nx_gpu_release_console(void)
+{
+    g_console_owner = NULL;
+}
+
+unsigned long long nx_gpu_frames_shown_at(void)
+{
+    return g_frames_shown_at;
+}
+
+void nx_gpu_show_frames(void)
+{
+    if (!g_started)
+        return;
+    if (!g_frames_shown_at)
+        g_frames_shown_at = nx_microseconds();
+    g_console_owner = NULL;
+    g_console_visible = 0;
+    nx_print_screen_hidden();
+}
+
+unsigned long nx_gpu_back_buffer(void)
+{
+    if (!g_bb_phys && g_device)
+        refresh_back_buffer_info();
+    return g_bb_phys;
+}
+
+unsigned long nx_gpu_back_buffer_pitch(void)
+{
+    if (!g_bb_pitch && g_device)
+        refresh_back_buffer_info();
+    return g_bb_pitch;
+}
+
+unsigned long nx_gpu_back_buffer_width(void)
+{
+    return g_bb_width;
+}
+
+unsigned long nx_gpu_back_buffer_height(void)
+{
+    return g_bb_height;
+}
+
+unsigned long nx_gpu_depth_buffer(unsigned long bytes)
+{
+    if (g_device && bytes > 0)
+    {
+        IDirect3DSurface8 *ds = NULL;
+        if (SUCCEEDED(g_device->GetDepthStencilSurface(&ds)) && ds)
+        {
+            D3DSURFACE_DESC desc;
+            if (SUCCEEDED(ds->GetDesc(&desc)) && desc.Size >= bytes)
+            {
+                D3DLOCKED_RECT locked;
+                if (SUCCEEDED(ds->LockRect(&locked, NULL, D3DLOCK_NOOVERWRITE | D3DLOCK_READONLY)))
+                {
+                    unsigned long phys = (unsigned long)MmGetPhysicalAddress(locked.pBits) & 0x7FFFFFFFUL;
+                    ds->UnlockRect();
+                    ds->Release();
+                    return phys;
+                }
+            }
+            ds->Release();
+        }
+    }
+    if (!g_extra_depth || g_extra_depth_bytes < bytes)
+    {
+        if (g_extra_depth)
+            MmFreeContiguousMemory(g_extra_depth);
+        g_extra_depth = nx_physical_alloc(bytes, 0xFFFFFFFFUL, 4096,
+            PAGE_READWRITE | PAGE_WRITECOMBINE);
+        g_extra_depth_bytes = g_extra_depth ? bytes : 0;
+        if (g_extra_depth)
+            memset(g_extra_depth, 0, bytes);
+    }
+    return g_extra_depth ? ((unsigned long)MmGetPhysicalAddress(g_extra_depth) & 0x7FFFFFFFUL) : 0;
+}
+
+unsigned long *nx_gpu_begin(void)
+{
+    return nx_gpu_put;
+}
+
+unsigned long *nx_gpu_reserve_slow(unsigned long dwords)
+{
+    park_unless_console_owner();
+    close_active_chunk();
+    open_push_chunk(dwords);
+    return nx_gpu_put;
+}
+
+void nx_gpu_end_slow(unsigned long *end)
+{
+    park_unless_console_owner();
+    nx_gpu_put = end;
+    close_active_chunk();
+    if (g_device)
+        D3DDevice_KickPushBuffer();
+}
+
+void nx_gpu_flush(void)
+{
+    park_unless_console_owner();
+    close_active_chunk();
+    if (g_device)
+        D3DDevice_KickPushBuffer();
+}
+
+unsigned long nx_gpu_room(void)
+{
+    if (!g_chunk_end || !nx_gpu_put || nx_gpu_put >= g_chunk_end)
+        return 0;
+    return (unsigned long)(g_chunk_end - nx_gpu_put);
+}
+
+void nx_gpu_reset(void)
+{
+    close_active_chunk();
+    if (g_device)
+        D3DDevice_KickPushBuffer();
+}
+
+int nx_gpu_finish(void)
+{
+    if (!g_started || !g_device)
+        return 0;
+    park_unless_console_owner();
+    close_active_chunk();
+    InterlockedIncrement(&g_frames_pending);
+    g_last_swap_fence = D3DDevice_Swap(D3DSWAP_DEFAULT);
+    refresh_back_buffer_info();
+    return 0;
+}
+
+void nx_gpu_wait_for_vblank(void)
+{
+    if (g_device)
+    {
+        close_active_chunk();
+        D3DDevice_KickPushBuffer();
+    }
+    nx_gpu_wait_for_vblank_only();
+}
+
+void nx_gpu_wait_for_vblank_only(void)
+{
+    if (!g_started)
+    {
+        XVideoWaitForVBlank();
+        return;
+    }
+    unsigned long start = g_vblank_count;
+    ULONGLONG t0 = KeQueryPerformanceCounter();
+    ULONGLONG limit = KeQueryPerformanceFrequency() / 20; /* 50 ms safety cap */
+    while (g_vblank_count == start)
+    {
+        if (KeQueryPerformanceCounter() - t0 > limit)
+            break;
+        if (KeGetCurrentIrql() == PASSIVE_LEVEL)
+            NtYieldExecution();
+        else
+            __asm__ __volatile__("pause");
+    }
+}
+
+unsigned long nx_gpu_vblank_count(void)
+{
+    return g_vblank_count;
+}
+
+int nx_gpu_busy(void)
+{
+    if (!g_started || !g_device)
+        return 0;
+    close_active_chunk();
+    D3DDevice_KickPushBuffer();
+    return g_last_swap_fence ? (D3DDevice_IsFencePending(g_last_swap_fence) ? 1 : 0) : 0;
+}
+
+void nx_gpu_wait_until_idle(void)
+{
+    if (!g_started || !g_device)
+        return;
+    close_active_chunk();
+    DWORD fence = D3DDevice_InsertFence();
+    ULONGLONG t0 = KeQueryPerformanceCounter();
+    D3DDevice_BlockOnFence(fence);
+    note_wait(KeQueryPerformanceCounter() - t0);
+}
+
+void nx_gpu_drain(void)
+{
+    nx_gpu_wait_until_idle();
+}
+
+unsigned long long nx_microseconds(void)
+{
+    ULONGLONG freq = KeQueryPerformanceFrequency();
+    return freq ? (KeQueryPerformanceCounter() * 1000000ULL / freq) : 0;
+}
+
+void nx_gpu_stats(unsigned long *kicks, unsigned long *dwords, unsigned long *wait_microseconds)
+{
+    ULONGLONG freq = KeQueryPerformanceFrequency();
+    if (kicks) *kicks = g_stat_kicks;
+    if (dwords) *dwords = g_stat_dwords;
+    if (wait_microseconds)
+        *wait_microseconds = freq ? (unsigned long)(g_stat_wait_ticks * 1000000ULL / freq) : 0;
+    g_stat_kicks = 0;
+    g_stat_dwords = 0;
+    g_stat_wait_ticks = 0;
+}
+
+int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_bytes,
+    unsigned long *out_width, unsigned long *out_height)
+{
+    if (!dst_bgr || !out_width || !out_height || !g_started || !g_device)
+        return 0;
+
+    IDirect3DSurface8 *surface = NULL;
+    if (FAILED(g_device->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &surface)) || !surface)
+        return 0;
+
+    D3DSURFACE_DESC desc;
+    if (FAILED(surface->GetDesc(&desc)))
+    {
+        surface->Release();
+        return 0;
+    }
+
+    unsigned long w = desc.Width;
+    unsigned long h = desc.Height;
+    unsigned long needed = w * h * 3UL;
+    if (w == 0 || h == 0 || needed > max_bytes || ((w * 3UL) % 4UL) != 0)
+    {
+        surface->Release();
+        return 0;
+    }
+
+    D3DLOCKED_RECT locked;
+    if (FAILED(surface->LockRect(&locked, NULL, D3DLOCK_READONLY)))
+    {
+        surface->Release();
+        return 0;
+    }
+
+    const unsigned char *src_rows = (const unsigned char *)locked.pBits;
+    unsigned char *dst = dst_bgr;
+    for (unsigned long y = 0; y < h; ++y)
+    {
+        const unsigned char *row = src_rows + y * (unsigned long)locked.Pitch;
+        for (unsigned long x = 0; x < w; ++x)
+        {
+            /* D3DFMT_LIN_A8R8G8B8 / X8R8G8B8 in little-endian memory is B, G, R, A. */
+            dst[0] = row[x * 4 + 0];
+            dst[1] = row[x * 4 + 1];
+            dst[2] = row[x * 4 + 2];
+            dst += 3;
+        }
+    }
+
+    surface->UnlockRect();
+    surface->Release();
+    *out_width = w;
+    *out_height = h;
+    return 1;
+}
+
+} /* extern "C" */
