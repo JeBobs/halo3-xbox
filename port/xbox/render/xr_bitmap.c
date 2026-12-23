@@ -1647,12 +1647,15 @@ void xr_game_host_texture(const void *texture_header)
 		xr_log("more than %d textures filled by the game: %p is not drawn", HOST_TEXTURE_COUNT, texture_header);
 }
 
+extern int xr_texture_cache_written; /* xr_texture.c */
+
 void xr_game_host_texture_changed(const void *texture_header)
 {
 	struct entry *entry = texture_header ? find_entry(texture_header) : NULL;
 
 	if (entry && entry->header == texture_header)
 		entry->changed = 1;
+	xr_texture_cache_written = 1;
 }
 
 void xr_game_host_texture_gone(const void *texture_header)
@@ -1707,6 +1710,8 @@ void xr_bitmap_frame_begin(void)
 
 	if (!bitmaps.streamed_count && !bitmaps.streamed_overflow)
 		return;
+	/* newly paged/byte-swapped resources arrived: flush CPU caches before next draw */
+	xr_texture_cache_written = 1;
 	while (__sync_lock_test_and_set(&bitmaps.streamed_lock, 1))
 		__asm__ __volatile__("pause");
 	count = bitmaps.streamed_count;

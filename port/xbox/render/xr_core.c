@@ -70,6 +70,7 @@ static struct
 	int scissor_known;
 	long scissor_left, scissor_top, scissor_right, scissor_bottom;
 	unsigned long texture_cache_bytes;
+	int frame_wbinvd; /* 1: force full wbinvd every frame (HALO3_XBOX_FRAME_WBINVD=1) */
 	/* fences */
 	unsigned long fence_time;                /* the last fence pushed */
 	volatile unsigned long *fence_done;      /* the last one the GPU passed */
@@ -1552,6 +1553,13 @@ int xr_start(void)
 	core.viewport.right = (long)core.width;
 	core.viewport.bottom = (long)core.height;
 	core.viewport.max_depth = 1.0f;
+	{
+		const char *setting = port_xbox_getenv("HALO3_XBOX_FRAME_WBINVD");
+
+		core.frame_wbinvd = setting && setting[0] == '1';
+	}
+	/* force one initial write-back before the first frame draws */
+	xr_texture_cache_written = 1;
 	core.started = 1;
 	core.stats_from = nx_microseconds();
 	core.stats_from_vblank = nx_gpu_vblank_count();
@@ -1592,9 +1600,14 @@ void xr_frame_begin(void)
 {
 	if (core.in_frame || !xr_start())
 		return;
-	/* what the game wrote since the last frame for the GPU to read where it lies (resources copied and byte-swapped
-	into the page cache, vertex data): in memory before this frame's draws */
-	write_back_caches();
+	/* write back CPU caches only when dirty (newly paged resources, glyph
+	cache updates, or texture/vertex writes), or every frame if forced via
+	HALO3_XBOX_FRAME_WBINVD=1 */
+	if (core.frame_wbinvd || xr_texture_cache_written)
+	{
+		xr_texture_cache_written = 0;
+		write_back_caches();
+	}
 	/* The frame is drawn into the buffer of the frame two before (pbkit
 	rotates three), which must have left the screen: the display flipped
 	past it. Waiting here rather than at the last frame's end lets the
