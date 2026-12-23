@@ -211,9 +211,14 @@ static unsigned long copy_for_gpu(const void *data, unsigned long bytes)
 	}
 	at = (frame & 1) * vertex_copy.half_bytes + vertex_copy.used;
 	memcpy(vertex_copy.block + at, data, bytes);
-	/* (the texture cache's memory is cached: written back before the draw reads it, xr_mesh_draw) */
-	xr_texture_cache_written = 1;
-	vertex_copy.dirty = 1;
+	/* Write-combined staging only needs sfence; cached memory needs wbinvd. */
+	if (xr_texture_cache_is_wc())
+		__asm__ __volatile__("sfence" ::: "memory");
+	else
+	{
+		xr_texture_cache_written = 1;
+		vertex_copy.dirty = 1;
+	}
 	vertex_copy.used += aligned;
 	vertex_copy.memo[vertex_copy.memo_next].data = data;
 	vertex_copy.memo[vertex_copy.memo_next].bytes = bytes;
@@ -271,6 +276,9 @@ the sums kept from then: the same additions in the same order as working out all
 #define NORMAL_LOG_SECONDS 10ULL
 #ifndef PAGE_READWRITE
 #define PAGE_READWRITE 0x04
+#endif
+#ifndef PAGE_WRITECOMBINE
+#define PAGE_WRITECOMBINE 0x400
 #endif
 #include <math.h>
 #include <stdlib.h>
@@ -508,9 +516,14 @@ static int normals_build(struct normal_entry *entry)
 			entry->vertices, entry->part_count, side > 0.0f ? "as wound" : "against the winding", normals.live,
 			normals.bytes / 1024);
 	}
-	/* (the pool is cached memory: written back before the draw reads it, below) */
-	xr_texture_cache_written = 1;
-	vertex_copy.dirty = 1;
+	if (xr_texture_cache_is_wc())
+		__asm__ __volatile__("sfence" ::: "memory");
+	else
+	{
+		/* (the pool is cached memory: written back before the draw reads it, below) */
+		xr_texture_cache_written = 1;
+		vertex_copy.dirty = 1;
+	}
 	return 1;
 }
 
@@ -716,7 +729,11 @@ static unsigned long normals_for(const struct xr_mesh *mesh)
 		}
 		else
 		{
-			normals.pool = nx_physical_alloc(NORMAL_SMALL_POOL_BYTES, 0xffffffffUL, 4096, PAGE_READWRITE);
+			unsigned long prot = xr_texture_cache_is_wc() ? (PAGE_READWRITE | PAGE_WRITECOMBINE) : PAGE_READWRITE;
+
+			normals.pool = nx_physical_alloc(NORMAL_SMALL_POOL_BYTES, 0xffffffffUL, 4096, prot);
+			if (!normals.pool && (prot & PAGE_WRITECOMBINE))
+				normals.pool = nx_physical_alloc(NORMAL_SMALL_POOL_BYTES, 0xffffffffUL, 4096, PAGE_READWRITE);
 			normals.physical = normals.pool ? xr_physical_run(normals.pool, NORMAL_SMALL_POOL_BYTES) : 0;
 			normals.bytes = NORMAL_SMALL_POOL_BYTES;
 		}
@@ -1158,12 +1175,26 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	/* a colour a vertex, likewise */
 	colored = !lit && mesh->vertex_colors && mesh->kind != XR_MESH_SKINNED && mesh->vertex_color_stride >= 4 &&
 		mesh->vertex_color_stride <= 255;
-	/* (h3_fpshade) shaded by the way its surfaces face: with its normals, and (skinned) nodes that end below the
-	shaded programs' constants */
+	/* (h3_fpshade) shaded by the way its surfaces face: prefer native offline
+	D3DVSDT_NORMPACKED3 (rigid stride 16, skinned stride 24) with zero CPU cost,
+	falling back to runtime normals_for() on legacy stride-12/20 maps */
+	int native_normals = 0;
+
 	shade = mesh->shade && packed && !lit && !colored && (mesh->kind == XR_MESH_RIGID ||
 		(mesh->kind == XR_MESH_SKINNED && mesh->node_count <= XR_MESH_SHADE_NODE_MAXIMUM));
 	if (shade)
-		normal_physical = normals_for(mesh);
+	{
+		if ((mesh->kind == XR_MESH_RIGID && mesh->vertex_stride == 16) ||
+			(mesh->kind == XR_MESH_SKINNED && mesh->vertex_stride == 24))
+		{
+			native_normals = 1;
+			normal_physical = physical + 12UL;
+		}
+		else
+		{
+			normal_physical = normals_for(mesh);
+		}
+	}
 	if (mesh->shade && !normal_physical)
 	{
 		normals.refused++;
@@ -1358,8 +1389,16 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	if (shade)
 	{
 		const unsigned long before = xr_state_node_table_writes();
+		float local_shade[XR_MESH_SHADE_CONSTANTS][4];
 
-		xr_state_constants(XR_MESH_CONSTANT_SHADE, &mesh->shade_constants[0][0], XR_MESH_SHADE_CONSTANTS);
+		memcpy(local_shade, mesh->shade_constants, sizeof(local_shade));
+		if (native_normals)
+		{
+			/* D3DVSDT_NORMPACKED3 decodes directly to [-1, 1]; bypass 2*v - 1 remap. */
+			local_shade[1][0] = 1.0f;
+			local_shade[1][1] = 0.0f;
+		}
+		xr_state_constants(XR_MESH_CONSTANT_SHADE, &local_shade[0][0], XR_MESH_SHADE_CONSTANTS);
 		if (meshes.nodes_loaded && meshes.table_writes == before && meshes.node_count <= XR_MESH_SHADE_NODE_MAXIMUM)
 			meshes.table_writes = xr_state_node_table_writes();
 	}
@@ -1497,8 +1536,10 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	}
 	if (shade)
 	{
-		/* (h3_fpshade) the normals worked out for this part (normals_for): four bytes a vertex */
-		formats[XR_SLOT_TEXCOORD2] = XR_SLOT_BYTES(4, 4);
+		if (native_normals)
+			formats[XR_SLOT_TEXCOORD2] = XR_SLOT_NORMPACKED3(stride);
+		else
+			formats[XR_SLOT_TEXCOORD2] = XR_SLOT_BYTES(4, 4);
 		offsets[XR_SLOT_TEXCOORD2] = normal_physical;
 	}
 	xr_state_vertex_arrays(formats, offsets);
