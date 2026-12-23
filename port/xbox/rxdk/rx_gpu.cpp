@@ -11,6 +11,7 @@
  */
 #include <xboxkrnl/xboxkrnl.h>
 #include <hal/video.h>
+#include <xgraphics.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -275,6 +276,53 @@ void *rx_gpu_device(void)
 int rx_gpu_float_z_enabled(void)
 {
     return g_float_z;
+}
+
+unsigned long rx_gpu_insert_fence(void)
+{
+    if (!g_started || !g_device)
+        return 0;
+    close_active_chunk();
+    return (unsigned long)D3DDevice_InsertFence();
+}
+
+int rx_gpu_is_fence_pending(unsigned long fence)
+{
+    if (!g_started || !g_device || !fence)
+        return 0;
+    return D3DDevice_IsFencePending((DWORD)fence) ? 1 : 0;
+}
+
+void rx_gpu_block_on_fence(unsigned long fence)
+{
+    if (!g_started || !g_device || !fence)
+        return;
+    close_active_chunk();
+    ULONGLONG t0 = KeQueryPerformanceCounter();
+    D3DDevice_BlockOnFence((DWORD)fence);
+    note_wait(KeQueryPerformanceCounter() - t0);
+}
+
+void rx_gpu_clear(unsigned long xr_flags, unsigned long color, float depth, unsigned long stencil)
+{
+    if (!g_started || !g_device)
+        return;
+    DWORD d3d_flags = 0;
+    if (xr_flags & 0xF0UL) d3d_flags |= D3DCLEAR_TARGET;
+    if (xr_flags & 0x01UL) d3d_flags |= D3DCLEAR_ZBUFFER;
+    if (xr_flags & 0x02UL) d3d_flags |= D3DCLEAR_STENCIL;
+    if (!d3d_flags)
+        return;
+    close_active_chunk();
+    g_device->Clear(0, NULL, d3d_flags, (D3DCOLOR)color, depth, stencil & 0xFFUL);
+}
+
+void rx_gpu_swizzle_rect(const void *src, unsigned long src_pitch, void *dst,
+    unsigned long width, unsigned long height, unsigned long bytes_per_pixel)
+{
+    if (!src || !dst || !width || !height || !bytes_per_pixel)
+        return;
+    XGSwizzleRect(src, src_pitch, NULL, dst, width, height, NULL, bytes_per_pixel);
 }
 
 int nx_gpu_flip_pending(void)

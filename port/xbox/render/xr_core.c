@@ -31,6 +31,9 @@ programs do it themselves from constants each path loads (xr_2d.c).
 #include <string.h>
 
 #include "xr_internal.h"
+#ifdef HALO3_RXDK
+#include "../rxdk/rx_gpu.h"
+#endif
 
 /* pbkit's (nxdk): the display on the frame buffers again, after the text
 console was put on it (nx_gpu_show_console, which the GPU's start-up test
@@ -75,6 +78,10 @@ static struct
 	unsigned long fence_time;                /* the last fence pushed */
 	volatile unsigned long *fence_done;      /* the last one the GPU passed */
 	unsigned long previous_frame_fence;
+#ifdef HALO3_RXDK
+	unsigned long rx_epoch_fences[64];       /* epoch % 64 -> D3D8 fence handle */
+	unsigned long rx_fence_active;
+#endif
 	/* the statistics' line */
 	unsigned long long stats_from, last_frame_end;
 	unsigned long stats_from_vblank;
@@ -111,6 +118,15 @@ frame ahead of the GPU. */
 
 static void push_fence(void)
 {
+#ifdef HALO3_RXDK
+	unsigned long handle;
+
+	if (!core.rx_fence_active)
+		return;
+	handle = rx_gpu_insert_fence();
+	core.fence_time++;
+	core.rx_epoch_fences[core.fence_time & 63UL] = handle;
+#else
 	unsigned long *p = xr_push_begin(6);
 
 	p = xr_push1(p, NV097_BACK_END_WRITE_SEMAPHORE_RELEASE, ++core.fence_time);
@@ -118,23 +134,48 @@ static void push_fence(void)
 	p = xr_push1(p, NV097_SET_COLOR_CLEAR_VALUE, 0);
 	p = xr_push1(p, NV097_SET_COLOR_CLEAR_VALUE, 0);
 	xr_push_end(p);
+#endif
 }
 
 unsigned long xr_fence_after_draws(void)
 {
+#ifdef HALO3_RXDK
+	return core.rx_fence_active ? core.fence_time + 1 : 0;
+#else
 	return core.fence_done ? core.fence_time + 1 : 0;
+#endif
 }
 
 int xr_fence_passed(unsigned long fence)
 {
+#ifdef HALO3_RXDK
+	if (!core.rx_fence_active || !fence || (long)(fence - (core.fence_time + 1)) > 0)
+		return 1;
+	if ((long)(fence - core.fence_time) > 0)
+		return 0;
+	if (core.fence_time - fence >= 64UL)
+		return 1;
+	return !rx_gpu_is_fence_pending(core.rx_epoch_fences[fence & 63UL]);
+#else
 	/* (a fence beyond the next one was never this renderer's) */
 	if (!core.fence_done || !fence || (long)(fence - (core.fence_time + 1)) > 0)
 		return 1;
 	return (long)(*core.fence_done - fence) >= 0;
+#endif
 }
 
 void xr_fence_wait(unsigned long fence)
 {
+#ifdef HALO3_RXDK
+	if (xr_fence_passed(fence))
+		return;
+	core.fence_waits++;
+	if ((long)(fence - core.fence_time) > 0)
+		push_fence();
+	if (core.fence_time - fence < 64UL)
+		rx_gpu_block_on_fence(core.rx_epoch_fences[fence & 63UL]);
+	return;
+#else
 	unsigned long spins = 0, slept = 0;
 	unsigned long long yielding_since = 0;
 
@@ -171,6 +212,7 @@ void xr_fence_wait(unsigned long fence)
 		}
 	}
 	nx_gpu_waited_microseconds += nx_microseconds() - waited_from;
+#endif
 }
 
 /* ---------- what the registers hold
@@ -1071,6 +1113,23 @@ void xr_state_texture(unsigned long stage, const struct xr_texture *texture, int
 	xr_push_end(p);
 }
 
+void xr_state_texture_palette(unsigned long stage, unsigned long palette_physical, int entries_256)
+{
+	unsigned long base = stage * XR_TEXTURE_STAGE_STRIDE;
+	unsigned long word = 0;
+	unsigned long *p;
+
+	if (stage >= XR_TEXTURE_STAGES)
+		return;
+	if (palette_physical)
+		/* Bits 0..1: DMA context A (1); bits 2..3: size (0=256, 1=128, 2=64, 3=32);
+		bits 6..31: palette physical address (64-byte aligned). */
+		word = (palette_physical & 0xFFFFFFC0UL) | 1UL | (entries_256 ? 0UL : (1UL << 2));
+	p = xr_push_begin(2);
+	p = xr_push1(p, NV097_SET_TEXTURE_PALETTE + base, word);
+	xr_push_end(p);
+}
+
 void xr_state_immediate_vertices(void)
 {
 	/* The vertex data methods feed a slot only while no array is enabled
@@ -1296,8 +1355,10 @@ static void push_target(void)
 
 	if (!core.contexts_bound)
 	{
+#ifndef HALO3_RXDK
 		p = xr_push1(p, NV097_SET_CONTEXT_DMA_COLOR, NX_GPU_MEMORY_CONTEXT_COLOR);
 		p = xr_push1(p, NV097_SET_CONTEXT_DMA_ZETA, NX_GPU_MEMORY_CONTEXT_COLOR);
+#endif
 		core.contexts_bound = 1;
 	}
 	for (repeat = 0; repeat < 2; repeat++)
@@ -1316,9 +1377,12 @@ static void push_target(void)
 		p = xr_push1(p, NV097_WAIT_FOR_IDLE, 0);
 	}
 	p = xr_push2(p, NV097_SET_SURFACE_CLIP_HORIZONTAL, core.width << 16, core.height << 16);
-	/* stencil writes on, textures in perspective; depth is the program's z,
-	fixed point */
+	/* stencil writes on, textures in perspective; bit 12 enables float Z (F24S8) */
+#ifdef HALO3_RXDK
+	p = xr_push1(p, NV097_SET_CONTROL0, rx_gpu_float_z_enabled() ? 0x00101001UL : 0x00100001UL);
+#else
 	p = xr_push1(p, NV097_SET_CONTROL0, 0x00100001UL);
+#endif
 	p = xr_push1(p, NV097_SET_DEPTH_TEST_ENABLE, 0);
 	p = xr_push1(p, NV097_SET_STENCIL_TEST_ENABLE, 0);
 	p = xr_push1(p, NV097_SET_SURFACE_FORMAT, SURFACE_FORMAT_LINEAR_A8R8G8B8_Z24S8);
@@ -1335,6 +1399,10 @@ const struct xr_viewport *xr_viewport(void)
 
 float xr_depth_scale(void)
 {
+#ifdef HALO3_RXDK
+	if (rx_gpu_float_z_enabled())
+		return 1.0f;
+#endif
 	return DEPTH_SCALE;
 }
 
@@ -1371,7 +1439,7 @@ static void push_depth_clip(void)
 
 	p[0] = XR_METHOD(2, NV097_SET_CLIP_MIN);
 	p[1] = xr_float_bits(0.0f);
-	p[2] = xr_float_bits(DEPTH_SCALE);
+	p[2] = xr_float_bits(xr_depth_scale());
 	xr_push_end(p + 3);
 }
 
@@ -1446,8 +1514,20 @@ void xr_clear(unsigned long flags, unsigned long color, float depth, unsigned lo
 		depth = 0.0f;
 	if (depth > 1.0f)
 		depth = 1.0f;
+#ifdef HALO3_RXDK
+	if (viewport->left == 0 && viewport->top == 0 &&
+		viewport->right == (long)core.width && viewport->bottom == (long)core.height)
+	{
+		rx_gpu_clear(flags, color, depth, stencil);
+		return;
+	}
+	fill_depth = rx_gpu_float_z_enabled()
+		? (xr_float_bits(depth) & 0xFFFFFF00UL)
+		: ((unsigned long)(depth * DEPTH_SCALE) << 8);
+#else
 	/* 24 bits of depth above the stencil's 8 */
 	fill_depth = (unsigned long)(depth * DEPTH_SCALE) << 8;
+#endif
 	/* the rectangle's ends are its last column and line; it is within the
 	surface (the console clears past a surface's end, where the emulator
 	clips) */
@@ -1518,6 +1598,7 @@ int xr_start(void)
 	pb_show_front_screen();
 	nx_print_screen_hidden();
 #endif
+#ifndef HALO3_RXDK
 	/* Textures and vertices through the console layer's window on all of
 	memory rather than pbkit's own, which end at 64 MB: on a machine with
 	more, the game's pool is above that, and its vertex buffers are read
@@ -1548,6 +1629,13 @@ int xr_start(void)
 		*core.fence_done = 0;
 		core.fence_time = 0;
 	}
+#else
+	/* Under RXDK, D3D8 owns DMA context objects and hardware fences. */
+	reports = (void *)1;
+	core.rx_fence_active = 1;
+	core.fence_time = 0;
+	memset(core.rx_epoch_fences, 0, sizeof(core.rx_epoch_fences));
+#endif
 	core.contexts_bound = 0;
 	push_baseline();
 	push_depth_clip();
@@ -1658,7 +1746,11 @@ void xr_frame_end(void)
 	if (!core.in_frame)
 		return;
 	core.in_frame = 0;
+#ifdef HALO3_RXDK
+	if (core.rx_fence_active)
+#else
 	if (core.fence_done)
+#endif
 	{
 		/* the frame's fence; and the GPU has drawn the frame before this
 		one before the CPU goes on to the next */

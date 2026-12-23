@@ -23,6 +23,18 @@ int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_byte
 /* Returns whether the active depth buffer uses D3DFMT_F24S8 float-Z. */
 int rx_gpu_float_z_enabled(void);
 
+/* Hardware fence wrappers over RXDK D3D8 (always flush active push chunk first). */
+unsigned long rx_gpu_insert_fence(void);
+int rx_gpu_is_fence_pending(unsigned long fence);
+void rx_gpu_block_on_fence(unsigned long fence);
+
+/* Full-target D3D8 clear (supports both D24S8 and F24S8). */
+void rx_gpu_clear(unsigned long xr_flags, unsigned long color, float depth, unsigned long stencil);
+
+/* Swizzles a linear image into NV2A Morton layout using xgraphics.lib's XGSwizzleRect. */
+void rx_gpu_swizzle_rect(const void *src, unsigned long src_pitch, void *dst,
+    unsigned long width, unsigned long height, unsigned long bytes_per_pixel);
+
 #ifdef __cplusplus
 }
 #endif

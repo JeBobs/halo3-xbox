@@ -77,6 +77,7 @@ enum xr_texture_format
 	XR_FORMAT_DXT1,       /* 4x4 blocks of 8 bytes */
 	XR_FORMAT_DXT3,       /* 4x4 blocks of 16 bytes */
 	XR_FORMAT_DXT5,
+	XR_FORMAT_P8,         /* 8-bit palettized index (NV2A swizzled 0x0B) */
 	XR_FORMAT_COUNT
 };
 

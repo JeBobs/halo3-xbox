@@ -125,6 +125,7 @@ are those the Halo CE console device sent, port/xbox/src/d3d8_nv2a.c) */
 #define NV097_SET_TEXTURE_CONTROL1 0x1B10
 #define NV097_SET_TEXTURE_FILTER 0x1B14
 #define NV097_SET_TEXTURE_IMAGE_RECT 0x1B1C
+#define NV097_SET_TEXTURE_PALETTE 0x1B20
 #define NV097_SET_TEXTURE_BORDER_COLOR 0x1B24
 #define NV097_SET_SEMAPHORE_OFFSET 0x1D6C
 #define NV097_BACK_END_WRITE_SEMAPHORE_RELEASE 0x1D70
@@ -165,6 +166,8 @@ bytes as 0 to 1, in memory order. */
 #define XR_SLOT_FLOATS(count, stride) (0x02UL | ((unsigned long)(count) << 4) | ((unsigned long)(stride) << 8))
 #define XR_SLOT_SHORTS(count, stride) (0x05UL | ((unsigned long)(count) << 4) | ((unsigned long)(stride) << 8))
 #define XR_SLOT_BYTES(count, stride) (0x04UL | ((unsigned long)(count) << 4) | ((unsigned long)(stride) << 8))
+/* D3DVSDT_NORMPACKED3: 11:11:10 signed packed normal decoded in hardware to [-1, 1] */
+#define XR_SLOT_NORMPACKED3(stride) (0x06UL | (1UL << 4) | ((unsigned long)(stride) << 8))
 /* a colour: four bytes, blue, green, red, alpha in memory order (D3DCOLOR), as 0 to 1 */
 #define XR_SLOT_COLOR(stride) (0x00UL | (4UL << 4) | ((unsigned long)(stride) << 8))
 /* floats, none of them: nothing is fetched */
@@ -383,6 +386,10 @@ void xr_state_combine_change_colors(int count, const float colors[4][3]);
 void xr_state_combine_chud_colors(const float colors[3][3]);
 /* binds the texture to the stage (NULL: none) with its filter and addressing */
 void xr_state_texture(unsigned long stage, const struct xr_texture *texture, int filter, int address_u, int address_v);
+/* binds a 256-entry (entries_256!=0) or 128/64/32-entry palette for XR_FORMAT_P8 textures */
+void xr_state_texture_palette(unsigned long stage, unsigned long palette_physical, int entries_256);
+/* returns nonzero if the texture/staging cache uses write-combined memory */
+int xr_texture_cache_is_wc(void);
 /* the vertex attribute arrays off, for vertices sent in the push buffer */
 void xr_state_immediate_vertices(void);
 /* The vertex attribute arrays a mesh draw reads: each slot's format

@@ -27,6 +27,9 @@ console has that much to give until the game's own memory is cut down.
 #include <string.h>
 
 #include "xr_internal.h"
+#ifdef HALO3_RXDK
+#include "../rxdk/rx_gpu.h"
+#endif
 
 /* (a converted map's textures are wrapped where they lie, a slot each: a level has well over a thousand) */
 #define TEXTURE_MAXIMUM 2048
@@ -62,6 +65,7 @@ static const struct
 	{ 0x0C, 0x00, 8, 1 },  /* DXT1 */
 	{ 0x0E, 0x00, 16, 1 }, /* DXT3 */
 	{ 0x0F, 0x00, 16, 1 }, /* DXT5 */
+	{ 0x0B, 0x00, 1, 0 },  /* P8 (swizzled 8-bit palettized) */
 };
 
 static struct
@@ -71,7 +75,13 @@ static struct
 	struct xr_texture *lowest;      /* the textures in address order */
 	struct xr_texture pool[TEXTURE_MAXIMUM];
 	unsigned long used, count, evictions;
+	int write_combined;
 } cache;
+
+int xr_texture_cache_is_wc(void)
+{
+	return cache.write_combined;
+}
 
 /* set when the processor may have written texels into the cache: the next bind writes its caches back first
 (xr_core.c xr_state_texture) */
@@ -123,7 +133,8 @@ static unsigned long level_bytes(const struct xr_texture *texture, unsigned long
 
 unsigned char *xr_texture_level(const struct xr_texture *texture, unsigned long level, unsigned long *bytes)
 {
-	xr_texture_cache_written = 1;
+	if (!cache.write_combined)
+		xr_texture_cache_written = 1;
 	unsigned char *address = texture->memory;
 	unsigned long index;
 
@@ -225,17 +236,40 @@ int xr_texture_cache_start(unsigned long bytes)
 	(the same holds for the game's own memory under xr_texture_wrap). If a
 	console ever shows stale texels, this flag is the first thing to try. */
 	extra = large_memory_title() ? NORMAL_SPACE_BYTES : 0;
+#ifdef HALO3_RXDK
+	{
+		const char *wc_setting = port_xbox_getenv("HALO3_XBOX_WC_CACHE");
+		int want_wc = !wc_setting || wc_setting[0] != '0';
+		unsigned long protect = want_wc ? (PAGE_READWRITE | PAGE_WRITECOMBINE) : PAGE_READWRITE;
+
+		cache.base = nx_physical_alloc(bytes + extra, 0xffffffffUL, 4096, protect);
+		if (!cache.base && extra)
+		{
+			extra = 0;
+			cache.base = nx_physical_alloc(bytes, 0xffffffffUL, 4096, protect);
+		}
+		if (!cache.base && want_wc)
+		{
+			want_wc = 0;
+			cache.base = nx_physical_alloc(bytes, 0xffffffffUL, 4096, PAGE_READWRITE);
+		}
+		cache.write_combined = cache.base ? want_wc : 0;
+	}
+#else
 	cache.base = nx_physical_alloc(bytes + extra, 0xffffffffUL, 4096, PAGE_READWRITE);
 	if (!cache.base && extra)
 	{
 		extra = 0;
 		cache.base = nx_physical_alloc(bytes, 0xffffffffUL, 4096, PAGE_READWRITE);
 	}
+	cache.write_combined = 0;
+#endif
 	if (!cache.base)
 		return 0;
 	cache.physical = nx_physical_address(cache.base);
 	cache.bytes = bytes;
-	xr_log("texture cache: %lu KB at physical %08lx", bytes / 1024, cache.physical);
+	xr_log("texture cache: %lu KB at physical %08lx (%s)", bytes / 1024, cache.physical,
+		cache.write_combined ? "write-combined" : "cached");
 	if (extra)
 	{
 		normal_space.memory = cache.base + bytes;
@@ -660,7 +694,8 @@ void xr_texture_write_row(struct xr_texture *texture, unsigned long level, unsig
 
 void xr_texture_write(struct xr_texture *texture, unsigned long level, const void *texels, unsigned long pitch)
 {
-	xr_texture_cache_written = 1;
+	if (!cache.write_combined)
+		xr_texture_cache_written = 1;
 	const unsigned char *source = texels;
 	unsigned long width, height, bytes, row, mask_x, mask_y, offset_x, offset_y, x;
 	unsigned char *destination;
@@ -678,6 +713,8 @@ void xr_texture_write(struct xr_texture *texture, unsigned long level, const voi
 	{
 		for (row = 0; row < height; row++)
 			memcpy(destination + row * texture->pitch, source + row * pitch, width * bytes);
+		if (cache.write_combined)
+			__asm__ __volatile__("sfence" ::: "memory");
 		return;
 	}
 	if (formats[texture->format].blocks)
@@ -686,8 +723,16 @@ void xr_texture_write(struct xr_texture *texture, unsigned long level, const voi
 
 		for (row = 0; row < (height + 3) / 4; row++)
 			memcpy(destination + row * row_bytes, source + row * pitch, row_bytes);
+		if (cache.write_combined)
+			__asm__ __volatile__("sfence" ::: "memory");
 		return;
 	}
+#ifdef HALO3_RXDK
+	rx_gpu_swizzle_rect(source, pitch, destination, width, height, bytes);
+	if (cache.write_combined)
+		__asm__ __volatile__("sfence" ::: "memory");
+	return;
+#endif
 	xr_swizzle_masks(width, height, &mask_x, &mask_y);
 	offset_y = 0;
 	for (row = 0; row < height; row++)
