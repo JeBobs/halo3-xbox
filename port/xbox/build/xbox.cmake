@@ -167,8 +167,8 @@ file(GLOB halo3_sdk_sources CONFIGURE_DEPENDS "${HALO3_PORT}/sdk/*/*.cpp")
 list(FILTER halo3_sdk_sources EXCLUDE REGEX
      "/sdk/(d3d/(vulkan|gpu|xenos|d3d12)[^/]*|bink/[^/]*|xhv/[^/]*|online/(guide_ui|keyboard_ui))\\.cpp$")
 add_library(halo3_sdk OBJECT ${halo3_sdk_sources})
-target_compile_definitions(halo3_sdk PRIVATE ${halo3_defines} PORT_XBOX=1 HALO3_VMX_INLINE=1 ${halo3_xbox_renames})
-target_compile_options(halo3_sdk PRIVATE ${halo3_flags} "SHELL:-include ${HALO3_PORT}/sdk/runtime/port_abi.h")
+target_compile_definitions(halo3_sdk PRIVATE ${halo3_defines} PORT_XBOX=1 HALO3_VMX_INLINE=1 ${halo3_xbox_renames} _In_=)
+target_compile_options(halo3_sdk PRIVATE ${halo3_flags} -include "${HALO3_PORT}/sdk/runtime/port_abi.h")
 target_include_directories(halo3_sdk PRIVATE ${halo3_includes})
 target_include_directories(halo3_sdk SYSTEM PRIVATE ${halo3_system_includes})
 list(LENGTH halo3_sdk_sources halo3_sdk_count)
@@ -177,6 +177,11 @@ message(STATUS "halo3: Xbox SDK implementations: ${halo3_sdk_count} files")
 # (h3_v9.py) the data converters (port/data) as the console's: v0.9.0's tag conversion makes no big-endian snapshot
 # there (port/data/cache_swap.cpp, #if defined(PORT_XBOX))
 target_compile_definitions(halo3_data PRIVATE PORT_XBOX=1)
+if(HALO3_XBOX_SDK STREQUAL "rxdk")
+  target_compile_definitions(halo3_data PRIVATE ${halo3_backend_defines})
+  target_compile_options(halo3_data PRIVATE ${halo3_backend_flags})
+  target_include_directories(halo3_data PRIVATE ${halo3_backend_includes})
+endif()
 
 # --- halo3_xbox: the console layer ----------------------------------------------------------------------------------
 # port/xbox/src: plain C over nxdk's or RXDK's headers (nx.h is its interface: memory, files, threads, the GPU push
@@ -251,7 +256,8 @@ target_include_directories(halo3_bearssl PRIVATE "${HALO3_XBOX}/third_party/bear
                            "${HALO3_XBOX}/third_party/bearssl/src" ${halo3_nxdk_includes})
 target_include_directories(halo3_bearssl SYSTEM PRIVATE ${halo3_nxdk_system_includes})
 if(HALO3_XBOX_SDK STREQUAL "rxdk")
-  set_target_properties(halo3_xbox halo3_bearssl halo3_runtime PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  set_target_properties(halo3_game halo3_sdk halo3_data halo3_xbox halo3_bearssl halo3_runtime
+                        PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endif()
 # (built with the console layer, so the scripts that build "halo3_xbox" build it too)
 target_sources(halo3_xbox PRIVATE $<TARGET_OBJECTS:halo3_bearssl>)

@@ -95,7 +95,7 @@ set(halo3_flags
     # assuming the type's 16 made those accesses movaps, which faults (GAME-CHANGES F92).
     -fmax-type-align=4
     # Neutralize Xbox 360 MSVC decompilation hints (__assume(0) on switch defaults) so Clang keeps switch bounds checks.
-    "SHELL:-include ${HALO3_PORT}/sdk/include/port_game_compat.h")
+    "SHELL:-include port_game_compat.h")
 if(HALO3_PORT_ARCH STREQUAL "x86_64")
   list(APPEND halo3_defines HALO3_64BIT=1)
 endif()
@@ -116,9 +116,12 @@ set(halo3_includes
     "${HALO3_PORT}/sdk/include"
     "${HALO3_REPO}/include")
 set(halo3_system_includes
-    "${HALO3_PORT}/sdk/xdk-compat/include/xbox"
     "${HALO3_REPO}/metadata/judge-inputs"
     "${halo3_sdk_headers}")
+if(NOT CMAKE_HOST_WIN32)
+  # Linux-only case forwarders (on case-insensitive Windows NTFS they recurse into port/sdk/include/*).
+  list(PREPEND halo3_system_includes "${HALO3_PORT}/sdk/xdk-compat/include/xbox")
+endif()
 
 file(GLOB_RECURSE halo3_units RELATIVE "${HALO3_REPO}" CONFIGURE_DEPENDS "${HALO3_REPO}/tu/*.cpp")
 list(SORT halo3_units)
