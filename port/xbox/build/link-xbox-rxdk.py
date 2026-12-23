@@ -590,7 +590,10 @@ def main() -> int:
     if args.smoke:
         out_dir = build_dir / "smoke"
         out_dir.mkdir(parents=True, exist_ok=True)
-        objs = collect_objects(build_dir, ["halo3_xbox", "halo3_bearssl"])
+        objs = [
+            o for o in collect_objects(build_dir, ["halo3_xbox", "halo3_bearssl"])
+            if o.name != "rx_gpu_err_hook.cpp.obj"
+        ]
         if not objs:
             raise SystemExit(f"ERROR: no halo3_xbox objects under {build_dir}/CMakeFiles")
         objs.append(compile_smoke_main(repo, rxdk, out_dir))

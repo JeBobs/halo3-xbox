@@ -267,14 +267,16 @@ int nx_gpu_start(unsigned long push_buffer_size)
     D3DDevice_SetVerticalBlankCallback(on_vblank);
     D3DDevice_SetSwapCallback(on_swap);
 
-    /* Flush D3D8's initial lazy state once, then clear dirty flags so raw NV2A
-       pushbuffer chunks using BeginStateBig do not get clobbered. */
-    {
-        DWORD *init_p = D3DDevice_BeginPush(1);
-        if (init_p)
-            D3DDevice_EndPush(init_p);
-        D3D__DirtyFlags = 0;
-    }
+    /* Exercise D3D8 clear+swap once to bring up the display cleanly and clear
+       any stale boot framebuffer contents before raw NV2A pushbuffer draws. */
+    nx_log_breadcrumb("gpu: testing initial D3D8 clear+swap");
+    g_device->Clear(0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL,
+        0xFF001028UL, 1.0f, 0);
+    (void)D3DDevice_Swap(D3DSWAP_DEFAULT);
+    D3DDevice_BlockUntilIdle();
+    g_frames_pending = 0;
+    D3D__DirtyFlags = 0;
+    nx_log_breadcrumb("gpu: initial D3D8 clear+swap ok");
 
     g_memory_top = xbox_gpu_memory_top();
     if (nx_high_memory_placed() && nx_physical_top() - 0x5000 > g_memory_top)
@@ -472,9 +474,17 @@ unsigned long nx_gpu_depth_buffer(unsigned long bytes)
                 D3DLOCKED_RECT locked;
                 if (SUCCEEDED(ds->LockRect(&locked, NULL, D3DLOCK_NOOVERWRITE | D3DLOCK_READONLY)))
                 {
+                    unsigned long ds_pitch = (unsigned long)locked.Pitch;
                     unsigned long phys = (unsigned long)MmGetPhysicalAddress(locked.pBits) & 0x7FFFFFFFUL;
                     ds->UnlockRect();
                     ds->Release();
+                    if (g_bb_pitch && ds_pitch != g_bb_pitch)
+                    {
+                        char warn[128];
+                        snprintf(warn, sizeof(warn),
+                            "gpu: WARNING depth pitch=%lu != bb pitch=%lu", ds_pitch, g_bb_pitch);
+                        nx_log_breadcrumb(warn);
+                    }
                     return phys;
                 }
             }

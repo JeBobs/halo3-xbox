@@ -288,7 +288,7 @@ void nx_log_breadcrumb(const char *stage)
 	snprintf(text, sizeof(text), "halo3-xbox: [boot] %s\n", stage);
 	nx_print(text);
 	if (KeGetCurrentIrql() == PASSIVE_LEVEL)
-		log_file_drain(1);
+		nx_log_flush();
 }
 
 static unsigned long ring_text(char *text, unsigned long cap);
