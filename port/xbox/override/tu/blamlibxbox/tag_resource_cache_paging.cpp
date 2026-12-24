@@ -182,7 +182,14 @@ static void xbox_page_swap(c_tag_resource_page_datum *page, int from_big_endian,
     {
         s_port_resource_swap_stats stats;
         memset(&stats, 0, sizeof(stats));
-        port_resource_swap_page(&view, index, data, size, from_big_endian, &stats);
+        if (!port_resource_swap_page(&view, index, data, size, from_big_endian, &stats) && !stats.bounds_errors &&
+            !stats.layout_errors)
+        {
+            char text[160];
+            csnzprintf(text, sizeof(text), "halo3-xbox: page swap: PAGE %ld (%s) at %08lx, %lu bytes, NOT CONVERTED: no memory "
+                "for it\n", index, why, (unsigned long)data, size);
+            nx_log_quiet(text);
+        }
         {
             static bool checked_at_error;
             if (stats.layout_errors && !checked_at_error)

@@ -39,7 +39,7 @@ in [xbox_diag.h](include/xbox_diag.h).
 ### 2.3 Subsystem Replacements
 - `nx_gpu.c` / `nx_video.c` → RXDK `Direct3DCreate8` + `IDirect3DDevice8`
   (`D3DFMT_F24S8` float-Z, real `InsertFence`/`BlockOnFence`, `SetRenderTarget`).
-- `nx_apu.c` / `nx_audio.c` → `dsound.lib` MCPX APU hardware ADPCM/3D mixing.
+- `nx_apu.c` / `nx_audio.c` → `dsound.lib` MCPX APU hardware ADPCM mixing (done: `rxdk/rx_audio.cpp`).
 - `nx_input.c` → `xapilib.lib` (`XInitDevices`, `XInputGetState`).
 - `nx_net.c` → `xonline.lib` (`XNetStartup` with `XNET_STARTUP_BYPASS_SECURITY`).
 - Remove the three custom NXDK patches (`pbkit`, `lwIP`, `libusbohci`).

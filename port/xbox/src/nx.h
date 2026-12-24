@@ -304,23 +304,6 @@ lines replayed */
 void nx_print_screen_hidden(void);
 void nx_print_screen_shown(void);
 
-/* ---------- sound output (nx_audio.c, nx_apu.c; the sound itself: xbox_sound.c)
-
-fill is called from a thread of its own for the next frames of 48 kHz
-16-bit stereo PCM (multiples of 256); path is HALO3_XBOX_AUDIO_PATH
-("auto", "ac97" or "apu"); small: the smaller buffers of a console of 64 MB;
-returns 0 if the output could not start */
-int nx_audio_start(void (*fill)(short *samples, unsigned long frames), const char *path, int small);
-/* frames the hardware played, how often the fill was late for it, the fill's
-processor cycles so far, the output's memory */
-void nx_audio_statistics(unsigned long *consumed_count, unsigned long *underrun_count, unsigned long long *cycles,
-	unsigned long *bytes);
-/* the audio processor's path (nx_apu.c): one looping voice of the voice
-processor, which the emulator plays; returns 0 if it could not start */
-int nx_apu_start(void (*fill)(short *samples, unsigned long frames), int small);
-void nx_apu_statistics(unsigned long *consumed_count, unsigned long *underrun_count, unsigned long long *cycles,
-	unsigned long *bytes);
-
 /* ---------- the display mode from the dashboard's settings (nx_video.c) */
 
 /* the dashboard's video flags (nxdk's VIDEO_* bits) */

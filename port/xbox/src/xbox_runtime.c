@@ -50,14 +50,12 @@ that server (live.c over nx_live.c): off unless a disc or halo3.ini sets it */
 static const char *const console_defaults[][2] =
 {
 	/* sound (xbox_sound.c): HALO3_XBOX_AUDIO 1 plays the map's sound bank (maps\<map>.h3s), 0 none (the game then
-	makes no voices at all); HALO3_XBOX_VOLUME 0 to 100; HALO3_XBOX_SOUND_SET auto (the full set with 128 MB, the
-	small one with 64), full or small; HALO3_XBOX_AUDIO_PATH auto (the emulator: the audio processor's voice, a
-	console: AC97), apu or ac97 */
+	makes no voices at all); HALO3_XBOX_VOLUME 0 to 200; HALO3_XBOX_SOUND_SET auto (every sound), full or small (a
+	few, held in memory) */
 	{ "HALO3_NO_AUDIO", "0" },
 	{ "HALO3_XBOX_AUDIO", "1" },
 	{ "HALO3_XBOX_VOLUME", "100" },
 	{ "HALO3_XBOX_SOUND_SET", "auto" },
-	{ "HALO3_XBOX_AUDIO_PATH", "auto" },
 	{ "HALO3_LAN", "1" },
 	/* XBOX LIVE, THE SWITCH. Upstream's client (port/sdk/online/live.c over nx_live.c and nx_tls.c) is on when this
 	names a server and off when it is empty: then nothing of it runs and nothing leaves the console.

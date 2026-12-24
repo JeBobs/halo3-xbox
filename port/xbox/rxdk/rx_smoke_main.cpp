@@ -19,22 +19,21 @@
 #include <string.h>
 
 #include "nx.h"
+#include "xbox_sound.h"
 #include "rx_gpu.h"
 #include "rx_remote.h"
 
 extern "C" {
 
-static void silence_audio_fill(short *samples, unsigned long frames)
+static void no_sound(void)
 {
-    if (samples && frames)
-        memset(samples, 0, frames * 2UL * sizeof(short));
 }
 
 int halo3_shell_main(void)
 {
     nx_log_breadcrumb("rxdk smoke: starting");
     nx_input_start();
-    nx_audio_start(silence_audio_fill, "dsound", 0);
+    nx_sound_start(no_sound, 0);
 
     if (!nx_gpu_start(512 * 1024))
     {

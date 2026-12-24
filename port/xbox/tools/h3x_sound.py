@@ -17,8 +17,9 @@ about 0.9 MB that held only tokens: FULL_ROOM): footsteps, gunfire (two permutat
 plasma impacts, the shield's, pickups, the multiplayer beeps, then -- while the set still fits FULL_ROOM -- the
 weapons' detonations (rocket, brute shot, laser...), bullet and grenade impacts on surfaces, scope zooms, weapon
 switches, dry fire, the vehicles' detonations; 22050 Hz (16000 or 11025 for the later ones), each cut to its first
-0.25 to 1.2 s (those that do not fit are streamed). SMALL (64 MB consoles, in the heap): footsteps, gunfire and the
-menu's clicks only, one permutation each (every permutation of the tag plays it), 11025 Hz, gunfire cut to its first
+0.25 to 1.2 s (those that do not fit are streamed). A 64 MB console plays the full set too, and reads its sounds from the
+disc like the streamed ones. SMALL (a 64 MB console without memory for that): footsteps, gunfire and the menu's clicks
+only, one permutation each (every permutation of the tag plays it), 11025 Hz, gunfire cut to its first
 0.25 s (a weapon's second fire sound left out, a fire loop's body cut to 0.4 s and blended to repeat seamlessly).
 
 STREAMED sounds, never held whole: the console reads each from the disc as it plays through a ring (full set only,
@@ -28,8 +29,8 @@ but for the main menu's music, which the small set streams too). Music (the main
 --chatter families each family of voices -- marine1 to marine6 -- speaks with its first voice that has the line),
 ambience (stereo where it is, 22050 Hz, two permutations), vehicle engines (16000 Hz, two), looping objects
 (16000 Hz, one), and -- "prompt", dropped when no ring is free at once -- the weapons' actions (a grenade's throw,
-the laser's charge) and the extras the full set had no room for, and the units' and vehicles' animations (getting in
-and out, hatches), doors and overheating (16000 Hz, one). A permutation left out plays a kept one, chunk by chunk in
+the laser's charge) and the extras the full set had no room for, the units' and vehicles' animations (getting in
+and out, hatches), doors, overheating, and every sound no rule names (16000 Hz, one). A permutation left out plays a kept one, chunk by chunk in
 proportion.
 
 Layout (little-endian), version 2:
@@ -69,6 +70,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RATES = {0: 22050, 1: 44100, 2: 32000}   # sound_sample_rate_samples_per_second (sound_definitions.cpp)
 STREAMED, SMALL, FULL = 1, 2, 4
 PRIORITY_SHIFT = 4
+WHOLE_BLOCKS_FROM = 3300   # (samples: 0.15 s) a stream this long is a whole number of 64-sample blocks
 PROMPT = 0x40   # (a streamed stream's flag: worth playing only on time, so a claim that gets no ring at once fails)
 
 # Halo 3's sound classes (tu/blamlibxbox/sound_classes.cpp)
@@ -94,13 +96,13 @@ C_MISSION_DIALOG, C_CINEMATIC_DIALOG, C_CINEMATIC_FOLEY, C_GAME_EVENT, C_UI = 47
 #   music, dialog, announcer, chatter, ambience, vehicle, loop, late, minor   streamed (STREAMED_KINDS)
 # A tag whose name has "_left\" or "_right\" where another tag has none (the SMG's dual-wield fire loops) plays that
 # tag's streams. Where every permutation of a tag plays one stream, the tag has one key for any of its chunks.
-# Left out: the classes the game drops when their data is not at hand at once (cache_miss_mode discard: flybys, the
-# far gunfire and detonations, particle impacts, vehicle collisions), which only the resident set could play, and
-# the objects' physics impacts (weapon drops, tyres: many, short, and streamed they would crowd the disc's reads).
+# Everything no rule names -- the far gunfire and detonations, casings, particle and physics impacts, vehicle
+# collisions, flybys -- is "minor": it plays when a ring is free at once and takes none from another sound. (Left out
+# until a console of 64 MB read every sound as it plays: 284 of Sierra 117's tags were silent.)
 RULES = [
     ("sound\\music\\*", None, "music"),
     ("sound\\characters\\footsteps\\*", None, "footstep"),
-    ("sound\\weapons\\*eject*", None, None),
+    ("sound\\weapons\\*eject*", None, "minor"),
     ("sound\\weapons\\*charging*", None, "late"),                        # (the spartan laser's charge)
     ("sound\\weapons\\chain_gun\\chain_spin\\*", None, "loop"),
     ("sound\\weapons\\energy_sword\\sword_on_sword", None, "minor"),
@@ -108,14 +110,14 @@ RULES = [
     ("sound\\weapons\\ball\\*", None, "minor"),
     ("sound\\weapons\\*lunge*", None, "minor"),
     ("sound\\weapons\\*shwoosh*", None, "minor"),
-    ("sound\\weapons\\*_dual_*", C_FIRE, None),
+    ("sound\\weapons\\*_dual_*", C_FIRE, "late"),
     ("sound\\weapons\\*_dual_*", None, "late"),          # (dual wielding's ready, reload and poses: streamed)
     ("sound\\weapons\\*", C_FIRE, "fire"),                                # weapon_fire
     ("sound\\weapons\\*melee*", C_MELEE, "melee"),                        # weapon_melee
     ("sound\\weapons\\*reload*", C_RELOAD, "reload"),                     # weapon_reload
     ("sound\\weapons\\frag_grenade\\frag_expl", None, "effect"),
     ("sound\\weapons\\plasma_grenade\\plasma_expl_h3", None, "effect"),
-    ("sound\\visual_fx\\h3_dist_explosion", None, None),                 # (the far one: the near ones play too)
+    ("sound\\visual_fx\\h3_dist_explosion", None, "minor"),              # (the far one: the near ones play too)
     ("sound\\game_sfx\\multiplayer\\comm*", None, None),
     ("sound\\visual_fx\\h3_*explosion*", None, "effect"),
     ("sound\\visual_fx\\human_explosion_small", None, "effect"),
@@ -157,6 +159,8 @@ RULES = [
     ("*", C_READY, "ready"),
     ("*", C_EMPTY, "empty"),
     ("*", C_IMPACT, "impact"),
+    ("sound\\dsp_effects\\*", None, None),    # (--radio-squelch off)
+    ("*", None, "minor"),
 ]
 FOOTSTEP = ["sound\\characters\\footsteps\\chief\\concrete_h3\\walk", "sound\\characters\\footsteps\\chief\\dirt\\walk",
             "sound\\characters\\footsteps\\chief\\*\\walk", "sound\\characters\\footsteps\\*"]
@@ -377,17 +381,23 @@ class Bank:
                         ch[limit - fade + i] *= 1.0 - (i + 1) / fade
         count = len(pcm[0])
         capacity = int(count * rate / rate_in) + 2
+        ratio = rate / rate_in
+        if capacity >= WHOLE_BLOCKS_FROM:
+            # the sound chip plays and repeats whole blocks: the length is brought to them (by at most 32 samples, under
+            # 1% of the pitch), or a loop would have a gap of up to 3 ms in every turn
+            capacity = int(count * ratio / 64 + 0.5) * 64
+            ratio = capacity / count
         planar = array.array("f", bytes(4 * capacity * len(pcm)))
         frames = 0
         for c, ch in enumerate(pcm):
             dst = (ctypes.c_float * capacity).from_buffer(planar, 4 * c * capacity)
-            frames = self.lib.h3s_resample((ctypes.c_float * count).from_buffer(ch), count, float(rate_in), float(rate),
+            frames = self.lib.h3s_resample((ctypes.c_float * count).from_buffer(ch), count, 1.0, ratio * (1 + 1e-9),
                                            dst, capacity)
         out = ctypes.create_string_buffer((frames + 63) // 64 * 36 * len(pcm))
         written = self.lib.h3s_adpcm((ctypes.c_float * len(planar)).from_buffer(planar), capacity, len(pcm), frames, out)
         self.streams.append({"data": out.raw[:written], "samples": frames, "rate": rate, "channels": len(pcm),
                              "flags": flags, "label": label})
-        return len(self.streams) - 1, rate / rate_in
+        return len(self.streams) - 1, ratio
 
     def key(self, lists, sound, chunk, stream, first, count):
         begin = chunk[3] if chunk[2] & 8 else 0
@@ -709,10 +719,8 @@ def main():
                 if bank.full_memory() > FULL_ROOM - EXTRA_MARGIN:
                     bank.drop_streams_from(mark)
                     n_left += 1
-                    # (one the game waits for -- every class but the impacts', which it drops when they are not at
-                    # hand -- is streamed instead: it starts a little later, from a ring)
-                    if kind != "impact":
-                        streamed_sounds["late"].append(sound)
+                    # (streamed instead: it starts a little later, from a ring)
+                    streamed_sounds["minor" if kind == "impact" else "late"].append(sound)
                     continue
                 n_kept += made != []
             extra_counts[kind] = (n_kept, n_left)

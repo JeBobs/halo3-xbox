@@ -149,6 +149,8 @@ static long xbox_sound_cache_page_shift(void)
 
 // ?sound_cache_new@@YAXXZ
 extern "C" int xbox_memory_small(void);
+extern "C" void xbox_pager_announce(const char *what, unsigned long size);
+extern "C" void *xbox_pager_relocate(unsigned long size, long stage, void *caller);
 void sound_cache_new(void)
 {
     s_sound_cache_globals *globals = &g_sound_cache_globals;
@@ -170,6 +172,12 @@ void sound_cache_new(void)
     globals->buffer_address = ::_physical_memory_malloc((memory_stage)1, (char const *)(0), sound_cache_pages << 14, 0,
         (char const *)(0), -1);
     xbox_sound_cache_given(globals->buffer_address, (unsigned long)(sound_cache_pages) << 14);
+    // a console of 64 MB: the bank's tables, every sound of the map's, in paged memory (none if the pager has no room:
+    // then the small set)
+    if (const unsigned long bytes = xbox_sound_tables_bytes()) {
+        xbox_pager_announce("the sound bank's tables", bytes);
+        xbox_sound_tables_given(xbox_pager_relocate(bytes, 1, 0));
+    }
 }
 
 

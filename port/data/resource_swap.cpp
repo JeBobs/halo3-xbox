@@ -150,12 +150,20 @@ void sort_fixups(s_fixup *f, uint32_t n)
     }
 }
 
-// A paged buffer: [data, data + size), its visited bitmap indexed from visited_origin (several buffers may share a
-// page and its bitmap).
+// The offsets of a page at which a block was claimed: a table of offset + 1, probed in line. (A page of 5 MB has some
+// 2,700 blocks. A bit for each of its bytes took 650 KB while a level's area loads, and on a console of 64 MB without
+// them the page stayed in disc order: the game went round in its collision tree for ever.)
+struct s_claims {
+    uint32_t *slots;
+    uint32_t capacity, count;
+};
+
+// A paged buffer: [data, data + size), its claims counted from visited_origin (several buffers may share a page and
+// its claims).
 struct s_paged_buffer {
     uint8_t *data;
     uint32_t size;
-    uint8_t *visited;
+    s_claims *visited;
     uint32_t visited_origin;
 };
 
@@ -179,6 +187,42 @@ inline int test_and_mark(uint8_t *bitmap, uint32_t bit)
     if (bitmap[bit >> 3] & mask) return 1;
     bitmap[bit >> 3] |= mask;
     return 0;
+}
+
+int claims_init(s_claims *claims)
+{
+    claims->capacity = 1024u;
+    claims->count = 0;
+    claims->slots = (uint32_t *)calloc(claims->capacity, sizeof(uint32_t));
+    return claims->slots != NULL;
+}
+
+int claims_insert(s_claims *claims, uint32_t value)
+{
+    uint32_t i = (value * 2654435761u >> 12) & (claims->capacity - 1u);
+    for (; claims->slots[i] != 0; i = (i + 1u) & (claims->capacity - 1u))
+        if (claims->slots[i] == value) return 0;
+    claims->slots[i] = value;
+    claims->count++;
+    return 1;
+}
+
+// 1: claimed now; 0: another had it; -1: no memory for it
+int claims_take(s_claims *claims, uint32_t offset)
+{
+    if (claims->count >= claims->capacity / 2u) {
+        s_claims larger = { NULL, claims->capacity * 2u, 0 };
+        larger.slots = (uint32_t *)calloc(larger.capacity, sizeof(uint32_t));
+        if (larger.slots) {
+            for (uint32_t i = 0; i < claims->capacity; i++)
+                if (claims->slots[i]) claims_insert(&larger, claims->slots[i]);
+            free(claims->slots);
+            *claims = larger;
+        } else if (claims->count + 1u >= claims->capacity) {
+            return -1;
+        }
+    }
+    return claims_insert(claims, offset + 1u);
 }
 
 enum e_target { k_target_none, k_target_control, k_target_paged, k_target_absent, k_target_error };
@@ -309,7 +353,9 @@ void swap_flat_struct(s_resource_walk *w, uint8_t *p, uint32_t struct_idx, uint3
 uint8_t *claim_paged(s_resource_walk *w, uint32_t which, uint32_t offset)
 {
     s_paged_buffer &buffer = w->paged[which];
-    if (test_and_mark(buffer.visited, buffer.visited_origin + offset)) return NULL;
+    const int claimed = claims_take(buffer.visited, buffer.visited_origin + offset);
+    if (claimed < 0) record_error(w->stats, w->resource_index, k_port_resource_swap_error_bounds, offset);
+    if (claimed <= 0) return NULL;
     return buffer.data + offset;
 }
 
@@ -999,22 +1045,22 @@ extern "C" int port_resource_swap_paged_data(const s_port_resource_zone_view *vi
                                              void *cache_data, uint32_t cache_size, void *optional_data,
                                              uint32_t optional_size, int from_be, s_port_resource_swap_stats *stats)
 {
+    s_claims claims[2] = { { NULL, 0, 0 }, { NULL, 0, 0 } };
     s_paged_buffer paged[2] = {
-        { (uint8_t *)cache_data, cache_size, NULL, 0 },
-        { (uint8_t *)optional_data, optional_size, NULL, 0 },
+        { (uint8_t *)cache_data, cache_size, &claims[0], 0 },
+        { (uint8_t *)optional_data, optional_size, &claims[1], 0 },
     };
     for (int i = 0; i < 2; i++) {
         if (!paged[i].data) continue;
-        paged[i].visited = (uint8_t *)calloc(((size_t)paged[i].size + 8u) >> 3, 1);
-        if (!paged[i].visited) {
-            free(paged[0].visited);
+        if (!claims_init(&claims[i])) {
+            free(claims[0].slots);
             record_error(stats, resource_index, k_port_resource_swap_error_bounds, paged[i].size);
             return 0;
         }
     }
     const int result = swap_resource(view, resource_index, paged, from_be, stats);
-    free(paged[0].visited);
-    free(paged[1].visited);
+    free(claims[0].slots);
+    free(claims[1].slots);
     return result;
 }
 
@@ -1032,13 +1078,13 @@ extern "C" int PORT_MS_ABI port_resource_swap_page(const s_port_resource_zone_vi
         else hi = mid;
     }
     if (lo == index->count || index->entries[lo].page != page_index) return 1;
-    uint8_t *visited = (uint8_t *)calloc(((size_t)page_size + 8u) >> 3, 1);
-    if (!visited) return 0;
+    s_claims visited;
+    if (!claims_init(&visited)) return 0;
     int ok = 1;
     uint8_t *page = (uint8_t *)page_data;
     for (uint32_t i = lo; i < index->count && index->entries[i].page == page_index;) {
         const uint32_t resource = index->entries[i].resource;
-        s_paged_buffer paged[2] = { { NULL, 0, visited, 0 }, { NULL, 0, visited, 0 } };
+        s_paged_buffer paged[2] = { { NULL, 0, &visited, 0 }, { NULL, 0, &visited, 0 } };
         const uint8_t *segment = resource_segment(view, zone_resource(view, resource));
         for (; i < index->count && index->entries[i].page == page_index &&
                index->entries[i].resource == resource;
@@ -1056,7 +1102,7 @@ extern "C" int PORT_MS_ABI port_resource_swap_page(const s_port_resource_zone_vi
         }
         ok &= swap_resource(view, resource, paged, from_be, stats);
     }
-    free(visited);
+    free(visited.slots);
     // what a later map's page table takes over need not be converted again (port_resource_page_is_host_order)
     if (from_be) port_resource_page_mark_host_order(page_data, page_size);
     return ok;

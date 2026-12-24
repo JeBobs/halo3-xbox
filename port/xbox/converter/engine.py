@@ -424,6 +424,8 @@ class Converter:
     def _stamp(self, kind, name, options):
         stamp = {"kind": kind, "map": name, "console": self.job.console, "recipe": recipes.RECIPE_VERSION,
                  "options": options}
+        if kind == "bank":
+            stamp["sounds"] = 2     # (h3x_sound.py: every sound, in whole blocks; banks of before are made again)
         if kind == "map" and self.job.console == 64:
             stamp["tool"] = recipes.map_tool(64)    # (1.0.0 made a 64 MB main menu with the wrong tools)
         if kind == "map":

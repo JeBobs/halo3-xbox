@@ -258,8 +258,7 @@ Epitaph loads and plays at 64 MB (the rig, 2026-11-30 and 2026-12-01: h3x-work/p
 - **the unused blocks cut on every console** (`xbox_memory_trimmed`, `HALO3_XBOX_TRIM_UNUSED=0` for 64 MB only as
   before): the Xbox 360's command-buffer cache with its part of the runtime state, and the shell's physical stage;
 - **the sound cache** at 64 KB instead of 1 MB on a console of 64 MB (xbox_sound_cache.cpp, `sound_cache_pages`): the
-  console has no sound output yet and the converted maps carry no sound data. When sound comes back, its pages come out
-  of the room Epitaph has to spare (below), 16 KB each.
+  sounds themselves are in the map's bank ("Sound", below).
 
 At 128 MB (the rig's layout: the emulator's upper memory), Valhalla in Forge with the scripted play, 2026-12-01
 (h3x-work/paging/v1.log, v0.log, v1.11.png):
@@ -362,8 +361,8 @@ could follow (below).
   shell's start; the kernel's put back by a shutdown notification). A fault from the block area to the window's end
   goes to the C side, which takes a page of the blocks or the tags on the faulting thread with interrupts on, as the NT
   kernel reads a page: up to `HALO3_XBOX_TAG_READ_KB` (32) of absent pages from the faulting one on in one read, each
-  into a frame, the faulting one's entry made, the instruction run again. A frame comes free, or from a clock over the
-  frames by their accessed bits; a page whose dirty bit is set is written back first. Every other fault goes to the
+  into a frame, the faulting one's entry made, the instruction run again. A frame comes free, or from the page
+  unused for the most frames of the game; a page whose dirty bit is set is written back first. Every other fault goes to the
   kernel unchanged, as does one where the thread cannot wait (interrupts off, an IRQL above APC level) and any touch of
   the hole (with a line saying so, then the crash report).
 - Why the IDT and not the exception handlers: an access violation goes down the thread's chain of handler frames
@@ -529,8 +528,7 @@ Epitaph loads and plays at 64 MB (the rig, 2026-11-30: h3x-work/paging/e4.7.png)
 - **the unused blocks cut on every console** (`xbox_memory_trimmed`, `HALO3_XBOX_TRIM_UNUSED=0` for 64 MB only as
   before): the Xbox 360's command-buffer cache with its part of the runtime state, and the shell's physical stage;
 - **the sound cache** at 64 KB instead of 1 MB on a console of 64 MB (xbox_sound_cache.cpp, `sound_cache_pages`): the
-  console has no sound output yet and the converted maps carry no sound data. When sound comes back, its pages come out
-  of the room Epitaph has to spare (below), 16 KB each.
+  sounds themselves are in the map's bank ("Sound", below).
 
 LARGE_CONSOLE
 
@@ -607,8 +605,8 @@ could follow (below).
   shell's start; the kernel's put back by a shutdown notification). A fault from the block area to the window's end
   goes to the C side, which takes a page of the blocks or the tags on the faulting thread with interrupts on, as the NT
   kernel reads a page: up to `HALO3_XBOX_TAG_READ_KB` (32) of absent pages from the faulting one on in one read, each
-  into a frame, the faulting one's entry made, the instruction run again. A frame comes free, or from a clock over the
-  frames by their accessed bits; a page whose dirty bit is set is written back first. Every other fault goes to the
+  into a frame, the faulting one's entry made, the instruction run again. A frame comes free, or from the page
+  unused for the most frames of the game; a page whose dirty bit is set is written back first. Every other fault goes to the
   kernel unchanged, as does one where the thread cannot wait (interrupts off, an IRQL above APC level) and any touch of
   the hole (with a line saying so, then the crash report).
 - Why the IDT and not the exception handlers: an access violation goes down the thread's chain of handler frames
@@ -740,8 +738,7 @@ Epitaph loads and plays at 64 MB (the rig, 2026-11-30 and 2026-12-01: h3x-work/p
 - **the unused blocks cut on every console** (`xbox_memory_trimmed`, `HALO3_XBOX_TRIM_UNUSED=0` for 64 MB only as
   before): the Xbox 360's command-buffer cache with its part of the runtime state, and the shell's physical stage;
 - **the sound cache** at 64 KB instead of 1 MB on a console of 64 MB (xbox_sound_cache.cpp, `sound_cache_pages`): the
-  console has no sound output yet and the converted maps carry no sound data. When sound comes back, its pages come out
-  of the room Epitaph has to spare (below), 16 KB each.
+  sounds themselves are in the map's bank ("Sound", below).
 
 At 128 MB (the rig's layout: the emulator's upper memory), Valhalla in Forge with the scripted play, 2026-12-01
 (h3x-work/paging/v1.log, v0.log, v1.11.png):
@@ -844,8 +841,8 @@ could follow (below).
   shell's start; the kernel's put back by a shutdown notification). A fault from the block area to the window's end
   goes to the C side, which takes a page of the blocks or the tags on the faulting thread with interrupts on, as the NT
   kernel reads a page: up to `HALO3_XBOX_TAG_READ_KB` (32) of absent pages from the faulting one on in one read, each
-  into a frame, the faulting one's entry made, the instruction run again. A frame comes free, or from a clock over the
-  frames by their accessed bits; a page whose dirty bit is set is written back first. Every other fault goes to the
+  into a frame, the faulting one's entry made, the instruction run again. A frame comes free, or from the page
+  unused for the most frames of the game; a page whose dirty bit is set is written back first. Every other fault goes to the
   kernel unchanged, as does one where the thread cannot wait (interrupts off, an IRQL above APC level) and any touch of
   the hole (with a line saying so, then the crash report).
 - Why the IDT and not the exception handlers: an access violation goes down the thread's chain of handler frames
@@ -1049,6 +1046,31 @@ black in its own albedo.
 - Not done: bump maps, so a surface mirrors by its vertices' normals; the level's own surfaces mirror nothing.
   Sierra 117's map has no normals (they do not fit): the console works out what it has room for, under half of
   what is on the screen, and the rest is unshaded, as before.
+
+## Sound (2026-12-23)
+
+The sound chip (the MCPX) decodes, resamples, sets the volumes of and mixes every sound (`rxdk/rx_audio.cpp`); the
+processor only passes 36-byte ADPCM blocks along, up to 5% of it in a fight. Before, it decoded and mixed them all, and a
+console of 64 MB held 40 KB of sounds (footsteps, gunfire, the menu's clicks) and refused every other.
+
+- **The chip's voices**: 28 mono and 12 stereo that never stop, each going round a ring of 56 blocks written 45 ms ahead of
+  it (a voice stopped or started would click, and takes the chip milliseconds). A last silent voice is the engine's clock.
+- **Every sound from the drive**: a bank's tables (up to 235 KB) are in the pager's memory, and 26 rings of 16 KB each
+  hold a sound while it plays; one that fits its ring stays until another needs it, so gunfire is read once. A ring is
+  read on when 0.3 s of it is left: few, large reads, as the pager waits for the same drive.
+- **What the converter left out** for want of memory (the far gunfire, casings, debris and dropped weapons, vehicle
+  collisions: 284 of Sierra 117's sound tags) is in the banks, at the lowest priority. A sound of 0.15 s or more is a
+  whole number of blocks, so that a loop has no gap.
+- **Memory**: 110 KB for the chip's rings, 416 KB for the drive's. 380 KB of the kernel's is left in Sierra 117.
+- **Measured** in the fight above, on the console: 30 voices at most, 728 sounds asked for in 90 seconds, none refused, none
+  ran dry. Reading them takes a fifth of the drive's time, and the fight runs at some 63% of real time (7.5 frames a
+  second) where it ran at 80 to 88% nearly silent. Valhalla: 30 frames a second, 9 voices, 3% of the processor.
+- **A resource page's conversion** needed a bit for each byte of the page, 650 KB for Sierra 117's largest, and without
+  them left the page in the disc's byte order and said nothing: the game then went round in a collision tree for ever.
+  It keeps the offsets of the page's blocks instead (`s_claims`, `port/data/resource_swap.cpp`): 4 to 32 KB.
+- `HALO3_XBOX_VOLUME` (0 to 200, 100 as it is) is the loudness, `HALO3_XBOX_SOUND_AUDIT=1` names each sound played and refused.
+- **Not done**: reverb (the chip's effects processor), muffling behind walls, and the full length of the short sounds
+  (gunfire is cut to 0.6 s, a reload to 1.2, for the set a console of 128 MB holds in memory).
 
 ## Measuring
 
