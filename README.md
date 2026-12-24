@@ -40,7 +40,8 @@ alone: under an hour and 3 GB). No game data comes with it.
   Xbox 360: every third tick near you and less often farther away (`HALO3_XBOX_AI_EVERY`, `_STEP`, `_MOST`,
   `_PERCEPTION` and `_LOD` in `halo3-xbox.txt` change it; `HALO3_XBOX_AI_LOD=0` gives every actor every tick).
 - **Stock 64 MB consoles**: the main menu and multiplayer maps (Valhalla, Epitaph, Last Resort, Snowbound...) with
-  smaller textures. A few features are cut to fit. The campaign needs 128 MB.
+  smaller textures. A few features are cut to fit. Four campaign levels fit too: Arrival,
+  Sierra 117, Cortana and the Epilogue.
   [port/xbox/SMALL_CONSOLE.md](port/xbox/SMALL_CONSOLE.md) has the details. This build lives on the
   [`xbox-64mb`](https://github.com/JackTulli/halo3-xbox/tree/xbox-64mb) branch.
 - **Rendering**: the renderer in [port/xbox/render](port/xbox/render) is an NV2A renderer fed from the game's own
@@ -49,8 +50,9 @@ alone: under an hour and 3 GB). No game data comes with it.
 - **Sound**: XMA is transcoded offline into sound banks (`.h3s`) that the console streams.
 - **Reflections**: weapons, vehicles and Spartans mirror the level's own cube maps, made small offline (`.h3c`), and
   have highlights (`HALO3_XBOX_OBJECT_SPECULAR` in `halo3-xbox.txt`: per cent, `0` turns both off).
-- **Network**: System Link, also with the PC port on the same network. A SlopBox Live account screen opens with
-  BACK+START. It is off unless `HALO3_LIVE_SERVER` names a server.
+- **Network**: System Link, also with the PC port on the same network. Over SlopBox Live, System Link games can be
+  hosted and joined across the Internet; its account screen opens with BACK+START. `HALO3_LIVE_SERVER` names the server
+  (`https://slopboxlive.com` unless given; empty: off). [port/server](port/server) is a server of your own.
 - **Saves**: profiles and settings are kept on the console's hard disk.
 
 Multiplayer on a 128 MB console:
@@ -161,8 +163,6 @@ to a folder such as `E:\Games\Halo3`.
 - The console layer follows [halo-ce-universal](https://github.com/JackTulli/halo-ce-universal)'s port of Halo CE
   back to the Xbox.
 - [xemu](https://xemu.app): the emulator used for most of the testing.
-- The UI lettering is the Ubuntu font, under the Ubuntu Font Licence
-  ([port/xbox/render/UIFONT_LICENCE.txt](port/xbox/render/UIFONT_LICENCE.txt)).
 
 Halo is a trademark of Microsoft. This project is not affiliated with or endorsed by Microsoft, Bungie or 343
 Industries.

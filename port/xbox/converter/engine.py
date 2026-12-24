@@ -80,7 +80,7 @@ class Job:
         self.source = source
         self.console = console
         self.cpu = cpu if console == 128 else 733
-        self.campaign = campaign and console == 128
+        self.campaign = campaign
         self.multiplayer = multiplayer
         self.iso = iso
         self.folder = folder

@@ -222,6 +222,7 @@ struct scenario;
 
 // The added functions have no surviving dev-build names or paired dev bodies.
 
+#include "game/game_engine_variant.h"
 #include "game/game_options.h"
 
 
@@ -3142,7 +3143,7 @@ extern "C" {
 }
 
 // tmp/probe_tour: HALO3_PROBE_TOUR=<seconds> tours a campaign level for testing, one step every <seconds> of real time
-// that the game runs (a load's time does not count, nothing happens while a cinematic plays): for each zone-set switch
+// that the game runs (a load's time does not count; a cinematic is skipped): for each zone-set switch
 // trigger volume in turn player 0 is put inside the volume (as a player walking in: the game switches to its commit zone
 // set when the volume is enabled), then a checkpoint is saved (as game_save_update's main_save_map) and reverted (as
 // main_revert_map); after the volumes every zone set in turn is switched to directly (main_switch_zone_set, the
@@ -3150,6 +3151,7 @@ extern "C" {
 #include <stdlib.h>
 #include "cseries/cseries.h"
 #include "cutscene/cinematic_globals_types.h"
+#include "cutscene/cinematics.h"
 #include "scenario/scenario_trigger_volume.h"
 #include "scenario/scenario_trigger_volumes.h"
 extern "C" void nx_log_quiet(const char *text);
@@ -3437,6 +3439,11 @@ static void main_probe_tour_update()
     last_ms = now;
     s_cinematic_globals_definition *cinematic = tls_cinematic_globals();
     if (cinematic != 0 && cinematic->in_progress) {
+        if (cinematic_can_skip() && !cinematic->skip) { // (as the player's button: players.cpp)
+            cinematic->skip = true;
+            cinematic->start_time = game_time_get();
+            cinematic->skip_end_time = game_time_get() + 10;
+        }
         next_ms = now + (unsigned long)period_ms;
         return;
     }
@@ -3588,6 +3595,83 @@ static void main_probe_cycle_update()
     main_menu_launch();
 }
 
+// network probe, port: HALO3_PROBE_NET=host|join, from the main menu: hosts a custom game as System Link and starts it
+// once another player is in the lobby, or looks for System Link games and joins the first one found. With a line in the
+// log every two seconds (in the game: where each player is), two machines test hosting, finding, joining and playing.
+#include "interface/gui_pregame_setup_manager.h"
+#include "interface/gui_network_session_advertisement_types.h"
+#include "interface/user_interface_memory_allocation.h"
+#include "interface/user_interface_networking.h"
+#include "interface/user_interface_session.h"
+#include "networking/logic/network_search.h"
+#include "networking/logic/network_search_globals.h"
+static void main_probe_net_update()
+{
+    static unsigned long next_ms, join_ms;
+    static bool hosting, mapped;
+    const char *setting = getenv("HALO3_PROBE_NET");
+    const unsigned long now = GetTickCount();
+    if (setting == 0 || *setting == 0 || global_scenario == 0 || !game_in_progress() || (long)(now - next_ms) < 0)
+        return;
+    next_ms = now + 2000;
+    const bool shell = game_is_ui_shell();
+    const long players = user_interface_squad_exists() ? user_interface_squad_get_player_count() : 0;
+    long found = 0;
+    if (shell && *setting == 'h') {
+        if (!hosting) {
+            hosting = gui_pregame_setup_manager_initialize_squad_for_mode(_gui_game_mode_multiplayer)
+                && user_interface_networking_set_session_advertisement(_network_advertise_system_link);
+        } else if (!mapped) {
+            game_options options; // Slayer on Guardian
+            game_engine_variant_initialize_default(&options.game_variant, _game_engine_slayer);
+            options.map_variant.create_default((e_map_id)320);
+            mapped = user_interface_squad_set_map(_campaign_id_none, (e_map_id)320)
+                && user_interface_squad_set_game_variant(&options.game_variant, false)
+                && user_interface_squad_set_map_variant(&options.map_variant, false);
+        } else if (players > user_interface_squad_get_local_player_count()) {
+            user_interface_squad_start_countdown_timer((e_controller_index)0, 6, 4);
+        }
+    } else if (shell && players <= 1) {
+        s_available_squad_globals *search = &g_network_search_globals;
+        if (search->slots == 0) {
+            search->maximum = 25;
+            search->flags = 0;
+            search->active = 0;
+            search->allocator = &g_user_interface_allocation;
+        }
+        network_search_begin(0);
+        for (long index = 0; index < search->count; index++) {
+            const s_available_session *session = network_search_session(index);
+            if (session == 0)
+                continue;
+            const s_network_squad_status_data_game_details *details = &session->status.details;
+            if (found++ == 0 && (join_ms == 0 || now - join_ms > 30000)) {
+                join_ms = now;
+                user_interface_join_remote_session(false, (e_network_session_class)details->session_class,
+                    &details->session_id, &details->secure_address, &details->session_key);
+            }
+        }
+    }
+    char text[200];
+    e_session_game_start_error start_error = (e_session_game_start_error)0;
+    const long start = shell ? (long)user_interface_get_session_game_start_status(&start_error, 0) : 0;
+    csnzprintf(text, sizeof(text), "halo3-xbox: probe: net %s: %s, lobby %ld (network mode %ld), games found %ld, start %ld (%ld)",
+        setting, shell ? "menu" : "in a game", players,
+        players > 0 ? (long)network_squad_session_get_session_class() : -1L, found, start, (long)start_error);
+    if (!shell) {
+        c_data_iterator<player_datum> iterator;
+        iterator.begin(tls_player_data());
+        while (iterator.next() && strlen(text) < 160) {
+            real_point3d at = { 0.0f, 0.0f, 0.0f };
+            if (iterator.get_datum()->unit_index != -1)
+                object_get_origin(iterator.get_datum()->unit_index, &at);
+            csnzprintf(text + strlen(text), sizeof(text) - strlen(text), " (%.1f %.1f %.1f)", at.x, at.y, at.z);
+        }
+    }
+    csnzprintf(text + strlen(text), sizeof(text) - strlen(text), "\n");
+    nx_log_quiet(text);
+}
+
 // @address 0x1a8a08 ?main_loop_process_global_state_changes@@YAXXZ
 void main_loop_process_global_state_changes()
 {
@@ -3600,6 +3684,7 @@ void main_loop_process_global_state_changes()
     main_probe_camera_update(); // port (build 84)
     main_probe_game_won_update(); // port (night camp 01)
     main_probe_cycle_update();
+    main_probe_net_update();
     if (main_globals.request3 != 0)
         main_globals.request3 = 0;
     main_update_startup_menu_launch();

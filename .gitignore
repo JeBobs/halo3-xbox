@@ -15,3 +15,4 @@ __pycache__/
 *.pyc
 port/xbox/tools/*.so
 *.orig
+slopbox_accounts.json*

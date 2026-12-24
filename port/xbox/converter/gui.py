@@ -140,7 +140,7 @@ class App:
         row.pack(fill="x")
         ttk.Radiobutton(row, text="128 MB of memory: campaign and multiplayer", variable=self.console, value=128,
                         command=self.refresh).pack(anchor="w")
-        ttk.Radiobutton(row, text="64 MB of memory (as it came from the shop): multiplayer only",
+        ttk.Radiobutton(row, text="64 MB of memory (as it came from the shop): multiplayer and 4 levels",
                         variable=self.console, value=64, command=self.refresh).pack(anchor="w")
         row = ttk.Frame(box)
         row.pack(fill="x", pady=(6, 0))
@@ -148,7 +148,7 @@ class App:
         self.cpu_box = ttk.Combobox(row, textvariable=self.cpu, values=cpu_labels, state="readonly", width=28)
         self.cpu_box.pack(side="left", padx=(6, 18))
         self.cpu_box.bind("<<ComboboxSelected>>", lambda e: self.refresh())
-        self.campaign_check = ttk.Checkbutton(row, text="Campaign (11 levels)", variable=self.campaign,
+        self.campaign_check = ttk.Checkbutton(row, text="Campaign", variable=self.campaign,
                                               command=self.refresh)
         self.campaign_check.pack(side="left")
         ttk.Checkbutton(row, text="Multiplayer (11 maps)", variable=self.multiplayer,
@@ -330,7 +330,7 @@ class App:
         running = self.thread is not None
         is128 = self.console.get() == 128
         self.cpu_box.configure(state="readonly" if is128 and not running else "disabled")
-        self.campaign_check.configure(state="normal" if is128 and not running else "disabled")
+        self.campaign_check.configure(state="disabled" if running else "normal")
         for entry, on in ((self.iso_entry, self.make_iso.get()), (self.folder_entry, self.make_folder.get())):
             # (the colour as well: sv_ttk draws a disabled entry's text as bright as an enabled one's)
             entry.configure(state="normal" if on else "disabled", foreground="" if on else TONES["Hint.TLabel"])
@@ -358,9 +358,7 @@ class App:
             return "Choose where the disc image goes."
         if self.make_folder.get() and not self.folder.get().strip():
             return "Choose where the hard-disk folder goes."
-        if self.console.get() == 64 and not self.multiplayer.get():
-            return "A 64 MB console plays multiplayer only: tick Multiplayer."
-        if self.console.get() == 128 and not self.campaign.get() and not self.multiplayer.get():
+        if not self.campaign.get() and not self.multiplayer.get():
             return "Tick the campaign, multiplayer or both."
         return None
 

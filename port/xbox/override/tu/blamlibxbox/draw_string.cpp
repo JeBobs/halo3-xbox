@@ -56,6 +56,11 @@ class c_font_cache;
 
 
 #include "text/font_package_types.h"
+#include "text/font_cache_types.h"
+#include "text/font_character_types.h"
+#include "rasterizer/rasterizer_textures_cache.h"
+#include "rasterizer/rasterizer_text_glyph_cache_types.h"
+#include "../../../render/xr_game_glyph.h"
 
 
  
@@ -821,6 +826,28 @@ bool c_chud_draw_string::precache_character(c_font_cache *font_cache, e_font_id 
 bool c_rasterizer_draw_string::precache_character(c_font_cache *font_cache, e_font_id font, utf32 character, const s_font_character **out_character)
 {
     return rasterizer_text_try_and_get_glyph(font_cache, font, character, false, (long *)out_character, 0);
+}
+
+// The original Xbox: the SlopBox Live screen (port/xbox/render/xr_liveui.c) letters itself with the game's own fonts, out
+// of the glyph cache the game's text is drawn from. On the thread that draws, as a new character goes into the texture.
+extern "C" int xbox_game_glyph(long font, unsigned long character, struct xr_game_glyph *glyph)
+{
+    c_font_cache font_cache;
+    const s_font_character *measures = 0;
+    long index = -1;
+    utf32 wanted = { (long)character };
+    if (!rasterizer_text_try_and_get_glyph(&font_cache, (e_font_id)font, wanted, true, (long *)&measures, &index) || index == -1 || measures == 0)
+        return 0;
+    const s_hardware_character *placed = &g_rasterizer_text_glyph_cache.entries[index];
+    glyph->x = placed->x;
+    glyph->y = placed->y;
+    glyph->w = measures->width;
+    glyph->h = measures->height;
+    glyph->left = measures->bearing;
+    glyph->top = -measures->top;
+    glyph->advance = measures->advance + measures->bearing;
+    glyph->texture = c_rasterizer_texture_ref(g_rasterizer_text_glyph_cache.handle).get_d3d_texture();
+    return 1;
 }
 
 static __forceinline bool draw_string_utf32_isprint(long character)

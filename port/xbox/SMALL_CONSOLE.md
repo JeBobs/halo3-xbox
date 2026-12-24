@@ -997,8 +997,8 @@ sheets at half size (the UI agent's HUD work needs them).
 
 ## Campaign levels at 64 MB (2026-12-23)
 
-Converted only when named (`verify_recipes.py ... --console 64 --maps 005_intro,010_jungle`; `converter/recipes.py`,
-`tools/look/mb64/campaign64.args`). On the console Arrival holds 28 to 30 frames a second. Sierra 117 plays, at 25 to
+`converter/recipes.py` (`CAMPAIGN64`: the levels a 64 MB disc has; any other one with `verify_recipes.py ... --console 64
+--maps <level>`), `tools/look/mb64/campaign64.args`. On the console Arrival holds 28 to 30 frames a second. Sierra 117 plays, at 25 to
 30 where its pages are in memory and 5 to 10 where they are read back from the drive.
 
 - **Tags larger than the memory** (Sierra 117: 39 MB) are paged from their first byte (`load_paged`, `nx_pager.c`) and
@@ -1176,3 +1176,62 @@ console of 64 MB held 40 KB of sounds (footsteps, gunfire, the menu's clicks) an
   every console; they are cut only where memory is short.
 - A third of the image is code (7.3 MB). The link keeps whole objects (no function sections).
 - The 4 KB a texture's part is rounded to costs the menu about 1.2 MB over its 619 textures.
+
+## All eleven levels at 64 MB (2026-12-24)
+
+A level is in the campaign's list when both its `.mapinfo` (`maps/info`) and its `.map` are there (`levels.cpp`). What the
+graphics of each level's areas (zone sets) need together, in KB; the console has about 19,900, less what objects still in
+use hold of the last area (100 to 600):
+
+| level | areas | the largest |
+|---|---|---|
+| Arrival | 1 | 12,096 |
+| Sierra 117 | 13 | 19,412 |
+| Crow's Nest | 12 | 23,508 (8 over 19,900) |
+| Tsavo Highway | 7 | 30,040 (6 over) |
+| The Storm | 18 | 24,236 (7 over) |
+| Floodgate | 9 | 22,548 (2 over) |
+| The Ark | 13 | 19,776 (and its first cutscene makes them 20,000 to 20,600) |
+| The Covenant | 19 | 20,960 (2 over) |
+| Cortana | 7 | 17,204 |
+| Halo | 8 | 18,344 |
+| Epilogue | 4 | 7,064 |
+
+A cutscene's own graphics come on top of its area's. The Ark's first makes 20,000 to 20,600. Halo's last one, the ship's
+bridge and hangar, with its seventh area is 19,180, and about 1,300 of the area before were still in use: it was 678 short
+on the console (smaller textures everywhere gave 276). So a 64 MB disc has Arrival, Sierra 117, Cortana and the Epilogue.
+
+A second limit is addresses, not memory: the tags, the pages only the processor reads and 1 MB of tables share the 64 MB
+above the pool (`PAGER_EXTRA_SPLIT`, `nx_pager.c`). Those four are inside it (the largest, Sierra 117: 62.2). Halo (67.8)
+stopped in its fifth area, and the other levels are over it too (The Covenant 82.5 with its cutscenes). Tried on the
+console, it works at 80 MB with two more changes, not kept while no level needs them (16 KB of page tables):
+
+- the swap file is 100 MB then, and `Z:` has no room, since the game fills it with its map cache: `T:` first, as with the
+  large paging (`swap_open`);
+- the pool's window then covers the scratch window's place (B8000000), which took the pool's page tables for a last run's
+  and removed them: the scratch window must go below the pool's (`scratch_window_base`, `nx_kernel.c`).
+
+In the levels that do not fit, models are 8 to 10 MB, the level's geometry 5 to 13 and textures 5; the vertices are as small as their
+formats get (12 bytes rigid, 20 skinned), so what is left to take is vertices and triangles.
+
+Seen in the Epilogue at 64 MB (128 MB has the same limit): an officer's uniform is not drawn, a part with 58 nodes where the vertex
+program's constants hold fewer (`xr_game.c`, "more nodes than the constant table holds").
+
+## The network on the console (2026-12-24)
+
+What kept System Link and SlopBox Live from working, for whoever changes `rx_net.cpp` or `lan.c`:
+
+- **UDP 3074 is XNet's own.** The Xbox's network library takes what arrives there for its secured traffic, bypass flag or
+  not; a socket bound to it never receives. The console uses the next slot's port; everybody broadcasts to all of them.
+- **One thread in `select()` stops the others' `sendto()`** with WSAEINPROGRESS (10036). The System Link thread waits for
+  an overlapped receive's event instead. `WSARecvFrom` writes its byte count and flags always: neither may be NULL.
+- **A relayed frame may be a header alone** (connect, accept, disconnect).
+- Title broadcasts also go to the Live server's relay for every console (`relay_broadcast`), so Internet games are in
+  System Link's list. `port/server` has the server.
+- Two machines test it: `HALO3_PROBE_NET=host` and `=join` with the same `HALO3_LIVE_SERVER`.
+
+## 4:3 (2026-12-24)
+
+With widescreen off in the dashboard the game is told what it is: a 640x480 display that is neither wide nor high
+definition (`XGetVideoMode`, `port/sdk/xam/xconfig.c`). It then uses its own 4:3 menus, HUD, split screens and safe area; it
+had been told "wide" at every size, and drew the 16:9 layout in the middle of the picture.

@@ -37,6 +37,10 @@ CAMPAIGN = [
     ("130_epilogue", "Epilogue"),
 ]
 
+# the levels of a 64 MB disc: those whose every area's graphics fit in 19 MB, a cutscene's with them (the others: with
+# --maps, for tests)
+CAMPAIGN64 = ("005_intro", "010_jungle", "110_hc", "130_epilogue")
+
 NAMES = dict(MULTIPLAYER + CAMPAIGN + [("mainmenu", "Main menu")])
 
 # the maps the converted ones are built against (h3x_resources reads their shared resources)
@@ -161,7 +165,6 @@ def _recipe(console, name):
                 options.append(f"@look/mb64/{name}68.args")
             return options + _look64(name)
         if name in dict(CAMPAIGN):
-            # (tests: a 64 MB disc has no campaign, maps_for; one level at a time with --maps)
             return (["@look/mb64/campaign64.args"] + _CAMPAIGN64_EXTRA.get(name, []) +
                     ["@look/mb64/look68.args", "@look/mb64/weapons64.args", "--terrain-layer-side=0",
                      "--terrain-colour-entry=base", "--lightmap-exposure=camera"])
@@ -251,6 +254,6 @@ def maps_for(console, campaign=True, multiplayer=True):
     names = ["mainmenu", "riverworld"]
     if multiplayer:
         names += [m for m, _ in MULTIPLAYER if m != "riverworld"]
-    if campaign and console == 128:
-        names += [m for m, _ in CAMPAIGN]
+    if campaign:
+        names += [m for m, _ in CAMPAIGN if console == 128 or m in CAMPAIGN64]
     return names

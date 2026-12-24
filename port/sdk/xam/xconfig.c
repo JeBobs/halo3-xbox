@@ -72,6 +72,12 @@ PORT_MS_ABI void XGetVideoMode(port_video_mode *mode)
     if (port_config_resolution(&width, &height)) {
         mode->display_width = width;
         mode->display_height = height;
+#if defined(PORT_XBOX)
+        // the original Xbox with widescreen off in the dashboard (640x480, xbox_game_resolution): the Xbox 360's 4:3
+        // standard-definition display, for which the game has its own menus, HUD and safe area
+        if (width * 3 <= height * 4)
+            mode->wide_screen = mode->high_definition = 0;
+#endif
     }
 }
 

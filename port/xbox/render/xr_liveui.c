@@ -6,15 +6,13 @@ sign-in, the accounts, the keyboard for a new gamertag) over the game's
 frame, and the note in the corner when a player signs in. xr_game_frame_end
 calls xr_liveui_draw last thing before the frame goes to the display.
 
-The lettering is the Ubuntu font, rendered ahead of time
-(port/xbox/tools/xbox_uifont.py -> xr_uifont_data.h): a 256x256 atlas of 16
-levels of coverage, expanded into an 8-bit alpha texture (64 KB of the
-texture cache) the first time something shows, and let go a while after
-nothing has. Every size is in lines of a 480-line picture, scaled to the
+The lettering and the buttons' pictures are the game's own fonts, out of the
+glyph cache its text is drawn from (xbox_game_glyph), so the screen keeps no
+font of its own. Every size is in lines of a 480-line picture, scaled to the
 frame buffer; the panel stays 4:3 and centred on a wide one.
 
-Without the atlas (the texture cache full) the renderer's dot-matrix stand-in
-font (xr_font.c) draws a plain version of the same page.
+Before the game's fonts are loaded the renderer's dot-matrix stand-in font
+(xr_font.c) draws a plain version of the same page.
 */
 
 #include <string.h>
@@ -23,26 +21,16 @@ font (xr_font.c) draws a plain version of the same page.
 #include "xr_internal.h"
 #include "../src/nx_liveui.h"
 
-struct xr_uifont_glyph
-{
-	unsigned short x, y;
-	unsigned char w, h;
-	signed char left, top;   /* from the pen on the baseline (top negative: above it) */
-	unsigned char advance;
-};
-
-struct xr_uifont_face
-{
-	short ascent, descent, line;
-	struct xr_uifont_glyph glyphs[96];
-};
-
-#include "xr_uifont_data.h"
+#include "xr_game_glyph.h"
 
 void xr_liveui_draw(void);
 
-enum { BODY, TITLE };
-#define DISC_GLYPH 95
+/* (e_font_id, include/text/font_id_types.h: Conduit at 18 and 23 pixels) */
+enum { BODY = 6, TITLE = 4 };
+#define CAP_HEIGHT 15.0f     /* the body face's capitals */
+#define BUTTON_GLYPHS 0xE100UL   /* A, B, X, Y (user_interface_text_character_types.h) */
+#define START_GLYPH 0xE10CUL
+#define LEFT_TRIGGER_GLYPH 0xE106UL
 #define GLYPH_BATCH 64
 #define LINE_CHARS 120
 
@@ -53,7 +41,6 @@ enum { BODY, TITLE };
 #define CONTENT_TOP 100.0f
 #define CONTENT_BOTTOM (PANEL_HEIGHT - 54.0f)
 #define ROW 34.0f
-#define ATLAS_IDLE_MS 20000UL
 
 /* colours, 0xAARRGGBB */
 #define C_SHADE 0xA0000000UL
@@ -73,9 +60,6 @@ enum { BODY, TITLE };
 
 static struct
 {
-	struct xr_texture *atlas;
-	int atlas_tried;
-	unsigned long last_shown_ms;
 	float scale;                 /* frame buffer pixels a line */
 	float canvas_width;          /* the picture's width in lines' units */
 	float origin_x, origin_y;    /* what the drawing's coordinates are relative to, in pixels */
@@ -86,43 +70,7 @@ static struct
 	struct xr_2d_state plain, glyphs;
 	struct xr_screen_vertex vertices[GLYPH_BATCH * 4];
 	int count;
-	int cap_height;              /* the body face's capitals */
-} ui = { NULL, 0, 0, 1.0f, 640.0f, 0.0f, 0.0f, 1.0f, -1.0f, -1, -1.0f };
-
-/* ---------- the atlas */
-
-static struct xr_texture *atlas_make(void)
-{
-	static unsigned char row[XR_UIFONT_ATLAS_WIDTH];
-	struct xr_texture *texture = xr_texture_create(XR_UIFONT_ATLAS_WIDTH, XR_UIFONT_ATLAS_HEIGHT, 1, XR_FORMAT_A8);
-	unsigned long i = 0, y = 0, pair = 0;
-
-	if (!texture)
-		return NULL;
-	while (i < XR_UIFONT_STREAM_BYTES && y < XR_UIFONT_ATLAS_HEIGHT)
-	{
-		unsigned int code = xr_uifont_stream[i++];
-		int literal = code < 0x80;
-		unsigned int n = literal ? code + 1 : code - 0x7F;
-
-		while (n-- && y < XR_UIFONT_ATLAS_HEIGHT)
-		{
-			unsigned int texels = literal && i < XR_UIFONT_STREAM_BYTES ? xr_uifont_stream[i++] : 0;
-
-			row[pair * 2] = (unsigned char)((texels & 15) * 17);
-			row[pair * 2 + 1] = (unsigned char)((texels >> 4) * 17);
-			if (++pair == XR_UIFONT_ATLAS_WIDTH / 2)
-			{
-				xr_texture_write_row(texture, 0, y++, row);
-				pair = 0;
-			}
-		}
-	}
-	memset(row, 0, sizeof(row));
-	while (y < XR_UIFONT_ATLAS_HEIGHT)
-		xr_texture_write_row(texture, 0, y++, row);
-	return texture;
-}
+} ui = { 1.0f, 640.0f, 0.0f, 0.0f, 1.0f, -1.0f, -1, -1.0f };
 
 /* ---------- drawing in lines' units */
 
@@ -214,11 +162,14 @@ static void triangle(float x0, float y0, float x1, float y1, float x2, float y2,
 
 /* ---------- text */
 
-static const struct xr_uifont_glyph *glyph(int face, unsigned char c)
+/* (the character's, until the next call; nothing to draw while the game has it not) */
+static const struct xr_game_glyph *glyph(int face, unsigned long c)
 {
-	if (c < 32 || c > 126)
-		c = '?';
-	return &xr_uifont_faces[face].glyphs[c - 32];
+	static struct xr_game_glyph g;
+
+	if (!xbox_game_glyph(face, c < 32 || (c > 126 && c < BUTTON_GLYPHS) ? '?' : c, &g))
+		memset(&g, 0, sizeof(g));
+	return &g;
 }
 
 static void flush(void)
@@ -228,8 +179,8 @@ static void flush(void)
 	ui.count = 0;
 }
 
-/* a glyph's quad at the pen (pixels), size times the scale */
-static void quad(const struct xr_uifont_glyph *g, float pen_x, float pen_y, float size, unsigned long color)
+/* a glyph's quad at the pen (pixels) */
+static void quad(const struct xr_game_glyph *g, float pen_x, float pen_y, unsigned long color)
 {
 	struct xr_screen_vertex *v;
 	float left, top, right, bottom, u0, v0, u1, v1;
@@ -239,14 +190,14 @@ static void quad(const struct xr_uifont_glyph *g, float pen_x, float pen_y, floa
 	if (ui.count == GLYPH_BATCH)
 		flush();
 	v = &ui.vertices[ui.count * 4];
-	left = whole(pen_x + g->left * ui.scale * size);
-	top = whole(pen_y + g->top * ui.scale * size);
-	right = left + g->w * ui.scale * size;
-	bottom = top + g->h * ui.scale * size;
-	u0 = (float)g->x / XR_UIFONT_ATLAS_WIDTH;
-	v0 = (float)g->y / XR_UIFONT_ATLAS_HEIGHT;
-	u1 = (float)(g->x + g->w) / XR_UIFONT_ATLAS_WIDTH;
-	v1 = (float)(g->y + g->h) / XR_UIFONT_ATLAS_HEIGHT;
+	left = whole(pen_x + g->left * ui.scale);
+	top = whole(pen_y + g->top * ui.scale);
+	right = left + g->w * ui.scale;
+	bottom = top + g->h * ui.scale;
+	u0 = (float)g->x / XR_GAME_GLYPHS_SIDE;
+	v0 = (float)g->y / XR_GAME_GLYPHS_SIDE;
+	u1 = (float)(g->x + g->w) / XR_GAME_GLYPHS_SIDE;
+	v1 = (float)(g->y + g->h) / XR_GAME_GLYPHS_SIDE;
 	v[0].x = left;
 	v[0].y = top;
 	v[0].u = u0;
@@ -291,9 +242,9 @@ static float text_n(int face, float x, float baseline, unsigned long color, cons
 	color = faded(color, 1.0f);
 	for (i = 0; i < n && text[i]; i++)
 	{
-		const struct xr_uifont_glyph *g = glyph(face, (unsigned char)text[i]);
+		const struct xr_game_glyph *g = glyph(face, (unsigned char)text[i]);
 
-		quad(g, pen, base, 1.0f, color);
+		quad(g, pen, base, color);
 		pen += g->advance * ui.scale;
 	}
 	flush();
@@ -383,51 +334,41 @@ static int wrap(int face, const char *s, float width, char lines[][LINE_CHARS], 
 	return count;
 }
 
-/* a filled circle (the atlas's disc) */
+/* a filled circle */
 static void disc(float cx, float cy, float diameter, unsigned long color)
 {
-	const struct xr_uifont_glyph *g = &xr_uifont_faces[BODY].glyphs[DISC_GLYPH];
-	struct xr_screen_vertex *v;
+	static const float quarter[4][2] = { { 1.0f, 0.0f }, { 0.924f, 0.383f }, { 0.707f, 0.707f }, { 0.383f, 0.924f } };
+	struct xr_screen_vertex v[16];
+	int i;
 
-	if (ui.count == GLYPH_BATCH)
-		flush();
-	v = &ui.vertices[ui.count * 4];
-	v[0].x = v[3].x = px(cx - diameter * 0.5f);
-	v[1].x = v[2].x = px(cx + diameter * 0.5f);
-	v[0].y = v[1].y = py(cy - diameter * 0.5f);
-	v[2].y = v[3].y = py(cy + diameter * 0.5f);
-	v[0].u = v[3].u = (float)g->x / XR_UIFONT_ATLAS_WIDTH;
-	v[1].u = v[2].u = (float)(g->x + g->w) / XR_UIFONT_ATLAS_WIDTH;
-	v[0].v = v[1].v = (float)g->y / XR_UIFONT_ATLAS_HEIGHT;
-	v[2].v = v[3].v = (float)(g->y + g->h) / XR_UIFONT_ATLAS_HEIGHT;
-	v[0].color = v[1].color = v[2].color = v[3].color = faded(color, 1.0f);
-	ui.count++;
-	flush();
+	memset(v, 0, sizeof(v));
+	for (i = 0; i < 16; i++)
+	{
+		float x = quarter[i & 3][0], y = quarter[i & 3][1], t;
+		int turns;
+
+		for (turns = i >> 2; turns; turns--)
+		{
+			t = x;
+			x = -y;
+			y = t;
+		}
+		v[i].x = px(cx + x * diameter * 0.5f);
+		v[i].y = py(cy + y * diameter * 0.5f);
+		v[i].color = faded(color, 1.0f);
+	}
+	xr_2d_draw(&ui.plain, XR_TRIANGLE_FAN, v, 16);
 }
 
-/* a controller button's picture at x, its middle on the baseline's x-height; its width */
+/* a controller button's picture at x, on the text's line; its width */
 static float button(int which, float x, float baseline)
 {
-	static const unsigned long colors[] = { 0xFF5FB83AUL, 0xFFDD3F35UL, 0xFF3787DDUL, 0xFFEDB823UL };
-	static const char *const letters[] = { "A", "B", "X", "Y" };
-	float cy = baseline - ui.cap_height * 0.5f, d = 22.0f;
+	const struct xr_game_glyph *g = glyph(BODY, which <= NX_LIVEUI_BUTTON_Y ? BUTTON_GLYPHS + (unsigned long)which :
+		which == NX_LIVEUI_BUTTON_START ? START_GLYPH : LEFT_TRIGGER_GLYPH);
 
-	if (which <= NX_LIVEUI_BUTTON_Y)
-	{
-		disc(x + d * 0.5f, cy, d, colors[which]);
-		text_centred(BODY, x + d * 0.5f, cy + ui.cap_height * 0.5f, C_DARK, letters[which]);
-		return d;
-	}
-	if (which == NX_LIVEUI_BUTTON_START)
-	{
-		disc(x + d * 0.5f, cy, d, 0xFFC9CED4UL);
-		triangle(x + 8.0f, cy - 5.5f, x + 16.0f, cy, x + 8.0f, cy + 5.5f, C_DARK);
-		return d;
-	}
-	/* the left trigger: a tab */
-	rect(x, cy - 10.0f, x + 30.0f, cy + 10.0f, 0xFFC9CED4UL);
-	text_centred(BODY, x + 15.0f, cy + ui.cap_height * 0.5f, C_DARK, "LT");
-	return 30.0f;
+	quad(g, whole(px(x)), whole(py(baseline)), faded(0xFFFFFFFFUL, 1.0f));   /* (its own colours) */
+	flush();
+	return g->advance;
 }
 
 /* ---------- the parts of a page */
@@ -469,9 +410,9 @@ static void header(const struct nx_liveui_view *view)
 	/* the player's status at the right */
 	text_right(BODY, PANEL_WIDTH - 24.0f, 46.0f, state_colors[status], states[status]);
 	if (status == NX_LIVEUI_STATUS_CONNECTING && (view->now_ms / 400) % 2)
-		disc(PANEL_WIDTH - 36.0f - state_width, 46.0f - ui.cap_height * 0.5f, 9.0f, 0xFF7A5A1EUL);
+		disc(PANEL_WIDTH - 36.0f - state_width, 46.0f - CAP_HEIGHT * 0.5f, 9.0f, 0xFF7A5A1EUL);
 	else
-		disc(PANEL_WIDTH - 36.0f - state_width, 46.0f - ui.cap_height * 0.5f, 9.0f, state_colors[status]);
+		disc(PANEL_WIDTH - 36.0f - state_width, 46.0f - CAP_HEIGHT * 0.5f, 9.0f, state_colors[status]);
 	/* the title and the line under it */
 	text_fit(TITLE, 24.0f, 48.0f, PANEL_WIDTH - 72.0f - state_width, C_TEXT, view->title);
 	text_fit(BODY, 24.0f, 76.0f, PANEL_WIDTH - 48.0f, C_DIM, view->subtitle);
@@ -538,7 +479,7 @@ static void rows(const struct nx_liveui_view *view, float y, float bottom)
 			initial[0] = item->text[0] ? item->text[0] : '?';
 			initial[1] = 0;
 			disc(x + 11.0f, top + ROW * 0.5f, 24.0f, item->enabled ? 0xFF2F6E9EUL : 0xFF30363DUL);
-			text_centred(BODY, x + 11.0f, top + ROW * 0.5f + ui.cap_height * 0.5f, C_TEXT, initial);
+			text_centred(BODY, x + 11.0f, top + ROW * 0.5f + CAP_HEIGHT * 0.5f, C_TEXT, initial);
 			x += 34.0f;
 		}
 		if (item->value[0])
@@ -682,7 +623,7 @@ static void toast(const struct nx_liveui_view *view)
 		text(BODY, 30.0f, 26.0f + i * 22.0f, C_TEXT, lines[i]);
 }
 
-/* ---------- without the atlas: the stand-in font */
+/* ---------- before the game's fonts are loaded: the stand-in font */
 
 static void plain_page(const struct nx_liveui_view *view)
 {
@@ -738,32 +679,15 @@ static void plain_page(const struct nx_liveui_view *view)
 void xr_liveui_draw(void)
 {
 	static struct nx_liveui_view view;
+	const void *font;
 	float height;
 
 	if (!xr_in_frame())
 		return;
 	if (!nx_liveui_view(&view))
 	{
-		/* nothing shows: the atlas goes back to the texture cache after a while */
-		if (ui.atlas && view.now_ms - ui.last_shown_ms > ATLAS_IDLE_MS)
-		{
-			xr_texture_destroy(ui.atlas);
-			ui.atlas = NULL;
-			ui.atlas_tried = 0;
-		}
-		if (!ui.atlas)
-			ui.atlas_tried = 0;    /* (a try that found no room: again at the next showing) */
 		ui.bar_page = -1;
 		return;
-	}
-	ui.last_shown_ms = view.now_ms;
-	if (!ui.atlas && !ui.atlas_tried)
-	{
-		ui.atlas_tried = 1;
-		ui.atlas = atlas_make();
-		if (!ui.atlas)
-			xr_log("liveui: no room in the texture cache for the font (%lux%lu): the stand-in font draws the screen",
-				(unsigned long)XR_UIFONT_ATLAS_WIDTH, (unsigned long)XR_UIFONT_ATLAS_HEIGHT);
 	}
 	xr_reset_scissor();
 	xr_2d_state_default(&ui.plain);
@@ -771,22 +695,21 @@ void xr_liveui_draw(void)
 	ui.plain.texture = NULL;
 	xr_2d_state_default(&ui.glyphs);
 	ui.glyphs.space = XR_SPACE_PIXELS;
-	ui.glyphs.texture = ui.atlas;
-	ui.glyphs.combine = XR_COMBINE_ALPHA_TEXTURE;
+	font = glyph(BODY, 'H')->texture;
+	ui.glyphs.texture = font ? xr_bitmap_texture(font) : NULL;
 	ui.glyphs.filter = XR_FILTER_LINEAR;
 	ui.count = 0;
 	height = (float)xr_screen_height();
 	ui.scale = height > 0.0f ? height / 480.0f : 1.0f;
 	ui.canvas_width = (float)xr_screen_width() / ui.scale;
-	ui.cap_height = -xr_uifont_faces[BODY].glyphs['H' - 32].top;
 
 	if (!view.showing)
 	{
-		if (ui.atlas)
+		if (ui.glyphs.texture)
 			toast(&view);
 		return;
 	}
-	if (!ui.atlas)
+	if (!ui.glyphs.texture)
 	{
 		plain_page(&view);
 		return;

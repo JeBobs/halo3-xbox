@@ -175,7 +175,7 @@ struct rx_thread_start
     void *arg;
 };
 
-static DWORD WINAPI rx_thread_main(LPVOID param)
+static unsigned long __stdcall rx_thread_main(void *param)
 {
     rx_thread_start start = *(rx_thread_start *)param;
     free(param);
@@ -190,7 +190,7 @@ void *nx_online_thread(void (*entry)(void *), void *argument, unsigned long stac
         return NULL;
     start->entry = entry;
     start->arg = argument;
-    HANDLE h = CreateThread(NULL, stack_size ? stack_size : 65536, rx_thread_main, start, 0, NULL);
+    HANDLE h = (HANDLE)nx_create_thread(stack_size ? stack_size : 65536, rx_thread_main, start, 0, NULL);
     if (!h)
         free(start);
     return h;
@@ -457,12 +457,34 @@ static HANDLE g_lan_thread = NULL;
 
 int lan_host_startup(void)
 {
-    return rx_net_ensure_started() ? 0 : -1;
+    if (!rx_net_ensure_started())
+        return -1;
+    /* DHCP still asking: the console's address in its XNADDR would be 127.0.0.1 for good, so wait a little for one */
+    XNADDR xnaddr;
+    for (int i = 0; i < 100 && posix_network_link_up() && XNetGetTitleXnAddr(&xnaddr) == XNET_GET_XNADDR_PENDING; ++i)
+        Sleep(50);
+    return 0;
 }
+
+/* The datagram the System Link thread waits for. Not select(): while one thread waits in it, XNet refuses every other
+   thread's sendto on the socket (WSAEINPROGRESS), and the game's own threads send. */
+static struct
+{
+    WSAOVERLAPPED overlapped;
+    int waiting, arrived;
+    DWORD size, flags;     /* (XNet writes both: neither may be NULL) */
+    struct sockaddr_in from;
+    int from_size;
+    char data[1536];
+} lan_in;
 
 int lan_host_open(unsigned short port, lan_host_socket *socket_out)
 {
     *socket_out = LAN_HOST_NO_SOCKET;
+    /* XNet keeps UDP 3074 for its own secured traffic: what arrives there never reaches a socket. The next port is as
+       good, every console and PC sends its broadcasts to all of the slots' ports. */
+    if (port == 3074)
+        return LAN_HOST_IN_USE;
     SOCKET s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET)
         return LAN_HOST_FAILED;
@@ -487,8 +509,12 @@ int lan_host_open(unsigned short port, lan_host_socket *socket_out)
 
 void lan_host_close(lan_host_socket sock)
 {
-    if (sock != LAN_HOST_NO_SOCKET)
-        closesocket((SOCKET)sock);
+    if (sock == LAN_HOST_NO_SOCKET)
+        return;
+    closesocket((SOCKET)sock);
+    if (lan_in.waiting)      /* (given up with the socket) */
+        WaitForSingleObject(lan_in.overlapped.hEvent, 1000);
+    lan_in.waiting = lan_in.arrived = 0;
 }
 
 int lan_host_send(lan_host_socket sock, const void *data, unsigned int size,
@@ -504,22 +530,35 @@ int lan_host_send(lan_host_socket sock, const void *data, unsigned int size,
     if (sent >= 0)
         return LAN_HOST_OK;
     int err = WSAGetLastError();
-    if (err == WSAEWOULDBLOCK) return LAN_HOST_WOULD_BLOCK;
-    if (err == WSAENETUNREACH || err == WSAEHOSTUNREACH) return LAN_HOST_UNREACHABLE;
+    if (err == WSAEWOULDBLOCK || err == WSAENOBUFS) return LAN_HOST_WOULD_BLOCK;
+    if (err == WSAENETUNREACH || err == WSAEHOSTUNREACH || err == WSAEADDRNOTAVAIL) return LAN_HOST_UNREACHABLE;
     return LAN_HOST_FAILED;
 }
 
 int lan_host_wait_readable(lan_host_socket sock, unsigned int timeout_ms)
 {
-    fd_set rset;
-    FD_ZERO(&rset);
-    FD_SET((SOCKET)sock, &rset);
-    struct timeval tv;
-    tv.tv_sec = (long)(timeout_ms / 1000);
-    tv.tv_usec = (long)(timeout_ms % 1000) * 1000;
-    int r = select(0, &rset, NULL, NULL, timeout_ms == LAN_HOST_FOREVER ? NULL : &tv);
-    if (r < 0) return LAN_HOST_FAILED;
-    return r > 0 ? 1 : 0;
+    if (!lan_in.waiting && !lan_in.arrived)
+    {
+        if (!lan_in.overlapped.hEvent && !(lan_in.overlapped.hEvent = CreateEvent(NULL, TRUE, FALSE, NULL)))
+            return LAN_HOST_FAILED;
+        ResetEvent(lan_in.overlapped.hEvent);
+        WSABUF buffer = { sizeof(lan_in.data), lan_in.data };
+        lan_in.flags = 0;
+        lan_in.from_size = sizeof(lan_in.from);
+        if (WSARecvFrom((SOCKET)sock, &buffer, 1, &lan_in.size, &lan_in.flags, (struct sockaddr *)&lan_in.from,
+                &lan_in.from_size, &lan_in.overlapped, NULL) == SOCKET_ERROR && WSAGetLastError() != WSA_IO_PENDING)
+            return LAN_HOST_FAILED;
+        lan_in.waiting = 1;
+    }
+    if (lan_in.waiting)
+    {
+        /* (LAN_HOST_FOREVER is INFINITE) */
+        if (WaitForSingleObject(lan_in.overlapped.hEvent, timeout_ms) != WAIT_OBJECT_0)
+            return 0;
+        lan_in.waiting = 0;
+        lan_in.arrived = 1;
+    }
+    return 1;
 }
 
 int lan_host_receive(lan_host_socket sock, void *buffer, unsigned int size,
@@ -527,10 +566,26 @@ int lan_host_receive(lan_host_socket sock, void *buffer, unsigned int size,
 {
     struct sockaddr_in src;
     int srclen = sizeof(src);
-    int n = recvfrom((SOCKET)sock, (char *)buffer, (int)size, 0,
-        (struct sockaddr *)&src, &srclen);
+    int n;
+    if (lan_in.arrived)
+    {
+        DWORD got = 0, flags = 0;
+        lan_in.arrived = 0;
+        if (!WSAGetOverlappedResult((SOCKET)sock, &lan_in.overlapped, &got, FALSE, &flags))
+            return LAN_HOST_FAILED;
+        n = (int)(got < size ? got : size);
+        memcpy(buffer, lan_in.data, n);
+        src = lan_in.from;
+    }
+    else
+        n = recvfrom((SOCKET)sock, (char *)buffer, (int)size, 0, (struct sockaddr *)&src, &srclen);
     if (n < 0)
-        return WSAGetLastError() == WSAEWOULDBLOCK ? LAN_HOST_WOULD_BLOCK : LAN_HOST_FAILED;
+    {
+        int err = WSAGetLastError();
+        if (err != WSAEMSGSIZE) /* (Winsock's word for a datagram cut to size) */
+            return err == WSAEWOULDBLOCK ? LAN_HOST_WOULD_BLOCK : LAN_HOST_FAILED;
+        n = (int)size;
+    }
     if (address) *address = ntohl(src.sin_addr.s_addr);
     if (port)    *port = ntohs(src.sin_port);
     return n;
@@ -551,7 +606,12 @@ int lan_host_interfaces(lan_host_interface *interfaces, int capacity)
 
 unsigned long long lan_host_microseconds(void) { return nx_microseconds(); }
 const char *lan_host_getenv(const char *name) { return port_xbox_getenv(name); }
-void lan_host_log(const char *text) { if (text) nx_log_quiet(text); }
+void lan_host_log(const char *text)
+{
+    char line[640];
+    snprintf(line, sizeof(line), "port: %s\n", text ? text : "");
+    nx_log_quiet(line);
+}
 void *lan_host_pages_alloc(unsigned int size) { return nx_cpu_alloc(size); }
 void lan_host_pages_free(void *pages, unsigned int size) { (void)size; nx_cpu_free(pages); }
 void lan_host_lock(void) { nx_monitor_enter(0); }
@@ -562,7 +622,11 @@ void lan_host_wake_all(void) { nx_monitor_wake_all(0); }
 int lan_host_thread_start(void (*entry)(void *), void *argument)
 {
     g_lan_thread = nx_online_thread(entry, argument, 65536);
-    return g_lan_thread ? 0 : -1;
+    if (!g_lan_thread)
+        return -1;
+    /* above the game's threads: a busy frame does not hold up the answers to QoS probes and joins */
+    SetThreadPriority(g_lan_thread, THREAD_PRIORITY_ABOVE_NORMAL);
+    return 0;
 }
 
 void lan_host_thread_join(void)
@@ -645,6 +709,7 @@ int live_host_tcp_recv(live_host_socket sock, void *buffer, int size)
     return WSAGetLastError() == WSAEWOULDBLOCK ? LIVE_HOST_WOULD_BLOCK : LIVE_HOST_FAILED;
 }
 
+/* LIVE_HOST_OK however many of the three are ready: live.c takes anything else as a failed socket */
 int live_host_tcp_poll(live_host_socket sock, int *readable, int *writable, int *error)
 {
     fd_set r, w, e;
@@ -655,10 +720,11 @@ int live_host_tcp_poll(live_host_socket sock, int *readable, int *writable, int 
     struct timeval tv = { 0, 0 };
     int ready = select(0, readable ? &r : NULL, writable ? &w : NULL, &e, &tv);
     if (ready < 0) return LIVE_HOST_FAILED;
-    if (readable) *readable = FD_ISSET((SOCKET)sock, &r) != 0;
+    int failed = FD_ISSET((SOCKET)sock, &e) != 0;
+    if (readable) *readable = failed || FD_ISSET((SOCKET)sock, &r) != 0;
     if (writable) *writable = FD_ISSET((SOCKET)sock, &w) != 0;
-    if (error)    *error = FD_ISSET((SOCKET)sock, &e) != 0;
-    return ready;
+    if (error)    *error = failed;
+    return LIVE_HOST_OK;
 }
 
 int live_host_tcp_wait_connect(live_host_socket sock, unsigned int timeout_ms)
@@ -714,34 +780,119 @@ void live_host_lock(void) { nx_monitor_enter(1); }
 void live_host_unlock(void) { nx_monitor_leave(1); }
 void live_host_wait(unsigned int timeout_ms) { nx_monitor_wait(1, timeout_ms); }
 void live_host_wake_all(void) { nx_monitor_wake_all(1); }
-int live_host_thread_start(void (*entry)(void *), void *arg) { return nx_online_thread(entry, arg, 65536) ? 0 : -1; }
+int live_host_thread_start(void (*entry)(void *), void *arg)
+{
+    void *thread = nx_online_thread(entry, arg, 65536);
+    if (!thread)
+        return -1;
+    CloseHandle(thread); /* detached: nobody joins it */
+    return 0;
+}
 unsigned long live_host_thread_id(void) { return GetCurrentThreadId() ? GetCurrentThreadId() : 1UL; }
 void live_host_sleep_ms(unsigned int ms) { Sleep(ms); }
 
-int live_host_read_file(const char *path, char *buffer, unsigned int capacity)
+/* ---- The account files (nx_live.c's, lost in the move to the RXDK). live.c names them under HALO3_DATA ("T:" on
+the console, so "T:/live_account.<profile>.<hash>.json") */
+
+/* The console's file system (FATX) takes names of at most 42 characters, and
+live.c names a profile's account "live_account.<profile>.<16 hex digits>.json"
+(up to 55): a longer name is kept as "live_<16 hex digits of its FNV-1a
+hash>.json", the same name every time. */
+#define FATX_NAME_LIMIT 42
+
+static int native_path(const char *path, char *out, unsigned long size)
 {
-    if (!path || !buffer || !capacity)
-        return -1;
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return -1;
-    DWORD got = 0;
-    BOOL ok = ReadFile(h, buffer, capacity, &got, NULL);
-    CloseHandle(h);
-    return ok ? (int)got : -1;
+	unsigned long length = strlen(path), i, name_start = 0;
+
+	if (length == 0 || length + 5 > size)
+		return 0;
+	for (i = 0; i <= length; i++)
+	{
+		out[i] = path[i] == '/' ? '\\' : path[i];
+		if (out[i] == '\\')
+			name_start = i + 1;
+	}
+	if (length - name_start > FATX_NAME_LIMIT)
+	{
+		unsigned long long hash = 0xcbf29ce484222325ULL;
+
+		for (i = name_start; i < length; i++)
+			hash = (hash ^ (unsigned char)out[i]) * 0x100000001b3ULL;
+		snprintf(out + name_start, size - name_start, "live_%08lx%08lx.json", (unsigned long)(hash >> 32),
+			(unsigned long)hash);
+	}
+	return 1;
 }
 
+int live_host_read_file(const char *path, char *buffer, unsigned int capacity)
+{
+	char name[MAX_PATH];
+	HANDLE file;
+	DWORD got = 0;
+	unsigned int total = 0;
+
+	if (capacity == 0 || !native_path(path, name, sizeof(name)))
+		return -1;
+	file = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+	if (file == INVALID_HANDLE_VALUE)
+		return -1;
+	while (total + 1 < capacity && ReadFile(file, buffer + total, capacity - 1 - total, &got, NULL) && got > 0)
+		total += got;
+	buffer[total] = 0;
+	CloseHandle(file);
+	return (int)total;
+}
+
+/* <path>.tmp written and flushed, then moved over the file: a reset leaves
+the old account or the new one */
 int live_host_write_file(const char *path, const char *data, unsigned int size)
 {
-    if (!path || (!data && size))
-        return -1;
-    HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (h == INVALID_HANDLE_VALUE)
-        return -1;
-    DWORD wrote = 0;
-    BOOL ok = WriteFile(h, data, size, &wrote, NULL);
-    CloseHandle(h);
-    return ok ? (int)wrote : -1;
+	char name[MAX_PATH], temporary[MAX_PATH];
+	HANDLE file;
+	DWORD wrote = 0;
+	int ok;
+
+	if (!native_path(path, name, sizeof(name) - 4))
+		return -1;
+	/* the temporary name: "<name less json>tmp" (a name that fits the file system still fits), else <name>.tmp */
+	snprintf(temporary, sizeof(temporary), "%s", name);
+	if (strlen(temporary) > 5 && !strcmp(temporary + strlen(temporary) - 5, ".json"))
+		strcpy(temporary + strlen(temporary) - 4, "tmp");
+	else
+		strcat(temporary, ".tmp");
+	file = CreateFileA(temporary, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+	ok = file != INVALID_HANDLE_VALUE;
+	if (ok)
+	{
+		ok = WriteFile(file, data, size, &wrote, NULL) && wrote == size && nx_flush_file(file);
+		CloseHandle(file);
+	}
+	if (ok)
+	{
+		DeleteFileA(name);
+		ok = MoveFileA(temporary, name);
+	}
+	if (!ok)
+	{
+		char text[MAX_PATH + 80];
+
+		snprintf(text, sizeof(text), "live: the account file %s cannot be written (error %lu)", name,
+			(unsigned long)GetLastError());
+		lan_host_log(text);
+		DeleteFileA(temporary);
+		return -1;
+	}
+	return (int)size;
+}
+
+/* LIVE UI: an account file the SlopBox Live screen forgets (nx_liveui.c) */
+int live_host_delete_file(const char *path)
+{
+	char name[MAX_PATH];
+
+	if (!native_path(path, name, sizeof(name)))
+		return -1;
+	return DeleteFileA(name) ? 0 : -1;
 }
 
 } /* extern "C" */

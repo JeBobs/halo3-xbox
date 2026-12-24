@@ -5,6 +5,7 @@ map's pages, and a library's stays where it is: a device may reach it by its phy
 import re
 import struct
 import sys
+import time
 
 SYMBOL = re.compile(r"\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{8})\s+(?:[fi]\s+)*(\S.*)$")
 
@@ -23,8 +24,19 @@ def own_run(lines, begin, end):
     return best
 
 
+def open_soon(path, mode):
+    """open(), for a program just linked: a virus scanner may still hold it for a moment"""
+    for _ in range(20):
+        try:
+            return open(path, mode)
+        except PermissionError:
+            time.sleep(0.5)
+    return open(path, mode)
+
+
 def patch(exe, map_path):
-    data = bytearray(open(exe, "rb").read())
+    with open_soon(exe, "rb") as f:
+        data = bytearray(f.read())
     pe, = struct.unpack_from("<I", data, 0x3C)
     count, optional = struct.unpack_from("<H12xH", data, pe + 6)
     base, = struct.unpack_from("<I", data, pe + 24 + 28)
@@ -40,7 +52,8 @@ def patch(exe, map_path):
     if struct.unpack_from("<2I", data, offset) != (1, 1):
         raise SystemExit("ERROR: xbox_lent_range is not where the map says")
     struct.pack_into("<2I", data, offset, begin, end)
-    open(exe, "wb").write(data)
+    with open_soon(exe, "r+b") as f:
+        f.write(data)
     print(f"[rxdk] the program's own zeroed data: {begin:08x}-{end:08x} ({(end - begin) >> 10} KB)")
 
 

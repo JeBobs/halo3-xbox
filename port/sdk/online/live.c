@@ -1931,7 +1931,7 @@ static void refresh_relay_if_due(void)
     live_host_lock();
     const live_user *user = &g_live.users[0];
     const u32 generation = user->generation;
-    const int due = user->signed_in && !g_live.stop_heartbeat && g_live.relay_port && g_live.use_tls &&
+    const int due = user->signed_in && !g_live.stop_heartbeat && g_live.relay_port &&
         lan_host_microseconds() >= g_live.relay_refresh_us;
     if (due)
         g_live.relay_refresh_us = ~0ull;

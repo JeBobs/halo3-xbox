@@ -627,7 +627,7 @@ static void input_start(void)
 /* Scripted controllers, for the test rig: HALO3_XBOX_INPUT_SCRIPT="<seconds>:<button>[@<controller>][:<hold ms>],..."
 (the test disc's halo3-xbox.txt). The seconds count from the first frame the game showed (nx_gpu_show_frames: the
 logos start there), so a script reaches the same menu whatever the load took. Buttons: up down left right (the
-D-pad), a b x y, start back, lb rb, lt rt, and the sticks pushed all the way: lsup lsdown lsleft lsright rsup
+D-pad), a b x y, start back guide, lb rb, lt rt, and the sticks pushed all the way: lsup lsdown lsleft lsright rsup
 rsdown rsleft rsright; "none" presses nothing (an entry that only names a controller). A press is held 300 ms unless
 it says otherwise. The controller is the game's number for it, 0 to 3, as upstream's HALO3_INPUT_SCRIPT numbers them
 ("a@1" is the second controller's A); an entry without one is the first controller's. The presses are added to what
@@ -704,6 +704,7 @@ static void script_parse(void)
 		else if (!strcmp(name, "right")) script[script_count].buttons = 0x0008;
 		else if (!strcmp(name, "start")) script[script_count].buttons = 0x0010;
 		else if (!strcmp(name, "back")) script[script_count].buttons = 0x0020;
+		else if (!strcmp(name, "guide")) script[script_count].buttons = PORT_XINPUT_GUIDE;
 		else if (!strcmp(name, "lb")) script[script_count].buttons = PORT_XINPUT_LEFT_SHOULDER;
 		else if (!strcmp(name, "rb")) script[script_count].buttons = PORT_XINPUT_RIGHT_SHOULDER;
 		else if (!strcmp(name, "a")) script[script_count].buttons = PORT_XINPUT_A;

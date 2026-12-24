@@ -971,6 +971,21 @@ static int relay_data_send(u8 *wire, u32 size, const u8 *mac)
     return relay_send(wire, RELAY_DATA_HEADER_SIZE + size);
 }
 
+static const u8 k_every_console[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+
+// A title broadcast to every console registered with the Live server's relay, so that games over the Internet show in
+// the System Link browser as the LAN's do. sequence: the LAN copies', so a console that hears both takes one.
+static void relay_broadcast(u32 sequence, u16 source_port, u16 destination_port, const void *payload, u32 payload_size)
+{
+    if (!g_lan.relay.ready)
+        return;
+    u8 wire[RELAY_DATA_HEADER_SIZE + LAN_FRAME_LIMIT];
+    u32 size = frame_encode(wire + RELAY_DATA_HEADER_SIZE, sequence, LAN_KIND_BROADCAST, source_port, destination_port,
+        0, payload, payload_size);
+    if (size != 0)
+        relay_data_send(wire, size, k_every_console);
+}
+
 static int frame_send_peer(u8 kind, u16 source_port, u16 destination_port, const u8 *kid, const void *payload,
     u32 payload_size, const u8 *xnaddr, u64 now)
 {
@@ -1719,7 +1734,10 @@ static void receive_datagram(const u8 *wire, u32 size, u32 address, u16 port, u6
         }
         break;
     case RELAY_DATA:
-        if (from_relay && size > RELAY_DATA_HEADER_SIZE && own_mac(wire + 12))
+        // (to every console: only a title broadcast, relay_broadcast)
+        if (from_relay && size >= RELAY_DATA_HEADER_SIZE + LAN_HEADER_SIZE
+            && (own_mac(wire + 12) || (same(wire + 12, k_every_console, 6)
+                && wire[RELAY_DATA_HEADER_SIZE + 5] == LAN_KIND_BROADCAST)))
             receive_frame(wire + RELAY_DATA_HEADER_SIZE, size - RELAY_DATA_HEADER_SIZE, 0, 0, now, mac);
         break;
     }
@@ -2500,6 +2518,7 @@ PORT_MS_ABI int port_lan_send(unsigned int handle, const void *data, int size, c
             for (int i = 0; i < g_lan.target_count; i++)
                 frame_send_numbered(sequence, LAN_KIND_BROADCAST, s->port, to.port, 0, data, (u32)size,
                     g_lan.targets[i].address, g_lan.targets[i].port);
+            relay_broadcast(sequence, s->port, to.port, data, (u32)size);
         } else if (to.address == LAN_LOOPBACK)
             deliver(to.port, kind, LAN_LOOPBACK, s->port, (const u8 *)data, (u32)size);
         else {
