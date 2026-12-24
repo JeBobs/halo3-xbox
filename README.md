@@ -40,8 +40,9 @@ alone: under an hour and 3 GB). No game data comes with it.
   Xbox 360: every third tick near you and less often farther away (`HALO3_XBOX_AI_EVERY`, `_STEP`, `_MOST`,
   `_PERCEPTION` and `_LOD` in `halo3-xbox.txt` change it; `HALO3_XBOX_AI_LOD=0` gives every actor every tick).
 - **Stock 64 MB consoles**: the main menu and multiplayer maps (Valhalla, Epitaph, Last Resort, Snowbound...) with
-  smaller textures. A few features are cut to fit. Four campaign levels fit too: Arrival,
-  Sierra 117, Cortana and the Epilogue.
+  smaller textures. A few features are cut to fit. Seven campaign levels fit too: Arrival,
+  Sierra 117, The Ark, The Covenant, Cortana, Halo and the Epilogue. The game keeps a file of about 104 MB on `E:`
+  (`halo3x.swp`, in the folder with its saves) for what does not fit in memory.
   [port/xbox/SMALL_CONSOLE.md](port/xbox/SMALL_CONSOLE.md) has the details. This build lives on the
   [`xbox-64mb`](https://github.com/JackTulli/halo3-xbox/tree/xbox-64mb) branch.
 - **Rendering**: the renderer in [port/xbox/render](port/xbox/render) is an NV2A renderer fed from the game's own

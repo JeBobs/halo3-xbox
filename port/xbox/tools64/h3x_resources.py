@@ -711,8 +711,8 @@ def strip_geometry(m, parts, retail, options, log, dropped=()):
     """Stage 3 (h3x_geometry.py, which has the rules): vertex data the console never reads is taken out of the
     render geometry. As h3x_geometry.apply(), but for the resources --drop leaves without data: those keep only
     the changes to their tables (a fix-up list may be shared with a resource that stays)."""
-    strips = h3x_geometry.plan(m, h3x_geometry.collect(m), options)
     by_segment = {(part.segment, part.tier): part for part in parts}
+    strips = h3x_geometry.plan(m, h3x_geometry.collect(m), options, h3x_geometry.reader(by_segment, retail))
     # --one-permutation: the permutations that now name their region's default meshes (h3x_trim.py)
     tag_patches = list(h3x_geometry.PERMUTATION_PATCHES)
     for line in h3x_geometry.PERMUTATION_LINES:

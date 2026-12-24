@@ -469,7 +469,7 @@ class Converter:
             raise ConvertError(f"{recipes.NAMES.get(name, name)}: the converter made no map (see the log)")
         # the animations packed smaller (codec 9 without loss, codec 10 within 0.1 degree: builds 88 and 89)
         packed = os.path.join(temp, f"{name}.packed.map")
-        args = [made, packed, "--salt-file", salt_path] + recipes.animation_options(self.job.console, name) + [
+        args = [made, packed, "--jobs", str(self.job.jobs), "--salt-file", salt_path] + recipes.animation_options(self.job.console, name) + [
             "--report", os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.animations.txt")]
         self._run_tool("h3x_animpack", args, os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.animations.log"))
         if not os.path.exists(packed):

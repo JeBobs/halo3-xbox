@@ -1191,31 +1191,69 @@ use hold of the last area (100 to 600):
 | Tsavo Highway | 7 | 30,040 (6 over) |
 | The Storm | 18 | 24,236 (7 over) |
 | Floodgate | 9 | 22,548 (2 over) |
-| The Ark | 13 | 19,776 (and its first cutscene makes them 20,000 to 20,600) |
-| The Covenant | 19 | 20,960 (2 over) |
+| The Ark | 13 | 19,776; now 17,952 |
+| The Covenant | 19 | 20,960; now 19,104 |
 | Cortana | 7 | 17,204 |
-| Halo | 8 | 18,344 |
+| Halo | 8 | 18,344; now 17,572 |
 | Epilogue | 4 | 7,064 |
 
-A cutscene's own graphics come on top of its area's. The Ark's first makes 20,000 to 20,600. Halo's last one, the ship's
-bridge and hangar, with its seventh area is 19,180, and about 1,300 of the area before were still in use: it was 678 short
-on the console (smaller textures everywhere gave 276). So a 64 MB disc has Arrival, Sierra 117, Cortana and the Epilogue.
+A cutscene's own graphics come on top of its area's: The Ark's most is 18,764 with them, The Covenant's 19,604, Halo's
+18,300. So a 64 MB disc has seven levels: Arrival, Sierra 117, The Ark, The Covenant, Cortana, Halo and the Epilogue.
 
-A second limit is addresses, not memory: the tags, the pages only the processor reads and 1 MB of tables share the 64 MB
-above the pool (`PAGER_EXTRA_SPLIT`, `nx_pager.c`). Those four are inside it (the largest, Sierra 117: 62.2). Halo (67.8)
-stopped in its fifth area, and the other levels are over it too (The Covenant 82.5 with its cutscenes). Tried on the
-console, it works at 80 MB with two more changes, not kept while no level needs them (16 KB of page tables):
+What made room for The Ark, The Covenant and Halo, all in the models (`tools64/h3x_geometry.py`; the level's own geometry
+has next to nothing to gain):
 
-- the swap file is 100 MB then, and `Z:` has no room, since the game fills it with its map cache: `T:` first, as with the
-  large paging (`swap_open`);
-- the pool's window then covers the scratch window's place (B8000000), which took the pool's page tables for a last run's
-  and removed them: the scratch window must go below the pool's (`scratch_window_base`, `nx_kernel.c`).
+- **`twins`**: the vertices the console cannot tell apart become one. Retail splits a vertex where its normal, tangent or
+  a dropped word differs, and most of those words are gone here. The console makes its normals from the triangles, so two
+  are joined only where the retail normals are within 8 degrees. No triangle changes. 1.4 MB over The Ark, 1 MB over Halo.
+- **`--geometry-reduce=SHARE`** (`tools64/h3x_reduce.py`; The Ark 0.005, The Covenant 0.008, nothing else): fewer triangles.
+  An edge is taken out where the surface moves by less than that share of the model's diagonal, half of it on a character;
+  borders, seams and first-person models stay, and so do 60% of a mesh's triangles. 11% of The Covenant's model bytes. Seen
+  close, an arm or a neck is a little more angular.
+- **addresses**: the tags, the pages only the processor reads and 1 MB of tables share the addresses above the pool
+  (`PAGER_EXTRA_SPLIT`, `nx_pager.c`): 84 MB, where it was 64 (Halo needs 67.8, The Ark 75.8, The Covenant 82.5). The swap
+  file is about 104 MB with that, which `Z:` has no room for, since the game fills it with its map cache: it is on `T:` (the
+  title's folder on `E:`). The scratch window went below the pool's (`scratch_window_below`, `nx_kernel.c`): the pool's
+  window covers its old place.
 
-In the levels that do not fit, models are 8 to 10 MB, the level's geometry 5 to 13 and textures 5; the vertices are as small as their
-formats get (12 bytes rigid, 20 skinned), so what is left to take is vertices and triangles.
+What the other four lack, at least: Crow's Nest 3.8 MB, Tsavo Highway 10, The Storm 4.5, Floodgate 2.8. Taking that out of
+triangles alone would show: their models are 8 to 10 MB, the level's geometry 5 to 13 and textures 5.
 
-Seen in the Epilogue at 64 MB (128 MB has the same limit): an officer's uniform is not drawn, a part with 58 nodes where the vertex
-program's constants hold fewer (`xr_game.c`, "more nodes than the constant table holds").
+**`node-runs`** (both consoles' campaign): a mesh with more bones than the vertex program's constants hold (53 with shading)
+was drawn without shading, or not at all past 57. Its bones are put in an order in which each part uses one run of them,
+and the renderer loads that run (`render_mesh.cpp`, `node_first`). That draws the officers' uniform of the Epilogue and shades
+marines, elites and the Arbiter. A map made so needs a program that knows it. Left: Truth's robe (68 bones in one part)
+and his hologram (70).
+
+Seen in The Covenant's opening: the sea looks like grey stone. Its material (`sky\shaders\water`) takes its colour from a cube
+map (a contribution of 6, its base map only 0.2), and the renderer draws a sky's base map alone.
+
+The real console's graphics pages have 19,840 KB in these levels, xemu's 896 KB less: The Ark and The Covenant say "THIS MAP
+DOES NOT FIT" there, and fit on the console.
+
+## Colours and light, one rule for every level (2026-12-24)
+
+- **The fault**: a bitmap says whether its colours are gamma-encoded or linear. The renderer drew both alike, so the linear
+  ones, about half of a level's colour maps, came out far too dark: The Covenant's grass was black (19 of 255), The Ark's
+  cliffs (13 11 10). The light had been turned up for that, by level, and what was gamma-encoded was then too bright.
+- **The rule** (`_LIGHT`, `converter/recipes.py`): the converter writes linear colour and detail maps in the display's terms
+  (`tools/h3x_display.py`; also those whose record is shared with a blend map), and bakes the light at the exposure of the
+  Xbox 360's camera, one strength for all. It costs no memory and no frame time. The levels' own corrections (Guardian,
+  High Ground, Isolation, Sandtrap) are gone; Epitaph alone keeps its exposure.
+- **The view's exposure** (`port_xbox_view_exposure`) is the lightmap's strength times the light gain in linear light
+  (gain ^ 2.2). Without the gain the haze was too dark, and only High Ground's had been fitted by hand to hide it.
+- Measured on the console, the original's pictures in brackets: The Covenant's grass (84 86 63) (69-111 75-117 58-83);
+  Isolation's (88 93 68) (75-102 75-109 52-68); Sandtrap's sunlit sand (191 165 125) (185 165 125); High Ground's haze
+  (151 165 181) (155 168 184).
+- `python h3x_animpack.py --jobs N` packs a map's animations on N processors (The Covenant: 95 s instead of 509).
+
+**The detail settings of split screen** (the `perf` tag, four profiles, for one to four players) are in use: the port always
+plays with the four-player profile, the strongest (`HALO3_XBOX_DETAIL_PLAYERS`, 1 to 4).
+
+**A rare freeze at the start** (about 1 start in 20; open): the console stops while the sound chip is started
+(`nx_sound_start`, `rxdk/rx_audio.cpp`), the network with it. Every DirectSound call waits without an end for room in the
+chip's queue (0xFE820010). `halo3.log` names the last step reached: "sound: starting the chip", "its voices", "the sound is
+up".
 
 ## The network on the console (2026-12-24)
 

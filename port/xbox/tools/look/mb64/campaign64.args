@@ -15,7 +15,7 @@
 --fp-side=64
 --policy=bump=none
 --lightmap-side=256
---geometry-strip=all,light-pairs,decorators
+--geometry-strip=all,light-pairs,decorators,twins,node-runs
 # (a console of 64 MB draws no decorators: HALO3_XBOX_DECORATORS=0. Only the 'dctr' tags name these)
 --drop=levels\shared\decorators\*
 # the light of a vertex: its colour alone (word 0, the light's direction, only turned an object's shading beside such a

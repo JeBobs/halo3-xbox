@@ -27,7 +27,7 @@ and the eye sees the surface times T plus L. The port draws in the display's
 gamma (the lightmaps are baked to texel = (k / 4 * light)^(1 / 2.2):
 h3x_lightmap.py), so the scattered light goes to the display as
 (E * L / (1 - T))^(1 / 2.2), E the view's exposure (port_xbox_view_exposure,
-k / 4), and the surface fades toward it by T: that is the fog unit's linear
+k / 4 times the light gain ^ 2.2), and the surface fades toward it by T: that is the fog unit's linear
 blend in the final combiner (xr_core.c, xr_state_fog).
 
 On the GPU (programs/xr_mesh.vp, xr_mesh_terrain.vp) each vertex works out T

@@ -2341,6 +2341,7 @@ int xbox_main_thread_draws(void)
 }
 
 /* the pager's block area and a larger console's blocks (below, after the scratch window) */
+static void scratch_window_below(unsigned long window_begin);
 static unsigned long pager_block_area(unsigned long window_begin, unsigned long bytes);
 static void pager_large_pool(void);
 
@@ -2417,6 +2418,7 @@ static void reserve_pool(void)
 		nx_print("halo3-xbox:   no page tables for the tags' paging: the pool without it\n");
 		extra = 0;
 	}
+	scratch_window_below(XBOX_WINDOW_END - extra - size);
 	if (extra && (blocks = xbox_pager_blocks()))
 	{
 		block_base = pager_block_area(XBOX_WINDOW_END - extra - size, blocks);
@@ -2974,6 +2976,14 @@ whatever was last written anywhere in the window. */
 static unsigned long scratch_window_base = SCRATCH_WINDOW_BASE_DEFAULT;
 #define SCRATCH_WINDOW_BASE scratch_window_base
 #define SCRATCH_WINDOW_BYTES 0x01000000UL
+
+/* (a pool window that reaches into the scratch window: that one's page table would take the place of the pool's own) */
+static void scratch_window_below(unsigned long window_begin)
+{
+	window_begin &= ~0x3FFFFFUL;
+	if (window_begin < scratch_window_base + SCRATCH_WINDOW_BYTES)
+		scratch_window_base = window_begin - SCRATCH_WINDOW_BYTES;
+}
 
 /* The pager's block area (nx_pager.c): below the pool's window, in page directory entries of its own (none shared
 with the window's), and below the scratch window where the two would meet. */

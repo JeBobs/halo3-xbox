@@ -1,4 +1,0 @@
-# look128, Epitaph, after mp128.args: its lightmap keeps disc 65's percentile k. Its holograms and glass
-# make the light the Xbox 360 measured far brighter than its lightmap says (the camera fx rule gave
-# 2.8 x), and disc 65's Epitaph was already brighter than the 360's screenshots.
---lightmap-exposure=percentile

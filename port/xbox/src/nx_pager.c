@@ -541,8 +541,8 @@ the renderer refuses, with a line). The swap file then holds the pages from PAGE
 addresses up (the hole starts the frames' size below them). */
 
 #define PAGER_EXTRA 0x01800000UL       /* 24 MB of addresses for the tags: more than any map's */
-#define PAGER_EXTRA_SPLIT 0x04000000UL /* 64 MB with the split: the tags and the page cache's processor part (Sierra 117:
-                                          38 MB and up to 23) */
+#define PAGER_EXTRA_SPLIT 0x05400000UL /* 84 MB with the split: the tags and the page cache's processor part (Sierra 117:
+                                          38 MB and up to 23; Halo: 68 in all, The Covenant with a cutscene: 82.5) */
 #define PAGER_LOAD_TABLES 0x00800000UL /* a load paged from its first byte: the memory left for the conversion's tables */
 #define PAGER_FRAMES_MAXIMUM 0x00800000UL /* the frames' most with the split (the hole starts that far below) */
 #define PAGER_SPLIT_TABLES_DEFAULT_KB 1024UL /* the tables touched 776 KB (Epitaph), 712 (Valhalla) */
@@ -1222,9 +1222,9 @@ static int swap_open(void)
 	if (swap != INVALID_HANDLE_VALUE)
 		return 1;
 	end.EndOfFile.QuadPart = (LONGLONG)PAGER_BLOCKS + (pool_extra ? XBOX_WINDOW_END - paged_base : PAGER_EXTRA);
-	/* (the large paging's file is over 100 MB: the title's data folder first, T: on E:, since the utility drive's
-	750 MB hold the console's map cache; a drive that cannot make it that long is passed over) */
-	for (attempt = large_paging ? 0 : 1; attempt < 2; attempt++)
+	/* (the file is about 100 MB: the title's data folder first, T: on E:, since the utility drive's 750 MB hold the
+	console's map cache; a drive that cannot make it that long is passed over) */
+	for (attempt = 0; attempt < 2; attempt++)
 	{
 		NTSTATUS status;
 
@@ -1242,6 +1242,8 @@ static int swap_open(void)
 			continue;
 		memset(&io, 0, sizeof(io));
 		status = NtSetInformationFile(swap, &io, &end, sizeof(end), FileEndOfFileInformation);
+		if (NT_SUCCESS(status) && attempt == 0)
+			DeleteFileA("Z:\\halo3x.swp"); /* (an older build's, 84 MB the map cache can use) */
 		if (NT_SUCCESS(status) || attempt == 1)
 			return 1;
 		CloseHandle(swap);

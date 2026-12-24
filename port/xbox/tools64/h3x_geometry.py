@@ -52,7 +52,7 @@ What is taken out, by class (--geometry-strip; the declaration number and every 
   light      declaration 6 (per-vertex lighting, five 32-bit words): the words --geometry-light-words names
              (default 1: the constant term, which then lies at offset 0); stride 4 a word kept
 
-and two that "all" does not include:
+and four that "all" does not include:
 
   light-pairs  (with light, word 1 alone) two of a resource's light buffers in one: each vertex' 32 bits hold a colour
              of 16 for either (h3x_lightmap.py half_colour), because the NV2A takes no stride that is not a multiple
@@ -60,6 +60,15 @@ and two that "all" does not include:
              ones (the same address, size 0, so that the loader turns the words once)
   decorators declaration 20 of the level (a decorator's copies): no bytes, as prt; for a console that draws none
              (HALO3_XBOX_DECORATORS=0, 64 MB)
+  twins      (with rigid or skinned) a model's vertices that are the same in every word kept, and whose retail normals
+             are within 8 degrees, become one, and the index buffers name that one: they were apart for a tangent, or
+             for nothing. The console works a vertex' normal out of its triangles (render/xr_mesh.c), so twins on a
+             hard edge, their normals further apart, stay two
+  node-runs  (with skinned) a mesh of more nodes than the console's shaded program has constants for (NODES) has them
+             in another order, in which each of its parts uses one run: the renderer sends a part its run alone. The
+             vertices' node numbers are places in that order; the order (a byte a place: the node) lies in the 128 bytes
+             after the mesh's vertices, a part's run (first * 256 + count) where its vertex count was, which no code
+             reads, and the mesh's byte 0x31 says so (render_mesh.cpp, port_xbox_render_mesh_part)
 
 rigid, skinned and prt are the default: no code of the game reads those bytes (only the Xbox 360's GPU did).
 world, instances and light are off by default because the game's geometry sampler (tu/blamlibxbox/
@@ -70,24 +79,30 @@ all five words of the per-vertex lighting: switch them on when that file reads t
 A buffer is only stripped when every mesh that uses it does so as its first stream with the vertex type of its
 declaration; when its resource is found in no tag, or is laid out in a way this does not know, the resource is
 left whole and the summary says why. Index buffers, lightmap coordinates (declaration 4) and every other
-declaration are copied as they are.
+declaration are copied as they are (but for twins).
 """
 
 import argparse
+import math
 import os
+import re
 import struct
 import sys
 from array import array
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import h3x_reduce  # noqa: E402
 from h3x_map import MapError, MapFile  # noqa: E402
 
 GEOMETRY_TYPE = bytes.fromhex("8aeb8021f60a4164970c709123365545")   # render_geometry_api_resource_definition
 CLASSES = ("rigid", "skinned", "prt", "world", "instances", "light")
-EXTRA_CLASSES = ("light-pairs", "decorators")   # by name only: "all" is CLASSES
+EXTRA_CLASSES = ("light-pairs", "decorators", "twins", "node-runs")   # by name only: "all" is CLASSES
 DEFAULT_CLASSES = ("rigid", "skinned", "prt")
 DEFAULT_LIGHT_WORDS = (1,)
+NODE_ORDER_BYTES = 128
+NODES = 53                           # render/xr_internal.h XR_MESH_SHADE_NODE_MAXIMUM
+TWIN_NORMAL = math.cos(math.radians(8))
 LEVEL_GROUPS = ("sLdT", "sbsp")      # the tags whose geometry the game's geometry sampler reads on the processor
 RENDER_GEOMETRY_HANDLE = 0x7C        # s_render_geometry: api_resource_handle
 MESH = 0x4C
@@ -189,6 +204,10 @@ def add_arguments(parser):
     parser.add_argument("--geometry-packed-normals", action="store_true",
                         help="keep the models' vertex normals converted offline from Xbox 360 DHenN3 (10:11:11) to native NV2A "
                              "D3DVSDT_NORMPACKED3 (11:11:10) so xr_mesh.c skips runtime CPU normal generation")
+    parser.add_argument("--geometry-reduce", type=float, metavar="SHARE",
+                        help="fewer triangles for the models: the surface moves at most this share of the model's "
+                             "diagonal, half of that on a character (0.005: 8 mm on a person, 6 cm on a Hornet; "
+                             "h3x_reduce.py)")
     parser.add_argument("--one-permutation", action="append", default=[], metavar="GLOB",
                         help="render models ('mode' tags whose name matches) whose regions all draw one permutation: "
                              "every permutation points at the meshes of its region's 'base' permutation (else the "
@@ -385,14 +404,21 @@ class Shape:
     """What becomes of one buffer. action: "whole", "strip" (words: the 32-bit words of each vertex that stay) or
     "empty". klass: the class that could take bytes out of it (None: no class does); why: if it is left whole
     all the same, the reason. partner: the other light buffer of a pair ("paired": the one whose colours lie in
-    its partner's words); terms: the retail word 1 of each of its vertices then (build)."""
+    its partner's words); terms: the retail word 1 of each of its vertices then (build). twins: a vertex buffer
+    keeps only these of its vertices; indices: an index buffer's new bytes (_merge_twins, _reduce).
+    order: the nodes' order that follows a vertex buffer; tag_patches: what says so in the tags (_order_nodes)."""
     __slots__ = ("buffer", "action", "klass", "words", "count", "stride", "size", "offset", "why", "convert_normal_word",
-                 "partner", "terms")
+                 "partner", "terms", "twins", "indices", "order", "tag_patches")
 
     def __init__(self, buffer):
         self.buffer, self.action, self.klass, self.words, self.why = buffer, "whole", None, None, ""
         self.count, self.stride, self.size, self.offset = buffer.count, buffer.stride, buffer.size, buffer.offset
-        self.convert_normal_word = self.partner = self.terms = None
+        self.convert_normal_word = self.partner = self.terms = self.twins = self.indices = None
+        self.order, self.tag_patches = b"", []
+
+    @property
+    def extent(self):
+        return self.size + len(self.order)
 
 
 class Strip:
@@ -473,6 +499,193 @@ def _decide(geometry, shape, classes, light_words, packed_normals=False):
         shape.size = b.count * shape.stride
 
 
+def _normal(word):
+    """The direction of a retail DHenN3 (a big-endian word: dhenn3_to_normpacked3 has its layout), of length 1."""
+    x, y, z = word & 0x3FF, word >> 10 & 0x7FF, word >> 21
+    x, y, z = (x - (x >> 9 << 10)) / 511, (y - (y >> 10 << 11)) / 1023, (z - (z >> 10 << 11)) / 1023
+    length = math.sqrt(x * x + y * y + z * z) or 1.0
+    return x / length, y / length, z / length
+
+
+def _twins(data, stride, words):
+    """(which vertices stay, every vertex' number among them): twins agree in `words` and nearly in their normal."""
+    keep, numbers, seen = [], array("H"), {}
+    for v in range(len(data) // stride):
+        vertex = data[v * stride:(v + 1) * stride]
+        x, y, z = _normal(int.from_bytes(vertex[4 * NORMAL_WORD:4 * NORMAL_WORD + 4], "big"))
+        alike = seen.setdefault(b"".join([vertex[4 * w:4 * w + 4] for w in words]), [])
+        for number, (a, b, c) in alike:
+            if a * x + b * y + c * z >= TWIN_NORMAL:
+                break
+        else:
+            number = len(keep)
+            keep.append(v)
+            alike.append((number, (x, y, z)))
+        numbers.append(number)
+    return keep, numbers
+
+
+def _merge_twins(m, strip, read):
+    """twins: a model's index buffers and the one vertex buffer each is into. A vertex buffer is left as it is if
+    a mesh draws it without indices or reads another stream beside it (the streams' vertices go by one number)."""
+    g = strip.geometry
+    if strip.reason or not g.has_data or g.group in LEVEL_GROUPS:
+        return
+    vertex = [s for s in strip.shapes if s.buffer.kind == "vertex"]
+    index = [s for s in strip.shapes if s.buffer.kind == "index"]
+    into, left = defaultdict(set), set()
+    for s in g.structures:
+        meshes = m.block(s + 4, MESH)
+        for k in range(meshes.count):
+            o = meshes.offset(k)
+            streams = [b for b in struct.unpack_from(">8h", m.tags, o + 0x18) if b != -1 and vertex[b].size]
+            indices = [i for i in struct.unpack_from(">2h", m.tags, o + 0x28) if i != -1]
+            for i in indices:
+                into[i].update(streams)
+            if len(streams) != 1 or not indices:
+                left.update(streams)
+    left.update(b for users in into.values() if len(users) > 1 for b in users)
+    data = None
+    for b, shape in enumerate(vertex):
+        users = [i for i in into if b in into[i]]
+        if shape.klass not in ("rigid", "skinned") or shape.action != "strip" or b in left or not users or shape.count > 0xFFFE:
+            continue
+        data = data or read(g)
+        if not data:
+            return
+        start = shape.buffer.offset
+        keep, numbers = _twins(data[start:start + shape.buffer.size], shape.buffer.stride, shape.words)
+        if len(keep) < shape.count:
+            shape.twins, shape.count, shape.size = keep, len(keep), len(keep) * shape.stride
+            for i in users:
+                b = index[i].buffer
+                index[i].indices = _renumbered(data[b.offset:b.offset + b.size], numbers)
+
+
+def _order_nodes(m, strip, read):
+    """node-runs: for each skinned vertex buffer that one mesh alone draws. The part of the most nodes first, those it
+    shares with others at its end, the others' after them."""
+    g = strip.geometry
+    if strip.reason or not g.has_data or g.group in LEVEL_GROUPS:
+        return
+    users = defaultdict(list)
+    for s in g.structures:
+        meshes = m.block(s + 4, MESH)
+        for k in range(meshes.count):
+            users[m.s16(meshes.offset(k) + 0x18)].append(meshes.offset(k))
+    vertex = [s for s in strip.shapes if s.buffer.kind == "vertex"]
+    index = [s for s in strip.shapes if s.buffer.kind == "index"]
+    data = None
+    for b, shape in enumerate(vertex):
+        if shape.klass != "skinned" or shape.action != "strip" or len(users[b]) != 1 or m.s16(users[b][0] + 0x28) < 0:
+            continue
+        data = data or read(g)
+        if not data:
+            return
+        mesh, v = users[b][0], shape.buffer
+        numbers = [data[v.offset + 24 + k:v.offset + v.size:v.stride] for k in range(4)]
+        count = max(map(max, numbers)) + 1
+        if not NODES < count <= NODE_ORDER_BYTES:
+            continue
+        i = index[m.s16(mesh + 0x28)].buffer
+        indices = struct.unpack_from(f">{i.size // 2}H", data, i.offset)
+        parts, uses = m.block(mesh, 0x10), []
+        for k in range(parts.count):
+            start, length = struct.unpack_from(">HH", m.tags, parts.offset(k) + 4)
+            uses.append({n[x] for x in set(indices[start:start + length]) - {0xFFFF} for n in numbers})
+        largest = max(uses, key=len)
+        others = set().union(*(u for u in uses if u is not largest))
+        order = sorted(range(count), key=lambda n: (n not in largest, (n in others) == (n in largest), n))
+        place = {n: k for k, n in enumerate(order)}
+        shape.order = bytes(order) + bytes(NODE_ORDER_BYTES - count)
+        shape.tag_patches = [(mesh + 0x31, b"\1")]
+        for k, u in enumerate(uses):
+            places = [place[n] for n in u] or [0]
+            shape.tag_patches.append((parts.offset(k) + 14, bytes([min(places), max(places) - min(places) + 1])))
+
+
+def _renumbered(data, numbers):
+    """A big-endian 16-bit index buffer with the new numbers (0xFFFF ends a strip)."""
+    indices = array("H", data)
+    if sys.byteorder == "little":
+        indices.byteswap()
+    indices = array("H", [i if i == 0xFFFF else numbers[i] for i in indices])
+    if sys.byteorder == "little":
+        indices.byteswap()
+    return indices.tobytes()
+
+
+def _reduce(m, strips, read, share, jobs):
+    """--geometry-reduce: fewer triangles (h3x_reduce.py) for the models' meshes that have a vertex and an index buffer
+    of their own, after their twins are one. Not what the player holds (fp), drawn larger than anything, nor a sky."""
+    work, places, tables = [], [], Counter()
+    for strip in strips:        # (meshes whose parts are alike may have one table of them between them)
+        for s in strip.geometry.structures:
+            meshes = m.block(s + 4, MESH)
+            for o in map(meshes.offset, range(meshes.count)):
+                tables.update({m.block(o, 0x10).at, m.block(o + 12, 8).at})
+    for strip in strips:
+        g = strip.geometry
+        if strip.reason or not g.has_data or g.group in LEVEL_GROUPS or len(g.structures) != 1 or \
+                re.search(r"\\(fp[_\\]|sky\\)", g.name):
+            continue
+        s = g.structures[0]
+        meshes, bounds = m.block(s + 4, MESH), m.block(s + 0x10, 0x2C)
+        vertex = [x for x in strip.shapes if x.buffer.kind == "vertex"]
+        index = [x for x in strip.shapes if x.buffer.kind == "index"]
+        streams = [[b for b in struct.unpack_from(">8h", m.tags, meshes.offset(k) + 0x18) if b != -1 and vertex[b].size]
+                   for k in range(meshes.count)]
+        buffers = [struct.unpack_from(">2h", m.tags, meshes.offset(k) + 0x28) for k in range(meshes.count)]
+        users = Counter(b for some in streams for b in some)
+        index_users = Counter(i for pair in buffers for i in pair)
+        data = None
+        for k in range(meshes.count):
+            if bounds.count != 1 or len(streams[k]) != 1 or users[streams[k][0]] != 1 or \
+                    buffers[k][0] == -1 or buffers[k][1] != -1 or index_users[buffers[k][0]] != 1:
+                continue
+            shape, triangles = vertex[streams[k][0]], index[buffers[k][0]]
+            if shape.klass not in ("rigid", "skinned") or shape.action != "strip" or triangles.buffer.count != 5:
+                continue
+            data = data or read(g)
+            if not data:
+                break
+            v, i, o = shape.buffer, triangles.buffer, meshes.offset(k)
+            kept = shape.twins if shape.twins is not None else list(range(v.count))
+            parts, subparts = m.block(o, 0x10), m.block(o + 12, 8)
+            if tables[parts.at] > 1 or tables[subparts.at] > 1:
+                continue
+            ranges = []
+            for p in map(parts.offset, range(parts.count)):
+                start, count, first, n = struct.unpack_from(">HHhh", m.tags, p + 4)
+                ranges.append((start, count, [struct.unpack_from(">HH", m.tags, subparts.offset(first + j)) for j in range(n)]))
+            stored = triangles.indices or data[i.offset:i.offset + i.size]
+            work.append((b"".join([data[v.offset + x * v.stride:v.offset + (x + 1) * v.stride] for x in kept]), v.stride,
+                         struct.unpack_from(">10f", m.tags, bounds.offset(0) + 4),
+                         struct.unpack(f">{len(stored) // 2}H", stored), ranges, share))
+            places.append((shape, triangles, kept, parts, subparts))
+    if jobs > 1 and len(work) > 8:
+        import multiprocessing
+        with multiprocessing.Pool(jobs) as pool:
+            results = pool.map(h3x_reduce.reduce_mesh, work, chunksize=4)
+    else:
+        results = map(h3x_reduce.reduce_mesh, work)
+    for (shape, triangles, kept, parts, subparts), result in zip(places, results):
+        if result is None:
+            continue
+        indices, ranges = result
+        used = sorted(set(indices))
+        number = {x: k for k, x in enumerate(used)}
+        shape.twins = [kept[x] for x in used]
+        shape.count, shape.size = len(used), len(used) * shape.stride
+        triangles.indices = struct.pack(f">{len(indices)}H", *(number[x] for x in indices))
+        triangles.size = len(triangles.indices)
+        for k, (start, count, some) in enumerate(ranges):
+            triangles.tag_patches.append((parts.offset(k) + 4, struct.pack(">HH", start, count)))
+            first = m.s16(parts.offset(k) + 8)
+            for j, pair in enumerate(some):
+                triangles.tag_patches.append((subparts.offset(first + j), struct.pack(">HH", *pair)))
+
+
 def _pair_lights(strip):
     """light-pairs: a resource's light buffers two and two, by length (the shorter one's colours fit in the other's)."""
     lights = sorted((s for s in strip.shapes if s.klass == "light" and s.action == "strip" and s.words == (1,)),
@@ -520,8 +733,9 @@ def _shared_tables(m, geometries):
     return blocked
 
 
-def plan(m, geometries, options=None):
-    """A Strip for every geometry resource, in the order of `geometries`."""
+def plan(m, geometries, options=None, read=None):
+    """A Strip for every geometry resource, in the order of `geometries`. read(geometry): the retail bytes of its
+    primary part, or None for one that is dropped (for the class twins alone, which has to look at the vertices)."""
     classes, light_words, packed_normals = settings(options)
     strips = [Strip(g) for g in geometries]
     globs = list(getattr(options, "one_permutation", None) or [])
@@ -546,6 +760,19 @@ def plan(m, geometries, options=None):
         # resources that share a fix-up list are laid out together (one that has none is alone)
         groups[g.fixups_at if g.fixups_at is not None else ("alone", g.resource)].append(strip)
     _empty_unnamed(strips, empty)
+    if "twins" in classes:
+        for strip in strips:
+            _merge_twins(m, strip, read)
+    if getattr(options, "geometry_reduce", None):
+        _reduce(m, strips, read, options.geometry_reduce, getattr(options, "jobs", 1))
+    if "node-runs" in classes:
+        for strip in strips:
+            _order_nodes(m, strip, read)
+    written = {}
+    for at, data in (patch for strip in strips for shape in strip.shapes for patch in shape.tag_patches):
+        for k, byte in enumerate(data):
+            if written.setdefault(at + k, byte) != byte:
+                raise MapError(f"two meshes share the tag at {at + k:#x} and would need it different")
     for members in groups.values():
         bad = next((s for s in members if s.reason), None)
         first = members[0]
@@ -578,7 +805,7 @@ def plan(m, geometries, options=None):
         for k in order:
             if first.shapes[k].buffer.offset is None:
                 continue
-            longest = max(s.shapes[k].size for s in members)
+            longest = max(s.shapes[k].extent for s in members)
             offset = round_up(cursor, 4) if longest else 0
             for s in members:
                 s.shapes[k].offset = offset
@@ -589,7 +816,7 @@ def plan(m, geometries, options=None):
                 if shape.action == "paired":
                     shape.offset = shape.partner.offset
             s.method = "strip" if s.geometry.has_data else "tables"
-            s.new_size = max([shape.offset + shape.size for shape in s.shapes if shape.size], default=0)
+            s.new_size = max([shape.offset + shape.extent for shape in s.shapes if shape.size], default=0)
     return strips
 
 
@@ -622,6 +849,19 @@ def build(strip, primary):
         if b.offset + b.size > len(primary):
             raise MapError(f"resource {strip.resource} ({strip.geometry.name}): {b.describe()} runs past its part")
         data = bytes(primary[b.offset:b.offset + b.size])
+        if shape.twins is not None:
+            data = b"".join([data[v * b.stride:(v + 1) * b.stride] for v in shape.twins])
+        if shape.indices is not None:
+            data = shape.indices
+        if shape.order:
+            places = bytearray(256)
+            for place in range(NODE_ORDER_BYTES - 1, -1, -1):
+                places[shape.order[place]] = place
+            data = bytearray(data)
+            for k in range(24, 28):
+                data[k::b.stride] = data[k::b.stride].translate(places)
+            data = bytes(data)
+            out[shape.offset + shape.size:shape.offset + shape.extent] = shape.order
         if shape.action == "strip":
             data = _take_words(data, b.stride // 4, shape.words)
             if shape.convert_normal_word is not None:
@@ -647,23 +887,34 @@ def patches(m, strip):
         return out
     for shape in strip.shapes:
         b = shape.buffer
+        out += shape.tag_patches
         if shape.action != "whole":
             if shape.count != b.count:
                 out.append((b.descriptor_at, struct.pack(">i", shape.count)))
             if shape.stride != b.stride:
                 out.append((b.descriptor_at + 6, struct.pack(">h", shape.stride)))
             out.append((b.descriptor_at + 8, struct.pack(">i", shape.size)))
+        elif b.kind == "index" and shape.size != b.size:
+            out.append((b.descriptor_at + 4, struct.pack(">i", shape.size)))
         if b.value_at is not None and shape.offset != b.offset:
             out.append((b.value_at, struct.pack(">I", 2 << 29 | shape.offset)))
     return out
+
+
+def reader(by_segment, retail):
+    """plan's `read`, of the converter's parts by (segment, tier)."""
+    def read(geometry):
+        part = by_segment.get((geometry.record["segment"], 0))
+        return retail.part(part) if part else None
+    return read
 
 
 def apply(m, parts, retail, options, log):
     """All of it, for the converter (as h3x_resources.cut_textures): gives every stripped resource's primary part
     its new bytes (part.data, part.length) and returns the plan and what to change in the tags. parts: the
     converter's Part objects (segment, tier, data, length); retail.part(part): a part's retail bytes."""
-    strips = plan(m, collect(m), options)
     by_segment = {(part.segment, part.tier): part for part in parts}
+    strips = plan(m, collect(m), options, reader(by_segment, retail))
     tag_patches = []
     for strip in strips:
         if not strip.method:

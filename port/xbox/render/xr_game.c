@@ -496,23 +496,18 @@ static unsigned long sky_color(const char *name, unsigned long fallback)
 colour lit by the sky's own light, seen through the atmosphere; the console paints the gradient in its place, and the
 air (xr_fog_sky) over it. Fitted to the original's pictures of High Ground: its haze, (155 168 184) just over the far
 hills where it hides the dome, wants the light the game's formula gives times fog_light (red, green, blue: xr_fog.c,
-with HALO3_XBOX_FOG_LIGHT) at the exposure of the level's converted lightmap (the port's exposure, the lightmap's k /
-4, is fitted to the level's surfaces: h3x_lightmap.py --lightmap-k-scale 0.58 once its colour maps are in the
-display's terms, h3x_display.py); and its sky, (122 141 173) about 23 degrees up, where the formula lets 45% of the
+with HALO3_XBOX_FOG_LIGHT) at the port's exposure (render_mesh.cpp, port_xbox_view_exposure: the lightmap's k / 4 and
+the light gain, fitted to the level's surfaces; 3.5 3.9 4.25 before the gain was counted); and its sky, (122 141 173) about 23 degrees up, where the formula lets 45% of the
 dome through, wants the dome (82 108 160) there: a gradient from 324d87 overhead to 5f78aa at the horizon. Levels
-without an entry keep the old colours; the settings (HALO3_XBOX_SKY_ZENITH, _HORIZON) override both. light
-multiplies the light gain (HALO3_XBOX_LIGHT_GAIN, light_gain below), which was fitted to levels whose linear colour
-maps the renderer draws as they are (too dark): High Ground's, taken to the display's terms, want 1.5, not 1.8, for the
-middle of the original's pictures (a luminance of 124 to 137). */
+without an entry keep the old colours; the settings (HALO3_XBOX_SKY_ZENITH, _HORIZON) override both. */
 static const struct sky_dome
 {
 	const char *map;
 	unsigned long zenith, horizon;
 	float fog_light[3];
-	float light;
 } sky_domes[] =
 {
-	{ "deadlock", 0x324D87UL, 0x5F78AAUL, { 3.5f, 3.9f, 4.25f }, 0.83f },
+	{ "deadlock", 0x324D87UL, 0x5F78AAUL, { 1.43f, 1.59f, 1.73f } },
 };
 static const struct sky_dome *sky_dome_now;
 static unsigned long sky_map_changes;
@@ -531,7 +526,6 @@ void xr_game_set_map(const char *name)
 			xr_log("game: %s's sky dome: %06lx overhead, %06lx at the horizon; the haze's light x(%d %d %d) hundredths",
 				name, sky_dome_now->zenith, sky_dome_now->horizon, (int)(sky_dome_now->fog_light[0] * 100.0f + 0.5f),
 				(int)(sky_dome_now->fog_light[1] * 100.0f + 0.5f), (int)(sky_dome_now->fog_light[2] * 100.0f + 0.5f));
-			xr_log("game: %s's light gain x%d hundredths", name, (int)(sky_dome_now->light * 100.0f + 0.5f));
 		}
 	}
 }
@@ -954,10 +948,10 @@ static int address_of(long mode)
 	return mode == 0 ? XR_ADDRESS_WRAP : mode == 2 ? XR_ADDRESS_MIRROR : mode == 3 ? XR_ADDRESS_BORDER : XR_ADDRESS_CLAMP;
 }
 
-/* How bright a lit level is drawn (HALO3_XBOX_LIGHT_GAIN, 1.8 unless set): a level's colours are dark by themselves
-(Valhalla's grass is about 60, 62, 28 of 255), and the Xbox 360 drew them under a sun several times "one" and an
-exposure; the baked lightmap's texels stop at one, so the gain stands in for both. The combiner doubles and the
-colour stops at one, so the most a surface gets is twice its texture times its light. */
+/* How bright a lit level is drawn (HALO3_XBOX_LIGHT_GAIN, 1.8 unless set): the Xbox 360 drew a level under a sun
+several times "one" and an exposure; the baked lightmap's texels stop at one, so the gain stands in for both. The
+converter chooses the lightmap's own strength with this gain in mind (converter/recipes.py, _LIGHT). The combiner
+doubles and the colour stops at one, so the most a surface gets is twice its texture times its light. */
 static float light_gain(void)
 {
 	static float gain = -1.0f;
@@ -969,8 +963,16 @@ static float light_gain(void)
 
 		gain = value < 0.25 ? 0.25f : value > 4.0 ? 4.0f : (float)value;
 	}
-	/* (build 87) times the level's own factor (the sky's table above) */
-	return sky_dome_now && sky_dome_now->light > 0.0f ? gain * sky_dome_now->light : gain;
+	return gain;
+}
+
+float xr_game_gain_exposure(void)
+{
+	static float exposure;
+
+	if (exposure <= 0.0f)
+		exposure = (float)pow(light_gain(), 2.2);
+	return exposure;
 }
 
 static int lightmaps_enabled(void)
@@ -1685,6 +1687,7 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 		mesh.texcoord_shift[1] = compression[11];
 		mesh.nodes = source->nodes;
 		mesh.node_count = mesh.kind == XR_MESH_RIGID ? 1 : (unsigned long)source->node_count;
+		mesh.node_first = (unsigned long)source->node_first;
 		mesh.nodes_serial = source->nodes_serial;
 	}
 

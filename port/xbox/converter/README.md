@@ -41,8 +41,8 @@ first time with the Xcode command line tools (`xcode-select --install`).
 2. **Your console**:
    - **128 MB**: campaign and multiplayer. This is for consoles with upgraded memory, or for xemu set to 128 MB
      (xemu: Machine, Settings, System, Memory 128 MiB).
-   - **64 MB**: a console as it came from the shop. Multiplayer and the four campaign levels that fit,
-     with smaller textures.
+   - **64 MB**: a console as it came from the shop. Multiplayer and the seven campaign levels that fit,
+     with smaller textures. The game needs about 104 MB free on the console's `E:`.
    - **Processor**: keep **733 MHz** unless your console has a CPU upgrade. Then choose its speed, so that the
      game's clock runs at the right rate.
    - **Campaign** and **Multiplayer**: leave one out to make a smaller disc in less time.
@@ -76,14 +76,16 @@ For each map the converter runs the repository's own tools with the options the 
 ([recipes.py](recipes.py)):
 
 - [h3x_resources.py](../tools/h3x_resources.py) cuts the textures down and re-tiles them for the NV2A, strips
-  geometry, re-bakes the lightmaps and repacks the map's resources. On High Ground it also takes the colour and
-  detail maps the Xbox 360 stores in linear light to the display's terms, as the console draws every texture
-  (`--linear-colours display`, [h3x_display.py](../tools/h3x_display.py)); Guardian's lightmap rolls off where it is
-  brightest instead of clipping (`--lightmap-shoulder`). The option sets are in
+  geometry, re-bakes the lightmaps and repacks the map's resources. On every map but the main menu it takes the colour
+  and detail maps the Xbox 360 stores in linear light to the display's terms, as the console draws every texture
+  (`--linear-colours display`, [h3x_display.py](../tools/h3x_display.py)): about half of a level's colour maps, which
+  were far too dark before (the grass of The Covenant was black). The baked light goes with them, one rule for every
+  level (`_LIGHT` in [recipes.py](recipes.py)): the exposure of the Xbox 360's camera, fitted to its pictures. The
+  option sets are in
   [port/xbox/tools/look](../tools/look). A 64 MB console's maps are made by
   [port/xbox/tools64](../tools64), the copy of the tools they were made and tested with, which also cuts objects
   out and trims the tag section (1.0.0 ran the 64 MB recipes with `tools/` and stopped at Valhalla). Since 1.5.0
-  the 64 MB maps have the 128 MB game's look (lightmap exposure, Guardian's and High Ground's own), and the sheen
+  the 64 MB maps have the 128 MB game's look, and the sheen
   masks only where they fit (Guardian, Epitaph). Since 1.6.0 they have dual wielding again (its animations page
   from the hard disk like the rest) and the crosshairs at the 128 MB game's sizes; Last Resort's decorators, which
   the 64 MB disc never draws, keep their tags but no data. Since 2026-12-24 `tools64/` makes the 128 MB console's

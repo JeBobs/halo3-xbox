@@ -556,6 +556,7 @@ struct xr_mesh
 	nodes_serial changes whenever the nodes' numbers may have. */
 	const float *nodes;
 	unsigned long node_count;
+	unsigned long node_first;           /* the vertices' number for the first of them */
 	unsigned long nodes_serial;
 	const struct xr_texture *texture;   /* NULL: the colour alone */
 	int filter, address_u, address_v;

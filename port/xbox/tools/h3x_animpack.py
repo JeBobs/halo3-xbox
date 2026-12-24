@@ -578,6 +578,12 @@ def new_data(name, members, data, options, stats):
     return out
 
 
+def _new_data(job):
+    """new_data() in a process of its own -> (its result, its counts)."""
+    stats = Counter()
+    return new_data(*job, stats), stats
+
+
 def place(members, blobs, share, stats, slots=None):
     """A part's new bytes and the words of its members (tag offset -> value). With `slots` (old offset -> bytes, the
     same for every resource of a shared fix-up list) each animation goes in its slot; else one after another, and with
@@ -625,6 +631,7 @@ def main():
     parser.add_argument("--level", type=int, default=9)
     parser.add_argument("--lossy", type=float, default=0.0,
                         help="codec 10: degrees a bone may be off (0.1 = 0.1 degree, 0.5 mm; first person a quarter)")
+    parser.add_argument("--jobs", type=int, default=1, help="processes for the packing (the same bytes with any number)")
     parser.add_argument("--report")
     options = parser.parse_args()
     options.keep_pages = True
@@ -660,12 +667,22 @@ def main():
         if part.tier != 0 or part.resource not in resources or part.length == 0:
             continue
         groups[resources[part.resource][1]].append(part)
+    jobs = [(part.name, resources[part.resource][0],
+             bytes(pages[part.new_page].data[part.new_offset:part.new_offset + part.length]), options)
+            for group in groups.values() for part in group]
+    if options.jobs > 1 and len(jobs) > 8:
+        import multiprocessing
+        with multiprocessing.Pool(options.jobs) as pool:
+            packed = pool.map(_new_data, jobs, chunksize=1)
+    else:
+        packed = [_new_data(job) for job in jobs]
+    for _, counts in packed:
+        for what, count in counts.items():
+            stats[what] = max(stats[what], count) if what.startswith("worst") else stats[what] + count
+    packed = iter(packed)
     merged = {}
     for table, group in groups.items():
-        blobs = {}
-        for part in group:
-            data = pages[part.new_page].data[part.new_offset:part.new_offset + part.length]
-            blobs[part.resource] = new_data(part.name, resources[part.resource][0], data, options, stats)
+        blobs = {part.resource: next(packed)[0] for part in group}
         stats["animation parts"] += len(group)
         stats["animation bytes before"] += sum(part.length for part in group)
         changed = any(old != new for b in blobs.values() for old, new, _ in b.values())

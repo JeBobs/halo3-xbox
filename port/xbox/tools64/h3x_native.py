@@ -301,10 +301,12 @@ def dxn_to_dxt5(rows):
 SHARPER_LOG = []
 
 
-def sharper_levels(d3d_format, full_width, full_height, source_levels, read, width, height, name, strength):
+def sharper_levels(d3d_format, full_width, full_height, source_levels, read, width, height, name, strength,
+                   display=False):
     """--sharper: every level from the retail texture's largest (h3x_sharper.py) -> [(width, height, texels or
     blocks in row order)], or None where the retail levels stay: no library, no largest level in the maps, DXT1
-    with transparent texels."""
+    with transparent texels. display: the filter's result (in linear light, as the texture is) to the display's
+    terms (h3x_display.py)."""
     if not h3x_sharper.library():
         return None
     code = SAME.get(d3d_format & 63, d3d_format & 63)
@@ -330,10 +332,18 @@ def sharper_levels(d3d_format, full_width, full_height, source_levels, read, wid
     if c[3] <= W and c[3] == c[0]:
         strength = 0.0      # (one channel, the alpha too: alpha is not sharpened)
     SHARPER_LOG.append(name)
+
+    def shown(texels):
+        texels = bytearray(texels)
+        for i in range(3):
+            texels[i::4] = texels[i::4].translate(bytes(h3x_display.TABLE))
+        return bytes(texels)
+
     return [(w, h, h3x_sharper.encode(name, w, h, texels) if name in h3x_sharper.DXT else
              encode_plain(name, w, h, [texels[i::4] for i in range(4)]))
-            for w, h, texels in h3x_sharper.levels(largest, retail, source_levels, full_width, full_height, width, height,
-                                                   level_count(width, height), strength, d3d_format)]
+            for w, h, texels in ((w, h, shown(t) if display else t) for w, h, t in h3x_sharper.levels(
+                largest, retail, source_levels, full_width, full_height, width, height, level_count(width, height),
+                strength, d3d_format))]
 
 
 def build(d3d_format, full_width, full_height, drop, source_levels, read, dxt1=None, display=False, sharper=0.0):
@@ -348,7 +358,7 @@ def build(d3d_format, full_width, full_height, drop, source_levels, read, dxt1=N
     linear = not (power_of_two(width) and power_of_two(height))
     count = level_count(width, height)
     sharp = sharper_levels(d3d_format, full_width, full_height, source_levels, read, width, height, name,
-                           sharper) if sharper and not display else None
+                           sharper, display) if sharper else None
     out = sharp or []
     image = None        # the stored channels of the level before, once a level has had to be made
     rows = None
@@ -521,7 +531,7 @@ def build_power2(d3d_format, full_width, full_height, source_levels, read, width
     c = channels(d3d_format)
     count = level_count(width, height)
     sharp = sharper_levels(d3d_format, full_width, full_height, source_levels, read, width, height, name,
-                           sharper) if sharper and not display else None
+                           sharper, display) if sharper else None
     if sharp:
         name, out, word = settle_dxt1(name, sharp, dxt1, format_word(name, constants))
         return b"".join(lay_out_level(name, lw, lh, data, False) for lw, lh, data in out), name, count, word

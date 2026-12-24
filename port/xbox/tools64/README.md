@@ -16,7 +16,9 @@ byte for byte. The disc converter runs this folder for a 64 MB console (`convert
 Since 2026-12-24 it also makes the 128 MB console's levels, multiplayer and campaign, for `--sharper` and the baked light
 in pairs (`--geometry-strip all,light-pairs`), with what only `tools/` had: the baked albedos (`tools/h3x_albedo.py`,
 `--albedo-bake=on`; off here unless asked for, so the 64 MB maps are what they were), the terrain layers' maps at the
-side chosen for them, and the glows' grain (`$H3X_GLOW_NOISE`). `tools/` still makes the 128 MB main menu.
+side chosen for them, and the glows' grain (`$H3X_GLOW_NOISE`). And the campaign's models have their equal vertices
+joined (`twins`), their bones in runs (`node-runs`), and for two levels fewer triangles (`--geometry-reduce`,
+`h3x_reduce.py`): "All eleven levels at 64 MB" in [SMALL_CONSOLE.md](../SMALL_CONSOLE.md). `tools/` still makes the 128 MB main menu.
 
 ## `--sharper N`: how a texture is made smaller
 

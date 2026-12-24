@@ -39,7 +39,7 @@ CAMPAIGN = [
 
 # the levels of a 64 MB disc: those whose every area's graphics fit in 19 MB, a cutscene's with them (the others: with
 # --maps, for tests)
-CAMPAIGN64 = ("005_intro", "010_jungle", "110_hc", "130_epilogue")
+CAMPAIGN64 = ("005_intro", "010_jungle", "070_waste", "100_citadel", "110_hc", "120_halo", "130_epilogue")
 
 NAMES = dict(MULTIPLAYER + CAMPAIGN + [("mainmenu", "Main menu")])
 
@@ -80,18 +80,28 @@ _CAMPAIGN_EXTRA = {
 
 # the foliage alone, without the 128 MB level's look
 # (and Sierra 117 has no room for the normals of characters and weapons: 1.6 MB)
-_CAMPAIGN64_EXTRA = {"005_intro": ["--geometry-packed-normals"], "010_jungle": _CAMPAIGN_EXTRA["010_jungle"][1:]}
+# (The Ark and The Covenant were 0.1 and 0.8 MB over with every triangle: tools64/h3x_reduce.py)
+_CAMPAIGN64_EXTRA = {"005_intro": ["--geometry-packed-normals"], "010_jungle": _CAMPAIGN_EXTRA["010_jungle"][1:],
+                     "070_waste": ["--geometry-reduce=0.005"], "100_citadel": ["--geometry-reduce=0.008"]}
 
 _LOOK128_OWN = {"chill", "construct", "cyberdyne", "deadlock", "guardian", "isolation", "salvation", "shrine",
                 "snowbound", "zanzibar"}
-_LOOK128_LATE = {"guardian", "isolation", "salvation", "shrine"}
-# after the late options: Guardian's lightmap at the camera's exposure (not raised 1.4 times) with a shoulder instead
-# of the clip (build 85); High Ground's linear colour maps in the display's terms and its lightmap 0.58 times as
-# bright (build 87, h3x_display.py)
-_LOOK128_EXTRA = {
-    "guardian": ["--lightmap-k-scale=1.0", "--lightmap-shoulder=0.6"],
-    "deadlock": ["--linear-colours", "display", "--lightmap-k-scale", "0.58"],
-}
+
+# Every level's colours and light, on both consoles: about half of a level's colour maps are linear and were drawn as
+# they are, far too dark (The Covenant's grass 19 of 255, The Ark's cliffs 12), so they are taken to the display's terms
+# (h3x_display.py), and the baked light goes with them: at the exposure of the Xbox 360's camera, 0.39 times as bright
+# as it was fitted to the dark colours. That is High Ground's 0.58 (build 87, fitted to pictures of the original) at the
+# program's usual light gain of 1.8 instead of its own 1.5: (1.5 / 1.8) ^ 2.2 x 0.58, the same picture with more room
+# above it before the light clips. High Ground and Sandtrap are at their camera fx's own lower limit; where that leaves
+# the exposure free it is half a stop less than with the dark colours (the reference's k 1.866, not 2.6389): the
+# original goes to a log-average luminance of 2 ^ the camera fx's adjustment (camera_fx_settings.cpp), and Valhalla,
+# Guardian, Isolation and The Covenant come nearest to it so. The original's sunlit sand on Sandtrap is (185 165 125),
+# its grass on Isolation (75 to 102, 75 to 109, 52 to 68) and on The Covenant (69 to 111, 75 to 117, 58 to 83); its
+# median screen brightness on Guardian is 30 to 53, on High Ground 124 to 137.
+_LIGHT = ["--linear-colours=display", "--lightmap-exposure=camera", "--lightmap-k-scale=0.39",
+          "--lightmap-exposure-reference=1.866,-4.8365,0.4378"]
+# (Epitaph's holograms and glass make the light the Xbox 360 measured far brighter than its lightmap says)
+_LIGHT_OWN = {"salvation": ["--lightmap-exposure=percentile"]}
 
 _MB64_OWN = {"chill", "construct", "cyberdyne", "deadlock", "guardian", "isolation", "riverworld", "salvation",
              "shrine", "snowbound", "zanzibar"}
@@ -109,20 +119,8 @@ _RAISES = {
 _MB64_MASKS = {m for m, _ in MULTIPLAYER} | {"005_intro"}
 
 
-def _look64(name):
-    """(build 89) the 128 MB game's look on a 64 MB console: the lightmap at the camera's exposure (but Valhalla and
-    Epitaph), Guardian's and High Ground's own (builds 85 and 87), Isolation's and Sandtrap's terrain colours; the
-    terrain without layer maps, its colour in the lightest layer's base map entry, as 64 MB maps had it."""
-    options = ["--terrain-layer-side=0", "--terrain-colour-entry=base"]
-    if name not in ("riverworld", "salvation"):
-        options.append("--lightmap-exposure=camera")
-    options += {
-        "guardian": ["--lightmap-k-scale=1.0", "--lightmap-shoulder=0.6"],
-        "deadlock": ["--linear-colours=display", "--lightmap-k-scale=0.58"],
-        "isolation": ["--terrain-colour-scale=ground_nature=2.5"],
-        "shrine": ["--terrain-colour-scale=shrine_ground=2.2"],
-    }.get(name, [])
-    return options
+# the terrain without layer maps, its colour in the lightest layer's base map entry
+_TERRAIN64 = ["--terrain-layer-side=0", "--terrain-colour-entry=base"]
 
 
 def map_options(console, name):
@@ -130,7 +128,8 @@ def map_options(console, name):
     recipe."""
     raises = [f"@look/raises/{name}.{console}.args"] if name in _RAISES.get(console, ()) else []
     # (Sunder's "Bicubic Sharper" at its own strength, tools64/h3x_sharper.py)
-    return raises + _recipe(console, name) + (["--sharper=0.5"] if console == 64 else [])
+    light = _LIGHT + _LIGHT_OWN.get(name, []) if name != "mainmenu" else []
+    return raises + _recipe(console, name) + light + (["--sharper=0.5"] if console == 64 else [])
 
 
 def _recipe(console, name):
@@ -147,12 +146,12 @@ def _recipe(console, name):
             if name in _LOOK128_OWN:
                 options.append(f"@look/mp128_{name}.args")
             options += ["@look/tier_a.args", "@look/mp128.args"]
-            if name in _LOOK128_LATE:
-                options.append(f"@look/mp128_{name}.late.args")
-            options += _LOOK128_EXTRA.get(name, [])
             return options + _LEAN128 + ["--terrain-side=256", "--terrain-layer-side=256", "--albedo-texels=65536"]
         if name in dict(CAMPAIGN):
-            return _CAMPAIGN + _CAMPAIGN_EXTRA.get(name, []) + _LEAN128
+            # (twins, node-runs: no triangle changes; an officer's uniform and Truth's clothes have more bones than the
+            # console's constants, marines, elites and the Arbiter more than its shaded program's)
+            return (_CAMPAIGN + _CAMPAIGN_EXTRA.get(name, []) + _LEAN128 +
+                    ["--geometry-strip", "all,light-pairs,twins,node-runs"])
     elif console == 64:
         if name == "mainmenu":
             return ["@look/mb64/mainmenu64.args"]
@@ -163,11 +162,10 @@ def _recipe(console, name):
             options += ["@look/mb64/look68.args", "@look/mb64/weapons64.args"]
             if name in _MB64_OWN:
                 options.append(f"@look/mb64/{name}68.args")
-            return options + _look64(name)
+            return options + _TERRAIN64
         if name in dict(CAMPAIGN):
             return (["@look/mb64/campaign64.args"] + _CAMPAIGN64_EXTRA.get(name, []) +
-                    ["@look/mb64/look68.args", "@look/mb64/weapons64.args", "--terrain-layer-side=0",
-                     "--terrain-colour-entry=base", "--lightmap-exposure=camera"])
+                    ["@look/mb64/look68.args", "@look/mb64/weapons64.args"] + _TERRAIN64)
     raise KeyError(f"no recipe for {name} on {console} MB")
 
 
@@ -222,12 +220,12 @@ SETTINGS = {
     # what each map's graphics leave free keeps its tags and its sounds from the hard disk: tools/h3x_memory128.py works
     # the lists out from the converted maps (again when a map's size changes)
     128: ["HALO3_XBOX_LARGE_PAGING=1",
-         "HALO3_XBOX_TAG_MEMORY_MAPS=005_intro=37696 010_jungle=25920 020_base=24704 030_outskirts=16704 "
-         "040_voi=20224 050_floodvoi=18816 070_waste=29888 100_citadel=23552 110_hc=35072 120_halo=29056 "
+         "HALO3_XBOX_TAG_MEMORY_MAPS=005_intro=37696 010_jungle=26624 020_base=25408 030_outskirts=17664 "
+         "040_voi=21312 050_floodvoi=19904 070_waste=31040 100_citadel=24640 110_hc=35840 120_halo=30016 "
          "130_epilogue=32640",
          "HALO3_XBOX_SOUND_MEMORY_MAPS=mainmenu=7808 riverworld=18304 chill=17536 snowbound=7232 "
          "isolation=16000 construct=15488 salvation=16320 guardian=15488 cyberdyne=16128 shrine=15232 "
-         "deadlock=8128 zanzibar=6784 005_intro=7616 130_epilogue=12992",
+         "deadlock=8128 zanzibar=6784 005_intro=8064 130_epilogue=13440",
          "HALO3_XBOX_SOUND_MEMORY_KB=4096"],
     # (build 89) each map's tag memory from the 64 MB program's measured memory, never less than build 88 had but for
     # Last Resort; the decorators off (they halve the 64 MB program's frame rate)

@@ -17,6 +17,12 @@ retail data:
     has no vertices and no bytes;
   - EVERY KEPT FIELD OF EVERY VERTEX IS THE RETAIL VERTEX'S, byte for byte (position, texture coordinates, node
     numbers, weights; the lighting words kept);
+  - with the class twins: every index of every triangle leads to a vertex with the retail one's kept fields, and a
+    strip ends where it ended;
+  - with --geometry-reduce: a reduced mesh has fewer triangles, all of retail vertices of the same part, its subparts in
+    their part, and at least 85% of the retail surface;
+  - with the class node-runs: a node number, looked up in the order after the vertices, is the retail one, and every
+    vertex of a part's triangles has all four in the part's run;
   - resources that share a fix-up list still agree with it, each with its own control data.
 
 Then, unless --no-port-code, the console's own loader code (port/data: cache_swap.cpp, resource_swap.cpp,
@@ -34,6 +40,7 @@ Last, bytes before and after by declaration, for all the map's geometry and for 
 import argparse
 import ctypes
 import hashlib
+import math
 import os
 import shutil
 import struct
@@ -195,6 +202,19 @@ def build_port_library(build_dir):
             stamp.update(f.read())
     library = os.path.join(build_dir, f"libh3geometry-{stamp.hexdigest()[:12]}.so")
     if not os.path.exists(library):
+        if os.name == "nt":     # (cache_swap.cpp's memory below 4 GB: port/sdk/kernel/win32_windows.c in the game)
+            sources.append(os.path.join(build_dir, "low4g.cpp"))
+            with open(sources[-1], "w") as f:
+                f.write("""#include <windows.h>
+extern "C" void *port_low4g_reserve_commit(size_t size)
+{
+    void *memory = 0;
+    for (size_t at = 0x10000000; !memory && at < 0xF0000000; at += 0x100000)
+        memory = VirtualAlloc((void *)at, size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    return memory;
+}
+extern "C" void port_low4g_release(void *memory) { VirtualFree(memory, 0, MEM_RELEASE); }
+""")
         subprocess.run(["g++", "-std=c++17", "-O1", "-shared", "-fPIC", "-DPORT_MS_ABI=", "-o", library] + sources, check=True)
     lib = ctypes.CDLL(library)
     lib.port_geometry_swap_vertices.restype = ctypes.c_uint32
@@ -221,6 +241,114 @@ def with_converted_normals(data, stride):
             packed |= (scaled & ((1 << to_bits) - 1)) << to_shift
         out[at:at + 4] = packed.to_bytes(4, "big")
     return bytes(out)
+
+
+def drawn(tags, part_at, indices):
+    """The triangles (sets of three vertices) a part of a strip draws."""
+    start, count = struct.unpack_from(">HH", tags, part_at + 4)
+    run = indices[start:start + count]
+    return [t for t in zip(run, run[1:], run[2:]) if len(set(t)) == 3]
+
+
+def surface(triangles, vertices, stride, size):
+    """The sum of the triangles' areas; size: what 65535 is along each axis."""
+    total, corner = 0.0, {}
+    for triangle in triangles:
+        for v in triangle:
+            if v not in corner:
+                corner[v] = [x * s / 65535 for x, s in zip(struct.unpack_from(">3H", vertices, v * stride), size)]
+        a, b, c = (corner[v] for v in triangle)
+        x, y = [q - p for p, q in zip(a, b)], [q - p for p, q in zip(a, c)]
+        total += math.hypot(x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]) / 2
+    return total
+
+
+def check_reduced(tags, new_tags, m, mesh, size, a, b, v, w, retail_part, new_part, allowed, counts):
+    """--geometry-reduce, one mesh: a, b its index buffer before and after, v, w its vertex buffer."""
+    before = struct.unpack_from(f">{a['size'] // 2}H", retail_part, a["offset"])
+    after = struct.unpack_from(f">{b['size'] // 2}H", new_part, b["offset"])
+    vertices = retail_part[v["offset"]:v["offset"] + v["size"]], new_part[w["offset"]:w["offset"] + w["size"]]
+    # (the words of a rigid vertex, and the first of a skinned one, that both have)
+    rows = [{k: data[k * d["stride"]:k * d["stride"] + 12] for k in range(d["count"])} for data, d in zip(vertices, (v, w))]
+    parts, subparts = m.block(mesh, 0x10), m.block(mesh + 12, 8)
+    allowed.update(range(a["descriptor"] + 4, a["descriptor"] + 8))
+    areas = [0.0, 0.0]
+    for p in map(parts.offset, range(parts.count)):
+        allowed.update(range(p + 4, p + 8))
+        old, new = drawn(tags, p, before), drawn(new_tags, p, after)
+        if len(new) > len(old) or not {rows[1][x] for t in new for x in t} <= {rows[0][x] for t in old for x in t}:
+            counts["A REDUCED PART HAS MORE TRIANGLES, OR ANOTHER PART'S VERTEX"] += 1
+        counts["triangles taken out of reduced meshes"] += len(old) - len(new)
+        areas[0] += surface(old, vertices[0], v["stride"], size)
+        areas[1] += surface(new, vertices[1], w["stride"], size)
+        start, count, first, n = struct.unpack_from(">HHhh", new_tags, p + 4)
+        for q in map(subparts.offset, range(first, first + n)):
+            allowed.update(range(q, q + 4))
+            at, length = struct.unpack_from(">HH", new_tags, q)
+            if at < start or at + length > start + count or length and (at - start) % 2:
+                counts["A SUBPART OUTSIDE ITS PART, OR TURNED"] += 1
+    if not 0.85 * areas[0] <= areas[1] <= 1.05 * areas[0]:
+        counts["A REDUCED MESH LOST ITS SURFACE"] += 1
+    counts["meshes with fewer triangles"] += 1
+
+
+def followed(tags, m, structures, old, new, retail_part, new_part, new_tags, allowed, counts):
+    """twins: {vertex buffer: {retail vertex: its number now}} by the index buffers, retail and new, side by side; and
+    the index buffers that follow it. A vertex that went to two places is a KeyError."""
+    vertex_count = sum(1 for b in old if b["kind"] == "vertex")
+    moved, good = defaultdict(dict), set()
+    for s in structures:
+        meshes = m.block(s + 4, 0x4C)
+        for k in range(meshes.count):
+            o = meshes.offset(k)
+            stream, first, second = struct.unpack_from(">h14x2h", tags, o + 0x18)
+            for i in (first, second):
+                if i == -1 or stream == -1 or old[stream]["count"] == new[stream]["count"]:
+                    continue
+                a, b = old[vertex_count + i], new[vertex_count + i]
+                if a["size"] != b["size"]:
+                    x = struct.unpack_from(">6f", tags, m.block(s + 0x10, 0x2C).offset(0) + 4)
+                    check_reduced(tags, new_tags, m, o, [q - p for p, q in zip(x[::2], x[1::2])], a, b, old[stream],
+                                  new[stream], retail_part, new_part, allowed, counts)
+                    moved[stream]       # (no vertex to follow: the plan's word for which it is, compared all the same)
+                    good.add(vertex_count + i)
+                    continue
+                before = struct.unpack_from(f">{a['size'] // 2}H", retail_part, a["offset"])
+                after = struct.unpack_from(f">{b['size'] // 2}H", new_part, b["offset"])
+                for v, n in set(zip(before, after)):
+                    if (v == 0xFFFF) != (n == 0xFFFF) or v != 0xFFFF and moved[stream].setdefault(v, n) != n:
+                        raise KeyError(f"vertex {v} of buffer {stream} is {n} and something else")
+                if len(before) == len(after):
+                    good.add(vertex_count + i)
+    return moved, good
+
+
+def node_orders(tags, m, structures, new, part, allowed, counts):
+    """node-runs: {vertex buffer: the 256 bytes that turn a place into its node}, of the meshes whose byte 0x31 says so."""
+    vertex_count, orders = sum(1 for b in new if b["kind"] == "vertex"), {}
+    for s in structures:
+        meshes = m.block(s + 4, 0x4C)
+        for k in range(meshes.count):
+            o = meshes.offset(k)
+            if not tags[o + 0x31]:
+                continue
+            allowed.add(o + 0x31)
+            v, i = new[m.s16(o + 0x18)], new[vertex_count + m.s16(o + 0x28)]
+            end = v["offset"] + v["size"]
+            orders[m.s16(o + 0x18)] = part[end:end + 128] + bytes(128)
+            indices = struct.unpack_from(f">{i['size'] // 2}H", part, i["offset"])
+            nodes = v["stride"] - 8
+            parts = m.block(o, 0x10)
+            for p in map(parts.offset, range(parts.count)):
+                allowed.update((p + 14, p + 15))
+                start, length = struct.unpack_from(">HH", tags, p + 4)
+                first, count = tags[p + 14:p + 16]
+                for x in set(indices[start:start + length]) - {0xFFFF}:
+                    at = v["offset"] + x * v["stride"] + nodes
+                    if not all(first <= n < first + count for n in part[at:at + 4]):
+                        counts["A VERTEX HAS A NODE OUTSIDE ITS PART'S RUN"] += 1
+                counts["parts with a run of nodes" if count <= 53 else "parts whose run is longer than 53"] += 1
+    return orders
 
 
 def port_swap_vertices(lib, declaration, stride, count, data):
@@ -250,7 +378,7 @@ def run(m, pages, options, lib, checks):
           + (f" --geometry-light-words {','.join(map(str, light_words))}" if "light" in classes else ""), flush=True)
     started = time.time()
     geometries = h3x_geometry.collect(m)
-    strips = h3x_geometry.plan(m, geometries, options)
+    strips = h3x_geometry.plan(m, geometries, options, lambda g: pages.part(*m.segment(g.record["segment"])[0][:2]))
     size, _, _, address, _ = struct.unpack_from(">iIIII", m.tags, m.zone + 0x13C)
     info_at = m.at(address, size)
     types = [m.resource_type(i)["identifier"] for i in range(m.types.count)]
@@ -292,8 +420,6 @@ def run(m, pages, options, lib, checks):
         except (AssertionError, KeyError, struct.error) as error:
             problems[f"{type(error).__name__} {error}"] += 1
     check(not problems, f"this file's reader reads every geometry resource's tables, retail and patched {dict(problems) or ''}")
-    check(changed <= allowed, f"the {len(changed)} changed bytes are all in vertex buffer descriptors (count, stride, size) "
-          "or buffer addresses of geometry resources' fix-up lists")
     by_method = Counter(s.method or "untouched" for s in strips)
     untouched_same = all(retail_tables[s.resource] == new_tables[s.resource] for s in strips if s.method is None and s.resource in new_tables)
     check(untouched_same, f"resources the module leaves alone keep their tables ({dict(by_method)})")
@@ -316,6 +442,13 @@ def run(m, pages, options, lib, checks):
         if len(old) != len(new):
             counts["BUFFER LISTS DIFFER"] += 1
             continue
+        moved, renumbered = {}, set()
+        if "twins" in classes and strip.method == "strip":
+            moved, renumbered = followed(m.tags, m, strip.geometry.structures, old, new, retail_part, new_part,
+                                         new_tags, allowed, counts)
+        orders = {}
+        if "node-runs" in classes and strip.method == "strip":
+            orders = node_orders(new_tags, m, strip.geometry.structures, new, new_part, allowed, counts)
         end = 0
         for b in sorted((b for b in new if b["size"]), key=lambda b: b["offset"]):
             if b["offset"] < end or b["offset"] % 4 or b["offset"] + b["size"] > len(new_part):
@@ -330,7 +463,8 @@ def run(m, pages, options, lib, checks):
                 continue
             if a["kind"] == "index":
                 key = ("index buffers", "", "")
-                counts["index buffers, the retail bytes" if (a["primitive"], a["size"]) == (b["primitive"], b["size"]) and before == after
+                counts["index buffers whose vertices have new numbers" if number in renumbered and before != after else
+                       "index buffers, the retail bytes" if (a["primitive"], a["size"]) == (b["primitive"], b["size"]) and before == after
                        else "AN INDEX BUFFER CHANGED"] += 1
                 host[(index, number)] = swap_units(after, 2)
             else:
@@ -338,6 +472,25 @@ def run(m, pages, options, lib, checks):
                 shape = (d, a["stride"], b["stride"])
                 key = (f"{d:2d} {NAMES.get(d, '?')}", a["stride"], "" if (a["stride"], a["size"]) == (b["stride"], b["size"]) else
                        b["stride"] if b["size"] else 0)
+                real = after
+                if number in orders:
+                    after = bytearray(after)
+                    for k in range(b["stride"] - 8, b["stride"] - 4):
+                        after[k::b["stride"]] = after[k::b["stride"]].translate(orders[number])
+                    after = bytes(after)
+                if number in moved and shape in FIELDS:
+                    # every retail vertex must be, by its kept fields, the one its triangles name now; one of them
+                    # stands for it below (a normal, if kept, is compared there). A vertex no index names: the plan's word
+                    step, stays = a["stride"], dict(enumerate(strip.shapes[number].twins))
+                    kept = [f[1:4] for f in FIELDS[shape] if f[0] != "normal"]
+                    for v, n in moved[number].items():
+                        if any(before[v * step + x:v * step + x + size] != after[n * b["stride"] + y:n * b["stride"] + y + size]
+                               for x, y, size in kept):
+                            counts["A TWIN IS ANOTHER VERTEX"] += 1
+                        stays[n] = v
+                    counts["vertices that became one with a twin"] += a["count"] - b["count"]
+                    before = b"".join(before[stays[n] * step:stays[n] * step + step] for n in range(b["count"]))
+                    a = dict(a, count=b["count"], size=len(before))
                 if b["declaration"] != d:
                     counts["A DECLARATION CHANGED"] += 1
                 elif b["size"] != b["count"] * b["stride"]:
@@ -391,10 +544,13 @@ def run(m, pages, options, lib, checks):
                             if bytes(expected) != host_new:
                                 port_field_failures += 1
                             host[(index, number)] = host_new
+                if real is not after:
+                    after = real
+                    host.pop((index, number), None)
                 if lib is not None and (index, number) not in host and b["size"]:
                     result, host[(index, number)] = port_swap_vertices(lib, b["declaration"], b["stride"], b["count"], after)
                     port_results[("whole", "accepted" if result == 0 else f"REFUSED ({result})")] += 1
-            row = rows[key]
+            row, a = rows[key], old[number]
             row["buffers"] += 1
             row["vertices"] += a.get("count", 0)
             row["old"] += a["size"]
@@ -406,6 +562,8 @@ def run(m, pages, options, lib, checks):
             rows[("(between the buffers of stripped parts)", "", "")]["new"] += len(new_part) - sum(b["size"] for b in new)
             if need:
                 rows[("(between the buffers of stripped parts)", "", "")]["new required"] += len(new_part) - sum(b["size"] for b in new)
+    check(changed <= allowed, f"the {len(changed)} changed bytes are all in vertex buffer descriptors (count, stride, size), "
+          "buffer addresses of geometry resources' fix-up lists or (node-runs) a mesh's byte 0x31 and its parts' runs")
     counts.pop("-", None)
     bad = [text for text in counts if text.split()[0].isupper()]      # (the failures are the lines in capitals)
     for text, count in sorted(counts.items()):
@@ -500,6 +658,7 @@ def main():
     parser.add_argument("--geometry-strip", default=None)
     parser.add_argument("--geometry-light-words", default=None)
     parser.add_argument("--geometry-packed-normals", action="store_true")
+    parser.add_argument("--geometry-reduce", type=float)
     parser.add_argument("--maps-dir", help="where the shared maps are (default: beside each map)")
     parser.add_argument("--no-port-code", action="store_true", help="do not compile and run port/data's loader code")
     parser.add_argument("--build-dir", help="where the loader code is compiled (default: a temporary folder, removed after)")
@@ -522,7 +681,8 @@ def main():
             pages = Pages(m, args.maps_dir or os.path.dirname(os.path.abspath(path)))
             for classes in sets:
                 options = argparse.Namespace(geometry_strip=classes, geometry_light_words=args.geometry_light_words,
-                                             geometry_packed_normals=args.geometry_packed_normals)
+                                             geometry_packed_normals=args.geometry_packed_normals,
+                                             geometry_reduce=args.geometry_reduce, jobs=8)
                 run(m, pages, options, lib, checks)
             m.close()
     finally:

@@ -1421,7 +1421,8 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	/* ---------- the nodes */
 	if (mesh->kind == XR_MESH_SKINNED)
 	{
-		static const float skinning[4] = { 765.0f, -31.5f, 1.0f, 0.0f };   /* (z: the one the weights' sum is taken with) */
+		/* (z: the one the weights' sum is taken with) */
+		const float skinning[4] = { 765.0f, -31.5f - 3.0f * (float)mesh->node_first, 1.0f, 0.0f };
 
 		xr_state_constants(XR_MESH_CONSTANT_SKINNING, skinning, 1);
 		if (!meshes.nodes_loaded || meshes.frame != xr_frame_count() + 1 || meshes.nodes != mesh->nodes ||

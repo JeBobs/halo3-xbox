@@ -1,6 +1,0 @@
-# look128, Guardian, after mp128.args: the camera fx rule asks 2.6 stops over Valhalla's base, Guardian's own
-# camera fx clamps it at 2.5 (k 8.49, 7.1 x disc 65's): the rig then measured a median screen luma of
-# 27 - 31 (disc 65: 14 - 19), the 360's screenshots 30 - 53, and the lightmap's median t 0.36 against
-# Valhalla's 0.62. Half a stop more (k 11.9): the lit half already clips, so this lifts the shade, where
-# the player is most of the time (the user: 'Guardian is way too dark').
---lightmap-k-scale=1.4

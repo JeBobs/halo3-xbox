@@ -115,6 +115,7 @@ struct xr_game_mesh
 	const float *compression;      /* constants 12 to 14 (render_mesh_submit_compression); NULL for world vertices */
 	const float *nodes;            /* constants from 16: three rows of four floats a node; NULL for world vertices */
 	long node_count;
+	long node_first;               /* what a vertex calls the first of them (a part's run: h3x_geometry.py, node-runs) */
 	unsigned long nodes_serial;    /* changes with every submission of nodes */
 	/* the material (s_render_method_postprocess_definition) */
 	const void *texture_header;    /* its diffuse map's texture header; NULL for none */
@@ -215,6 +216,8 @@ void xr_game_draw_mesh(const struct xr_game_mesh *mesh);
 /* (build 87) the map now loaded (its header's name: deadlock, guardian, ...), for the sky dome's colours */
 void xr_game_set_map(const char *name);
 float xr_game_level_fog_light(int channel);
+/* the light gain (HALO3_XBOX_LIGHT_GAIN) in linear light: what it adds to the exposure the lightmap was baked at */
+float xr_game_gain_exposure(void);
 void xr_game_sky_colors(unsigned long *zenith, unsigned long *horizon);
 unsigned long xr_game_sky_changes(void);
 

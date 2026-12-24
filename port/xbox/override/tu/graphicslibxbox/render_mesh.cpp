@@ -107,6 +107,7 @@ struct xr_game_mesh
     const float *compression;
     const float *nodes;
     long node_count;
+    long node_first;
     unsigned long nodes_serial;
     const void *texture_header;
     float texture_transform[4];
@@ -1094,7 +1095,9 @@ static bool port_xbox_object_light(float light[3], float sh[3][9], float *boost,
 // (h3_fpshade) The exposure the port's views carry (render_objects.cpp, c_player_view::render): the Xbox 360 measured
 // one each frame (the camera's effects and the tone curve, dropped here), and the objects' lighting still divides by it
 // (render_object_compute_light_scale: an object's minimum light, sqrt(value / exposure)). The port shows the level's
-// light as h3x_lightmap.py baked it, c0 / scale[0]: its exposure is 1 / scale[0] of the structure being drawn.
+// light as h3x_lightmap.py baked it, c0 / scale[0], times the renderer's light gain: its exposure is 1 / scale[0] of the
+// structure being drawn and that gain in linear light.
+extern "C" float xr_game_gain_exposure(void);   // (xr_game.h)
 extern "C" float port_xbox_view_exposure(void)
 {
     if (!global_scenario || global_scenario->lightmap.index == NONE)
@@ -1108,7 +1111,7 @@ extern "C" float port_xbox_view_exposure(void)
     if (!data)
         return 1.0f;
     const float scale0 = data->coefficients_map_scale[0].scale;
-    return scale0 > 0.001f && scale0 < 1000.0f ? 1.0f / scale0 : 1.0f;
+    return scale0 > 0.001f && scale0 < 1000.0f ? xr_game_gain_exposure() / scale0 : 1.0f;
 }
 
 // (h3_terrain.py) A terrain material's layers, for the renderer to give each part of the terrain its own material's
@@ -1753,6 +1756,22 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
         draw.nodes = port_xbox_nodes;
         draw.node_count = port_xbox_node_count;
         draw.nodes_serial = port_xbox_nodes_serial;
+    }
+    if (mesh->vertex_type == _vertex_type_skinned && mesh->alignment[0])
+    {
+        // (h3x_geometry.py, node-runs) a mesh of more nodes than the shaded program has constants for: the part's own,
+        // a run in the order the converter put after the vertices (a byte a place: the node)
+        static s_model_skinning_matrix part_nodes[128];
+        static unsigned long part_serial;
+        const unsigned char *order = (const unsigned char *)draw.vertices + draw.vertex_count * draw.vertex_stride;
+        const s_model_skinning_matrix *nodes = (const s_model_skinning_matrix *)port_xbox_nodes;
+        draw.node_first = part->vertex_count >> 8;
+        draw.node_count = part->vertex_count & 0xFF;
+        for (long i = 0; i < draw.node_count && draw.node_first + i < 128; i++)
+            if (order[draw.node_first + i] < port_xbox_node_count)
+                part_nodes[i] = nodes[order[draw.node_first + i]];
+        draw.nodes = &part_nodes[0].rows[0][0];
+        draw.nodes_serial = ++part_serial;
     }
 
     // The diffuse map: the texture the material's template marks as such (the "base map" of the common shaders, the

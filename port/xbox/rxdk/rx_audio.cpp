@@ -267,15 +267,20 @@ int nx_sound_start(void (*tick)(void), int small)
     unsigned char *memory;
     char line[200];
     DSCAPS caps;
-    HRESULT hr = DirectSoundCreate(NULL, &g_dsound, NULL);
+    HRESULT hr;
     int i;
 
+    /* (a rare freeze of the console in this function, about 1 start in 20: every DirectSound call waits without an end
+    for room in the chip's queue, 0xFE820010; the markers go to the disk, so that the log names the call) */
+    nx_log_breadcrumb("sound: starting the chip");
+    hr = DirectSoundCreate(NULL, &g_dsound, NULL);
     if (FAILED(hr) || !g_dsound)
     {
         snprintf(line, sizeof(line), "halo3-xbox: sound: DirectSoundCreate failed (%08lx)\n", (unsigned long)hr);
         nx_print(line);
         return 0;
     }
+    nx_log_breadcrumb("sound: the chip is up; its voices");
     /* (no 6 dB off each voice in the mix: xaudio_engine.cpp xs_decibels leaves the room) */
     g_dsound->SetMixBinHeadroom(DSMIXBIN_FRONT_LEFT, 0);
     g_dsound->SetMixBinHeadroom(DSMIXBIN_FRONT_RIGHT, 0);

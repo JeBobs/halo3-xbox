@@ -611,7 +611,7 @@ void nx_gpu_reset(void)
         D3DDevice_KickPushBuffer();
 }
 
-static int capture_back_buffer_bgr(unsigned char *dst_bgr, unsigned long max_bytes,
+static int capture_back_buffer_bgr(unsigned char *dst_bgr, unsigned long max_bytes, unsigned long first_row,
     unsigned long *out_width, unsigned long *out_height)
 {
     if (!dst_bgr || !out_width || !out_height || !g_started || !g_device)
@@ -634,7 +634,10 @@ static int capture_back_buffer_bgr(unsigned char *dst_bgr, unsigned long max_byt
     const unsigned long step = w * h * 3UL > max_bytes ? 2UL : 1UL;
     w /= step;
     h /= step;
-    if (w == 0 || h == 0 || w * h * 3UL > max_bytes || ((w * 3UL) % 4UL) != 0)
+    unsigned long end_row = w ? first_row + max_bytes / (w * 3UL) : 0;
+    if (end_row > h)
+        end_row = h;
+    if (first_row >= end_row || ((w * 3UL) % 4UL) != 0)
     {
         surface->Release();
         return 0;
@@ -649,7 +652,7 @@ static int capture_back_buffer_bgr(unsigned char *dst_bgr, unsigned long max_byt
 
     const unsigned char *src_rows = (const unsigned char *)locked.pBits;
     unsigned char *dst = dst_bgr;
-    for (unsigned long y = 0; y < h; ++y)
+    for (unsigned long y = first_row; y < end_row; ++y)
     {
         const unsigned char *row = src_rows + y * step * (unsigned long)locked.Pitch;
         for (unsigned long x = 0; x < w; ++x)
@@ -676,13 +679,13 @@ static struct
 {
     volatile LONG state;
     unsigned char *dst;
-    unsigned long max_bytes, width, height;
+    unsigned long max_bytes, first_row, width, height;
 } g_shot;
 
 static void take_asked_screenshot(void)
 {
     if (g_shot.state == 1 && InterlockedCompareExchange(&g_shot.state, 2, 1) == 1)
-        g_shot.state = capture_back_buffer_bgr(g_shot.dst, g_shot.max_bytes, &g_shot.width, &g_shot.height) ? 3 : 4;
+        g_shot.state = capture_back_buffer_bgr(g_shot.dst, g_shot.max_bytes, g_shot.first_row, &g_shot.width, &g_shot.height) ? 3 : 4;
 }
 
 int nx_gpu_finish(void)
@@ -779,13 +782,14 @@ void nx_gpu_stats(unsigned long *kicks, unsigned long *dwords, unsigned long *wa
     g_stat_wait_ticks = 0;
 }
 
-int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_bytes,
+int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_bytes, unsigned long first_row,
     unsigned long *out_width, unsigned long *out_height)
 {
     if (!dst_bgr || !out_width || !out_height || !g_started || g_shot.state)
         return 0;
     g_shot.dst = dst_bgr;
     g_shot.max_bytes = max_bytes;
+    g_shot.first_row = first_row;
     InterlockedExchange(&g_shot.state, 1);
     for (int waited = 0; g_shot.state < 3; waited += 5)
     {

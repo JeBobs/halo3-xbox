@@ -196,20 +196,28 @@ static void handle_client(SOCKET client)
                 free(bmp);
                 bmp = (unsigned char *)malloc(54UL + (max_bytes /= 4UL));
             }
+            if (!bmp)   /* a big level: in strips, each from a frame of its own */
+                bmp = (unsigned char *)malloc(54UL + (max_bytes = 24UL * 1024UL));
             if (!bmp)
             {
                 send_line(client, "ERR out of memory\r\n");
             }
             else
             {
-                unsigned long out_w = 0, out_h = 0;
-                if (rx_gpu_capture_screenshot_bgr(bmp + 54, max_bytes, &out_w, &out_h))
+                unsigned long out_w = 0, out_h = 0, row = 0;
+                if (rx_gpu_capture_screenshot_bgr(bmp + 54, max_bytes, 0, &out_w, &out_h))
                 {
-                    unsigned long total = write_bmp_header(bmp, out_w, out_h);
                     char hdr[64];
-                    snprintf(hdr, sizeof(hdr), "200 BMP %lu\r\n", total);
-                    if (send_all(client, hdr, (unsigned long)strlen(hdr)))
-                        send_all(client, bmp, total);
+                    snprintf(hdr, sizeof(hdr), "200 BMP %lu\r\n", write_bmp_header(bmp, out_w, out_h));
+                    int sent = send_all(client, hdr, (unsigned long)strlen(hdr)) && send_all(client, bmp, 54UL);
+                    while (sent)
+                    {
+                        unsigned long rows = max_bytes / (out_w * 3UL);
+                        if (rows > out_h - row)
+                            rows = out_h - row;
+                        sent = send_all(client, bmp + 54, rows * out_w * 3UL) && (row += rows) < out_h &&
+                            rx_gpu_capture_screenshot_bgr(bmp + 54, max_bytes, row, &out_w, &out_h);
+                    }
                 }
                 else
                 {

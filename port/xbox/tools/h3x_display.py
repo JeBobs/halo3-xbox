@@ -42,8 +42,6 @@ def usage_of(m, t):
 def mark(m, textures, options, log):
     """Sets t.to_display on every texture this converts (--linear-colours display), False on the rest."""
     import h3x_native     # (not at the top: h3x_native imports this module)
-    for t in textures:
-        t.to_display = False
     if getattr(options, "linear_colours", "retail") != "display" or getattr(options, "layout", "") != "console":
         return 0
     def qualifies(t):
@@ -56,24 +54,13 @@ def mark(m, textures, options, log):
         c = h3x_native.channels(t.d3d_format)
         return c is not None and c[3] not in c[:3]
 
-    # A map's bitmaps share identical bitmap_data records (High Ground: 188 records held by two to eight bitmaps,
-    # a level's colour map with a decal's or an effect's): the curve byte this writes is the record's, so a record is
-    # taken to the display's terms only if every bitmap holding it qualifies
-    holders = {}
+    # A map's bitmaps share identical bitmap_data records (The Covenant's ground colours with its blend maps); their
+    # texels are each their own. The curve byte written is the record's, and so a blend map's or an effect's too: the
+    # renderer asks it of detail maps alone (render_mesh.cpp, two_detail).
+    count = 0
     for t in textures:
-        holders.setdefault(t.data_at, []).append(t)
-    count = held = 0
-    for members in holders.values():
-        answers = [qualifies(t) for t in members]
-        if all(answers):
-            for t in members:
-                t.to_display = True
-                count += 1
-        elif any(answers):
-            held += answers.count(True)
-    if held:
-        log(f"--linear-colours display: {held} linear colour textures left as they are: their bitmap_data is shared "
-            "with a bitmap that stays linear (an effect's, a height map's)")
+        t.to_display = qualifies(t)
+        count += t.to_display
     log(f"--linear-colours display: {count} linear colour textures (diffuse and detail maps) to the display's terms")
     return count
 

@@ -1,6 +1,7 @@
 // blamlibxbox/shell_xenon.obj: from the records 0x197c70 0x197f30 0x1982e8 0x198338 0x198490 0x198670 0x1988a8 0x198970 0x198a18 0x1aeb68
 // @flags /TP /O2 /Oc
 // @shared_bss 0x828a1ee0..0x828a1ef8
+extern "C" void nx_log_breadcrumb(const char *stage);
 // @address 0x8a1eb8 g_shell_allocator_hook
 // @address 0x7db1d8 g_shell_timing_globals
 // @address 0x96e760 g_game_state_procs
@@ -451,11 +452,14 @@ extern "C" unsigned char shell_initialize(long parameter) {
     }
     game_state_shell_initialize();
     c_rasterizer::shell_initialize(false, false);
+    nx_log_breadcrumb("the rasterizer is up");   // (a rare freeze of the console about here: between which)
     memset(&input_globals, 0, sizeof(input_globals));
     input_globals.initialized = true;
     input_globals.shell_initialization_flags |= 1;
     input_update();
+    nx_log_breadcrumb("the input is up");
     sound_initialize();
+    nx_log_breadcrumb("the sound is up");
     g_shell_havok_memory = _physical_memory_malloc((memory_stage)1, 0, 0x4b000, 0, 0, -1);
     return true;
 }

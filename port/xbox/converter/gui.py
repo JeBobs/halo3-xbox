@@ -140,7 +140,7 @@ class App:
         row.pack(fill="x")
         ttk.Radiobutton(row, text="128 MB of memory: campaign and multiplayer", variable=self.console, value=128,
                         command=self.refresh).pack(anchor="w")
-        ttk.Radiobutton(row, text="64 MB of memory (as it came from the shop): multiplayer and 4 levels",
+        ttk.Radiobutton(row, text="64 MB of memory (as it came from the shop): multiplayer and 7 levels",
                         variable=self.console, value=64, command=self.refresh).pack(anchor="w")
         row = ttk.Frame(box)
         row.pack(fill="x", pady=(6, 0))
