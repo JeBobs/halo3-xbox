@@ -95,9 +95,9 @@ _RAISES = {
     64: {"construct", "guardian", "salvation"},
 }
 
-# (build 89) the sheen masks (base maps' alpha) a 64 MB map keeps: only where they fit, Guardian and Epitaph; the
-# others' base maps lose them (H3X_MASK_FLOOR=0) and the 64 MB program draws a third of the sheen unmasked
-_MB64_MASKS = {"guardian", "salvation"}
+# (build 89) the sheen masks (base maps' alpha) a 64 MB map keeps: only where they fit; the others' base maps lose them
+# (H3X_MASK_FLOOR=0) and the program takes a third of their specular instead (xr_game.c object_specular)
+_MB64_MASKS = {m for m, _ in MULTIPLAYER} | {"005_intro"}
 
 
 def _look64(name):
@@ -212,7 +212,7 @@ SETTINGS = {
     # Last Resort; the decorators off (they halve the 64 MB program's frame rate)
     64: ["HALO3_XBOX_TAG_MEMORY_MAPS=chill=6720 construct=7168 cyberdyne=4928 deadlock=3840 guardian=6144 "
          "isolation=5440 riverworld=7168 salvation=7168 shrine=4992 snowbound=3456 zanzibar=2816",
-         "HALO3_XBOX_OBJECT_SHADING=0",
+         "HALO3_XBOX_OBJECT_SHADING=2",
          "HALO3_XBOX_DECORATORS=0"],
 }
 

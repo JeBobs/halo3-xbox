@@ -1154,6 +1154,26 @@ static void clip_matrix(const struct xr_mesh *mesh, int packed, const float *scr
 	}
 }
 
+/* where the view's rays meet, from the matrix to clip coordinates: the point its x, y and w rows all give nothing for */
+int xr_view_eye(const float *m, float eye[3])
+{
+	const float *x = m, *y = m + 4, *w = m + 12;
+	const float yw[3] = { y[1] * w[2] - y[2] * w[1], y[2] * w[0] - y[0] * w[2], y[0] * w[1] - y[1] * w[0] };
+	const float determinant = x[0] * yw[0] + x[1] * yw[1] + x[2] * yw[2];
+	int k;
+
+	eye[0] = eye[1] = eye[2] = 0.0f;
+	if (!(determinant > 1.0e-12f) && !(determinant < -1.0e-12f))
+		return 0;
+	for (k = 0; k < 3; k++)
+	{
+		const int a = (k + 1) % 3, b = (k + 2) % 3;
+
+		eye[k] = -(x[3] * yw[k] + y[3] * (w[a] * x[b] - w[b] * x[a]) + w[3] * (x[a] * y[b] - x[b] * y[a])) / determinant;
+	}
+	return 1;
+}
+
 int xr_mesh_draw(const struct xr_mesh *mesh)
 {
 	const struct xr_viewport *viewport = xr_viewport();
@@ -1165,7 +1185,7 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	unsigned long physical, stride, light_physical = 0, color_physical = 0, normal_physical = 0;
 	float half_width, half_height, depth_low, depth_range;
 	float texture_width = 1.0f, texture_height = 1.0f;
-	int slot, packed, lit, colored, combine, terrain, shade, fog, sheen, detail, detail2;
+	int slot, packed, lit, colored, combine, terrain, shade, fog, sheen, detail, detail2, specular, shade_detail;
 
 	if (!xr_in_frame() || xr_scissor_empty() || !mesh || !mesh->vertices || !mesh->vertex_count || !mesh->indices ||
 		!mesh->index_count || !mesh->view_projection || mesh->kind < 0 || mesh->kind >= XR_MESH_KIND_COUNT ||
@@ -1255,6 +1275,22 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	detail = sheen && mesh->detail_texture != NULL;
 	/* (build 87) two_detail's second detail map, in the fourth stage */
 	detail2 = detail && mesh->detail2_texture != NULL;
+	/* a shaded object's detail map, where the change colours' map would be (its transform as that one's), and its
+	specular (xr_state_combine_specular) */
+	shade_detail = shade && mesh->texture && combine == XR_COMBINE_MODULATE_2X && mesh->detail_texture &&
+		!mesh->detail2_texture;   /* (two of them: neither, the fourth stage is the cube map's) */
+	if (shade_detail)
+	{
+		float second[2][4];
+
+		set4(second[0], mesh->texcoord_scale[0] * UNSIGNED_SHORT_SCALE * mesh->detail_scale[0],
+			mesh->texcoord_scale[1] * UNSIGNED_SHORT_SCALE * mesh->detail_scale[1], 0.0f, 0.0f);
+		set4(second[1], mesh->texcoord_shift[0] * mesh->detail_scale[0] + mesh->detail_shift[0],
+			mesh->texcoord_shift[1] * mesh->detail_scale[1] + mesh->detail_shift[1], 0.0f, 1.0f);
+		xr_state_constants(XR_MESH_CONSTANT_TEXCOORD1_SCALE, &second[0][0], 2);
+	}
+	specular = shade_detail || (shade && mesh->specular && mesh->texture && (combine == XR_COMBINE_MODULATE_2X ||
+		combine == XR_COMBINE_CHANGE_COLOR_2 || combine == XR_COMBINE_CHANGE_COLOR_4));
 	/* its coordinates (xr_mesh.vp, c[65] and c[66]): the vertex's own to the mesh's texture coordinate (a packed one
 	unpacked as the first texture's is), then the detail map's transform; else the coordinate as it is */
 	if (mesh->kind != XR_MESH_SKINNED && !shade)
@@ -1440,6 +1476,18 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 			local_shade[1][0] = 1.0f;
 			local_shade[1][1] = 0.0f;
 		}
+		/* (the specular: the highlight's colour, and the eye and the light in entries the program has no other use for) */
+		if (specular)
+		{
+			float eye_light[2][4];
+
+			xr_view_eye(mesh->view_projection, eye_light[0]);
+			eye_light[0][3] = mesh->highlight_power;
+			memcpy(&local_shade[0][1], mesh->highlight, 3 * sizeof(float));
+			set4(eye_light[1], mesh->light_direction[0], mesh->light_direction[1], mesh->light_direction[2], mesh->slant);
+			xr_state_constants(mesh->kind == XR_MESH_SKINNED ? XR_MESH_CONSTANT_NODE : XR_MESH_CONSTANT_SKINNING,
+				&eye_light[0][0], 2);
+		}
 		xr_state_constants(XR_MESH_CONSTANT_SHADE, &local_shade[0][0], XR_MESH_SHADE_CONSTANTS);
 		if (meshes.nodes_loaded && meshes.table_writes == before && meshes.node_count <= XR_MESH_SHADE_NODE_MAXIMUM)
 			meshes.table_writes = xr_state_node_table_writes();
@@ -1467,7 +1515,12 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	else if (combine == XR_COMBINE_CHANGE_COLOR_2 || combine == XR_COMBINE_CHANGE_COLOR_4)
 	{
 		xr_state_texture(1, mesh->change_texture, XR_FILTER_LINEAR, mesh->address_u, mesh->address_v);
-		xr_state_combine_change_colors(mesh->change_count, mesh->change_colors);
+		if (!specular)
+			xr_state_combine_change_colors(mesh->change_count, mesh->change_colors);
+	}
+	else if (shade_detail)
+	{
+		xr_state_texture(1, mesh->detail_texture, mesh->filter, mesh->detail_address[0], mesh->detail_address[1]);
 	}
 	/* (mpvis: h3_particle_alpha.py) the alpha map */
 	else if (combine >= XR_COMBINE_ALPHA_MAP && combine <= XR_COMBINE_ALPHA_MAP_PRODUCT_ADD)
@@ -1498,7 +1551,9 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	/* (mpvis: h3_tintgain.py) the colour map's gain, for the combiners below */
 	xr_state_terrain_gain(lit && mesh->tint_texture ? mesh->tint_gain : 1);
 	/* (h3_terrain.py) the weights in the fourth stage, (build 87) or a second detail map, or nothing */
-	if (detail2 && !terrain)
+	if (specular)
+		xr_state_texture(3, mesh->cube, XR_FILTER_TRILINEAR, XR_ADDRESS_CLAMP, XR_ADDRESS_CLAMP);
+	else if (detail2 && !terrain)
 		xr_state_texture(3, mesh->detail2_texture, mesh->filter, mesh->detail2_address[0], mesh->detail2_address[1]);
 	else
 		xr_state_texture(3, terrain ? mesh->terrain_weights : NULL, XR_FILTER_TRILINEAR,
@@ -1513,6 +1568,14 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	}
 	else if (sheen)
 		sheen_combine(mesh, lit, detail, detail2);
+	else if (specular)
+	{
+		const unsigned long reflection[3] = { combiner_color(mesh->reflection[0]), combiner_color(mesh->reflection[1]),
+			combiner_color(mesh->reflection[2]) };
+
+		xr_state_combine_specular(combine, shade_detail, mesh->specular_mask, reflection, mesh->change_count,
+			mesh->change_colors);
+	}
 	else
 		xr_state_combine(lit && mesh->tint_texture ? XR_COMBINE_TERRAIN : lit ? XR_COMBINE_LIGHTMAP : combine,
 			mesh->texture != NULL);

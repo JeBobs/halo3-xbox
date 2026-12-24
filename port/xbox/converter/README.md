@@ -94,6 +94,7 @@ For each map the converter runs the repository's own tools with the options the 
   (codec 10), the campaign and the main menu without loss (codec 9). Its arithmetic is plain Python, float32 step by
   step, so every computer writes the same bytes.
 - [h3x_sound.py](../tools/h3x_sound.py) transcodes the map's sounds into a bank the console streams.
+- [h3x_cubes.py](../tools/h3x_cubes.py) makes the level's cube maps small, for what objects mirror (`.h3c`).
 - The checksum salt the converted maps need is read from your disc's `default.xex`
   ([xex_salt.py](xex_salt.py)).
 

@@ -610,34 +610,17 @@ static const unsigned long change_color_4[7][4] =
 	{ 0x0C0D0000UL, 0, 0x000100C0UL, 0 },                        /* R0 = 2 * R0 * R1 */
 };
 
-/* the change colours' stage constants: two colours (count 2) or four, red, green, blue, 0 to 1 */
-void xr_state_combine_change_colors(int count, const float colors[4][3])
+/* each stage's own two constants (the set-ups with 0x1000 and 0x10000 in their control word) */
+static void push_factors(unsigned long factors[2][8])
 {
-	unsigned long factors[2][8], *p;
+	unsigned long *p;
 	int stage, index;
 
-	memset(factors, 0, sizeof(factors));
-	/* (a colour's complement as a D3DCOLOR) */
-#define XR_COMPLEMENT(color) \
-	((0xFFUL << 24) | ((unsigned long)((1.0f - ((color)[0] < 0.0f ? 0.0f : (color)[0] > 1.0f ? 1.0f : (color)[0])) * 255.0f + 0.5f) << 16) | \
-	((unsigned long)((1.0f - ((color)[1] < 0.0f ? 0.0f : (color)[1] > 1.0f ? 1.0f : (color)[1])) * 255.0f + 0.5f) << 8) | \
-	(unsigned long)((1.0f - ((color)[2] < 0.0f ? 0.0f : (color)[2] > 1.0f ? 1.0f : (color)[2])) * 255.0f + 0.5f))
-	factors[0][0] = 0xFFFF0000UL;   /* the dot products' (1, 0, 0) and (0, 1, 0) */
-	factors[1][0] = 0xFF00FF00UL;
-	factors[0][1] = XR_COMPLEMENT(colors[0]);
-	factors[1][1] = XR_COMPLEMENT(colors[1]);
-	if (count > 2)
-	{
-		factors[1][2] = 0xFF0000FFUL;   /* (0, 0, 1) */
-		factors[0][3] = XR_COMPLEMENT(colors[2]);
-		factors[1][3] = XR_COMPLEMENT(colors[3]);
-	}
-#undef XR_COMPLEMENT
-	if (state.factors_known && !memcmp(factors, state.factors, sizeof(factors)))
+	if (state.factors_known && !memcmp(factors, state.factors, sizeof(state.factors)))
 		return;
-	memcpy(state.factors, factors, sizeof(factors));
+	memcpy(state.factors, factors, sizeof(state.factors));
 	state.factors_known = 1;
-	p = xr_push_begin(36);
+	p = xr_push_begin(20);
 	for (index = 0; index < 2; index++)
 	{
 		p[0] = XR_METHOD(8, index ? NV097_SET_COMBINER_FACTOR1 : NV097_SET_COMBINER_FACTOR0);
@@ -646,6 +629,96 @@ void xr_state_combine_change_colors(int count, const float colors[4][3])
 		p += 9;
 	}
 	xr_push_end(p);
+}
+
+static void change_color_factors(int count, const float colors[4][3], unsigned long factors[2][8], int first)
+{
+	/* (a colour's complement as a D3DCOLOR) */
+#define XR_COMPLEMENT(color) \
+	((0xFFUL << 24) | ((unsigned long)((1.0f - ((color)[0] < 0.0f ? 0.0f : (color)[0] > 1.0f ? 1.0f : (color)[0])) * 255.0f + 0.5f) << 16) | \
+	((unsigned long)((1.0f - ((color)[1] < 0.0f ? 0.0f : (color)[1] > 1.0f ? 1.0f : (color)[1])) * 255.0f + 0.5f) << 8) | \
+	(unsigned long)((1.0f - ((color)[2] < 0.0f ? 0.0f : (color)[2] > 1.0f ? 1.0f : (color)[2])) * 255.0f + 0.5f))
+	factors[0][first] = 0xFFFF0000UL;   /* the dot products' (1, 0, 0) and (0, 1, 0) */
+	factors[1][first] = 0xFF00FF00UL;
+	factors[0][first + 1] = XR_COMPLEMENT(colors[0]);
+	factors[1][first + 1] = XR_COMPLEMENT(colors[1]);
+	if (count > 2)
+	{
+		factors[1][first + 2] = 0xFF0000FFUL;   /* (0, 0, 1) */
+		factors[0][first + 3] = XR_COMPLEMENT(colors[2]);
+		factors[1][first + 3] = XR_COMPLEMENT(colors[3]);
+	}
+#undef XR_COMPLEMENT
+}
+
+/* the change colours' stage constants: two colours (count 2) or four, red, green, blue, 0 to 1 */
+void xr_state_combine_change_colors(int count, const float colors[4][3])
+{
+	unsigned long factors[2][8];
+
+	memset(factors, 0, sizeof(factors));
+	change_color_factors(count, colors, factors, 0);
+	push_factors(factors);
+}
+
+/* A shaded object's surface with its specular (xr_game.c, "the specular"): XR_COMBINE_MODULATE_2X's stage, or the
+change colours', or the texture times a detail map (T1), after two that make T3 = the level's cube map (T3) *
+reflection's colour + the vertices' highlight (V1), the colour between reflection[0] (the surface seen face on) and [1]
+(along it) by V1's alpha; four change colours leave one stage for it: reflection[2] then. The last stage, which doubles
+its product into R0, adds T3 to it (doubled too), times the base map's alpha when masked. With the detail map the last
+stage takes its sum four times, and the stage that makes T3 halves it (0x30000). */
+void xr_state_combine_specular(int combine, int detail, int masked, const unsigned long reflection[3], int count,
+	const float colors[4][3])
+{
+	static const unsigned long modulate[1][4] = { { 0x08040000UL, 0x18140000UL, 0x000100C0UL, 0x000000C0UL } };
+	static const unsigned long modulate_detail[2][4] =
+	{
+		{ 0x08090000UL, 0x18140000UL, 0x000000D0UL, 0x000000C0UL }, /* R1 = T0 * T1; R0.a = T0.a * V0.a */
+		{ 0x0D040000UL, 0x1C300000UL, 0x000200C0UL, 0x000000C0UL }, /* R0 = 4 * R1 * V0 */
+	};
+	const unsigned long (*base)[4] = combine == XR_COMBINE_CHANGE_COLOR_4 ? change_color_4 :
+		combine == XR_COMBINE_CHANGE_COLOR_2 ? change_color_2 : detail ? modulate_detail : modulate;
+	const unsigned long base_count = combine == XR_COMBINE_CHANGE_COLOR_4 ? 7 : combine == XR_COMBINE_CHANGE_COLOR_2 ? 4 :
+		detail ? 2 : 1;
+	const unsigned long id = 0x2000UL | base_count << 1 | (masked ? 1UL : 0UL), first = base_count < 7 ? 2 : 1;
+	unsigned long factors[2][8], stage, *p;
+
+	if (state.combine != id)
+	{
+		state.combine = id;
+		p = xr_push_begin(5 + 8 * (base_count + first));
+		p = xr_push1(p, NV097_SET_COMBINER_CONTROL, (base_count + first) | 0x1000UL | 0x10000UL);
+		if (first == 2)
+		{
+			p = xr_push1(p, NV097_SET_COMBINER_COLOR_ICW, 0x15023501UL);   /* R1 = V1.a * C1 + (1 - V1.a) * C0 */
+			p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW, 0);
+			p = xr_push1(p, NV097_SET_COMBINER_COLOR_OCW, 0x00000D00UL);
+			p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW, 0);
+		}
+		stage = 4 * (first - 1);
+		p = xr_push1(p, NV097_SET_COMBINER_COLOR_ICW + stage, first == 2 ? 0x0B0D0520UL : 0x0B010520UL);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW + stage, 0);
+		p = xr_push1(p, NV097_SET_COMBINER_COLOR_OCW + stage, base == modulate_detail ? 0x00030B00UL : 0x00000B00UL);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW + stage, 0);
+		for (stage = 0; stage < base_count; stage++)
+		{
+			const int last = stage + 1 == base_count;
+			const unsigned long at = 4 * (stage + first);
+
+			p = xr_push1(p, NV097_SET_COMBINER_COLOR_ICW + at, base[stage][0] | (!last ? 0 : masked ? 0x0B18UL : 0x0B20UL));
+			p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW + at, base[stage][1]);
+			p = xr_push1(p, NV097_SET_COMBINER_COLOR_OCW + at, last ? (base[stage][2] & 0x38000UL) | 0xC00UL : base[stage][2]);
+			p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW + at, base[stage][3]);
+		}
+		p = push_final(p, 0x00001C80UL);
+		xr_push_end(p);
+	}
+	memset(factors, 0, sizeof(factors));
+	factors[0][0] = reflection[first == 2 ? 0 : 2];
+	factors[1][0] = reflection[1];
+	if (base == change_color_2 || base == change_color_4)
+		change_color_factors(count, colors, factors, (int)first);
+	push_factors(factors);
 }
 /* (build 93) XR_COMBINE_CHUD_SIMPLE's stage constants: stage 0 the dot products' (0, 1, 0) and (0, 0, 1), stage 1
 the primary and secondary colours, stage 2 the highlight */
@@ -866,7 +939,6 @@ void xr_state_combine_terrain(int pass, unsigned long factors[2][8])
 	const unsigned long (*stages)[4] = pass ? terrain_detail_stages : terrain_layers_stages;
 	const unsigned long count = pass ? 7 : 4, id = pass ? XR_COMBINE_TERRAIN_DETAIL : XR_COMBINE_TERRAIN_LAYERS;
 	unsigned long stage, *p;
-	int index;
 
 	/* (mpvis: h3_tintgain.py) the first pass again when its second stage's shift is another */
 	if (state.combine != id || (!pass && state.combine_shift != terrain_shift()))
@@ -889,19 +961,7 @@ void xr_state_combine_terrain(int pass, unsigned long factors[2][8])
 		p = push_final(p, pass ? 0x00001B80UL : 0x00001C80UL);
 		xr_push_end(p);
 	}
-	if (state.factors_known && !memcmp(factors, state.factors, sizeof(state.factors)))
-		return;
-	memcpy(state.factors, factors, sizeof(state.factors));
-	state.factors_known = 1;
-	p = xr_push_begin(20);
-	for (index = 0; index < 2; index++)
-	{
-		p[0] = XR_METHOD(8, index ? NV097_SET_COMBINER_FACTOR1 : NV097_SET_COMBINER_FACTOR0);
-		for (stage = 0; stage < 8; stage++)
-			p[1 + stage] = factors[index][stage];
-		p += 9;
-	}
-	xr_push_end(p);
+	push_factors(factors);
 }
 
 /* ---------- texture stages */
@@ -976,6 +1036,15 @@ void xr_state_texture(unsigned long stage, const struct xr_texture *texture, int
 		int format_changes = state.stage[stage].offset != texture->physical ||
 			state.stage[stage].format != texture->format_word;
 
+		/* (from a cube map to a flat texture or back: the stage off first, never one under the other's lookup) */
+		if (!stage_modes_forced && state.stage_program != UNKNOWN &&
+			((state.stage[stage].format ^ texture->format_word) & 4UL) &&
+			(state.stage_program >> (5 * stage) & 31UL))
+		{
+			state.stage_program &= ~(31UL << (5 * stage));
+			p = xr_push1(p, NV097_SET_SHADER_STAGE_PROGRAM, state.stage_program);
+		}
+
 		xr_texture_touch((struct xr_texture *)texture);
 		/* a linear texture does not repeat (the NV2A cannot wrap one) */
 		if (texture->linear)
@@ -1033,9 +1102,10 @@ void xr_state_texture(unsigned long stage, const struct xr_texture *texture, int
 	}
 	state.texture[stage] = texture;
 	/* what each stage does with its coordinates: five bits a stage, 1 a 2D
-	texture (projective: divided by q, which is 1), 0 nothing */
-	program = (state.texture[0] ? 1UL : 0) | (state.texture[1] ? 1UL << 5 : 0) | (state.texture[2] ? 1UL << 10 : 0) |
-		(state.texture[3] ? 1UL << 15 : 0);
+	texture (projective: divided by q, which is 1), 3 a cube map (bit 2 of its format), 0 nothing */
+#define XR_STAGE_LOOKUP(n) ((state.texture[n] ? state.texture[n]->format_word & 4UL ? 3UL : 1UL : 0UL) << (5 * (n)))
+	program = XR_STAGE_LOOKUP(0) | XR_STAGE_LOOKUP(1) | XR_STAGE_LOOKUP(2) | XR_STAGE_LOOKUP(3);
+#undef XR_STAGE_LOOKUP
 	if (stage_modes_forced)
 		program = state.stage_program;
 	if (state.stage_program != program)

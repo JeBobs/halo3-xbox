@@ -465,7 +465,22 @@ class Converter:
         self._end(weight)
         return True
 
+    def _make_cubes(self, disc, name):
+        """The level's cube maps (seconds of work: in the bank's step)."""
+        out = os.path.join(self.banks_dir, f"{name}.h3c")
+        stamp = self._stamp("cubes", name, [])
+        stamp.pop("console")
+        if self._is_done(out, stamp):
+            return
+        part = out + ".part"
+        _remove(part)
+        self._run_tool("h3x_cubes", [self._extract(disc, name), part, "--maps-dir", self.retail_dir],
+                       os.path.join(self.logs_dir, f"{name}.h3c.log"))
+        os.replace(part, out)
+        self._mark_done(out, stamp)
+
     def _make_bank(self, disc, name, weight):
+        self._make_cubes(disc, name)
         options = recipes.sound_options(name)
         out = os.path.join(self.banks_dir, f"{name}.h3s")
         stamp = self._stamp("bank", name, options)
@@ -556,7 +571,8 @@ class Converter:
         for path in sorted(set(retail), key=str.lower):
             files.append((path, disc.size(path), lambda p=path: disc.open(p)))
         for m in maps:
-            for path in (os.path.join(self.maps_dir, f"{m}.map"), os.path.join(self.banks_dir, f"{m}.h3s")):
+            for path in (os.path.join(self.maps_dir, f"{m}.map"), os.path.join(self.banks_dir, f"{m}.h3s"),
+                         os.path.join(self.banks_dir, f"{m}.h3c")):
                 files.append((f"maps/{os.path.basename(path)}", os.path.getsize(path), path))
         return files
 

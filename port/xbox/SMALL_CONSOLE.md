@@ -1017,6 +1017,27 @@ Converted only when named (`verify_recipes.py ... --console 64 --maps 005_intro,
 - **One campaign level is cached at a time** (`xbox_storage.c` cache_layout), so the loader's copy of Arrival ahead of
   time waits while another level is loaded (`cache_files_windows_request_map_load`).
 
+## What objects mirror (2026-12-23)
+
+Weapons, vehicles and characters are shaded on 64 MB too now (`HALO3_XBOX_OBJECT_SHADING=2`), and take from the Xbox
+360's shaders what gives metal its colour: the level's cube map in the reflected direction, tinted as the material says,
+and a highlight of the strongest light. The Banshee's and the Wraith's purple is nothing else: the Wraith's hull is
+black in its own albedo.
+
+- **The cube maps** are in a file beside the map, `maps/<map>.h3c` (`h3x_cubes.py`): 32 texels a side, two levels, DXT1,
+  26 to 361 KB a map. They stay in memory while the map is played, in 384 KB set aside at start. Without the file
+  objects have highlights only.
+- **The mirror's colour** goes from the material's normal_specular_tint, seen face on, to its glancing_specular_tint,
+  seen along the surface (two_lobe_phong). A material with four change colours leaves no combiner stage for that and has
+  one colour, as at a slant of 0.4.
+- **The masks** (the base maps' alpha) are kept in every multiplayer map and Arrival (`_MB64_MASKS` in
+  `converter/recipes.py`); on average they let a third through. In a map without any (Sierra 117) everything mirrors
+  0.35 of its material's amount.
+- `HALO3_XBOX_OBJECT_SPECULAR=N`: per cent of it, 100; 0 draws none.
+- Not done: bump maps, so a surface mirrors by its vertices' normals; the level's own surfaces mirror nothing.
+  Sierra 117's map has no normals (they do not fit): the console works out what it has room for, under half of
+  what is on the screen, and the rest is unshaded, as before.
+
 ## Measuring
 
 - `HALO3_XBOX_MEMORY_REPORT=1`: with the watchdog's `memory now` lines (the first four, then every

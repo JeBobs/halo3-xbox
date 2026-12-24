@@ -394,6 +394,11 @@ void xr_state_alpha_test(long reference);
 void xr_state_combine(int combine, int textured);
 /* the stage constants XR_COMBINE_CHANGE_COLOR_2 and _4 multiply by: two or four colours */
 void xr_state_combine_change_colors(int count, const float colors[4][3]);
+/* combine (XR_COMBINE_MODULATE_2X, or a change colours' with its colours) with a shaded object's specular: the cube map
+in the fourth stage times reflection (0xAARRGGBB: face on, along the surface, one for both) and the vertices' second colour, both doubled (masked: times the
+first texture's alpha); detail: the second stage's texture multiplies the first twice over (not with change colours) */
+void xr_state_combine_specular(int combine, int detail, int masked, const unsigned long reflection[3], int count,
+	const float colors[4][3]);
 /* (build 93) XR_COMBINE_CHUD_SIMPLE's colours: primary, secondary, highlight (red, green, blue, 0 to 1) */
 void xr_state_combine_chud_colors(const float colors[3][3]);
 /* binds the texture to the stage (NULL: none) with its filter and addressing */
@@ -449,6 +454,13 @@ int xr_texture_cache_start(unsigned long bytes);
 /* a draw is about to read the texture: its use counts for this frame, and
 its memory stays until the fence after the draw */
 void xr_texture_touch(struct xr_texture *texture);
+/* the room for a level's cube maps (xr_cubes.c), and the format word of one of them: DXT1, its faces of `levels` levels
+each one after another */
+int xr_texture_cache_cube_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes);
+unsigned long xr_texture_cube_word(unsigned long side, unsigned long levels);
+/* the level's cube map of a cluster (structure_bsp_tag.h, cubemap_bitmap_index) of a BSP; NULL: none (xr_cubes.c). The
+same texture each time, at another address: bind it before asking for another */
+const struct xr_texture *xr_cube_find(long bsp, long index);
 /* A texture the cache may evict when it needs the room and no frame in
 flight uses it: *owner (the caller's own pointer to it) is cleared then, and
 the caller makes it again at its next use. xr_texture_create's textures are
@@ -605,6 +617,14 @@ struct xr_mesh
 	carry none). Not with a lightmap or a colour a vertex; a draw that cannot have them is drawn unshaded. */
 	int shade;
 	float shade_constants[XR_MESH_SHADE_CONSTANTS][4];
+	/* a shaded mesh's specular (xr_game.c, "the specular"), added to its surface at twice these: the level's cube map
+	where the surface mirrors it (NULL: none) times reflection (seen face on, along the surface, and one for both: the
+	second by one minus the cosine to the power slant), and the light from light_direction (a unit vector) at the
+	highlight's power times highlight; both times the texture's alpha with specular_mask */
+	int specular, specular_mask;
+	const struct xr_texture *cube;
+	float reflection[3][3], slant, highlight[3], highlight_power;
+	float light_direction[3];
 	/* (build 84) the view's atmosphere's fog over the draw (xr_fog.c): 0 none (a first-person mesh, the interface) */
 	int fog;
 	/* (build 85) a material's detail map: in the third stage at the vertex's own coordinate through its own
@@ -647,6 +667,8 @@ void xr_mesh_statistics(unsigned long *draws, unsigned long *indices, unsigned l
 /* (h3_terrain.py) the terrain parts drawn with their layers' weights, the second passes over them and their indices,
 since this was last called */
 void xr_mesh_terrain_statistics(unsigned long *draws, unsigned long *passes, unsigned long *indices);
+/* the eye of a view and projection; 0: it has none (then eye is 0, 0, 0) */
+int xr_view_eye(const float *view_projection, float eye[3]);
 /* (h3_fpshade) the draws made shaded, the normals worked out (meshes, and their vertices) and the shaded draws made
 unshaded instead, since this was last called */
 void xr_mesh_shade_statistics(unsigned long *draws, unsigned long *builds, unsigned long *vertices, unsigned long *refused);

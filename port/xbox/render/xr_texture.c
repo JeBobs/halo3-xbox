@@ -221,9 +221,32 @@ int xr_texture_cache_normal_space(unsigned char **memory, unsigned long *physica
 	return normal_space.bytes != 0;
 }
 
+/* Every level's reflections (xr_cubes.c; tools/h3x_cubes.py keeps a level's within this), taken with the cache for the
+same reason: 384 KB of the 1.5 MB a 64 MB console's kernel has left in a level. */
+#define CUBE_SPACE_BYTES (384UL * 1024UL)
+static struct
+{
+	unsigned char *memory;
+	unsigned long physical, bytes;
+} cube_space;
+
+int xr_texture_cache_cube_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes)
+{
+	*memory = cube_space.memory;
+	*physical = cube_space.physical;
+	*bytes = cube_space.bytes;
+	return cube_space.bytes != 0;
+}
+
+unsigned long xr_texture_cube_word(unsigned long side, unsigned long levels)
+{
+	return FORMAT_WORD_BASE | 4UL | ((unsigned long)formats[XR_FORMAT_DXT1].swizzled << 8) | (levels << 16) |
+		(log2_of(side) << 20) | (log2_of(side) << 24);
+}
+
 int xr_texture_cache_start(unsigned long bytes)
 {
-	unsigned long extra;
+	unsigned long extra, normals;
 
 	if (cache.base)
 		return 1;
@@ -233,7 +256,8 @@ int xr_texture_cache_start(unsigned long bytes)
 	this bus a device's reads see what the processor's cache still holds
 	(the same holds for the game's own memory under xr_texture_wrap). If a
 	console ever shows stale texels, this flag is the first thing to try. */
-	extra = large_memory_title() ? NORMAL_SPACE_BYTES : 0;
+	normals = large_memory_title() ? NORMAL_SPACE_BYTES : 0;
+	extra = normals + CUBE_SPACE_BYTES;
 	{
 		const char *wc_setting = port_xbox_getenv("HALO3_XBOX_WC_CACHE");
 		int want_wc = !wc_setting || wc_setting[0] != '0';
@@ -260,10 +284,17 @@ int xr_texture_cache_start(unsigned long bytes)
 		cache.write_combined ? "write-combined" : "cached");
 	if (extra)
 	{
+		cube_space.memory = cache.base + bytes + normals;
+		cube_space.physical = cache.physical + bytes + normals;
+		cube_space.bytes = CUBE_SPACE_BYTES;
+		xr_log("texture cache: %lu KB more after it for the level's cube maps (xr_cubes.c)", CUBE_SPACE_BYTES / 1024);
+	}
+	if (extra && normals)
+	{
 		normal_space.memory = cache.base + bytes;
 		normal_space.physical = cache.physical + bytes;
-		normal_space.bytes = extra;
-		xr_log("texture cache: %lu KB more after it for the objects' normals (xr_mesh.c)", extra / 1024);
+		normal_space.bytes = normals;
+		xr_log("texture cache: %lu KB more after it for the objects' normals (xr_mesh.c)", normals / 1024);
 	}
 	/* (h3_vbcopy.py) its last 512 KB for the vertex copies */
 	if (bytes >= 1536UL * 1024UL)

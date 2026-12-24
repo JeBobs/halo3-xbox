@@ -47,6 +47,8 @@ alone: under an hour and 3 GB). No game data comes with it.
   data. It uses baked lightmaps, simplified shaders, Halo CE-sized textures, particles, water and skies. It renders
   at 640x480 with 480p and 16:9, and has a field-of-view setting.
 - **Sound**: XMA is transcoded offline into sound banks (`.h3s`) that the console streams.
+- **Reflections**: weapons, vehicles and Spartans mirror the level's own cube maps, made small offline (`.h3c`), and
+  have highlights (`HALO3_XBOX_OBJECT_SPECULAR` in `halo3-xbox.txt`: per cent, `0` turns both off).
 - **Network**: System Link, also with the PC port on the same network. A SlopBox Live account screen opens with
   BACK+START. It is off unless `HALO3_LIVE_SERVER` names a server.
 - **Saves**: profiles and settings are kept on the console's hard disk.
@@ -125,6 +127,7 @@ python3 h3x_resources.py $R/010_jungle.map ../../../local/h3x/010_jungle.map --j
   --drop-flocks "--drop=objects\characters\dervish\fp\*" \
   @look/tier_a.args --geometry-strip all --geometry-light-words 0,1 --half-pairs none
 python3 h3x_sound.py $R/010_jungle.map ../../../local/h3x/010_jungle.h3s
+python3 h3x_cubes.py $R/010_jungle.map ../../../local/h3x/010_jungle.h3c   # what objects mirror (may be left out)
 ```
 
 [port/xbox/tools/H3X_RESOURCES.md](port/xbox/tools/H3X_RESOURCES.md) explains the converter and its checkers

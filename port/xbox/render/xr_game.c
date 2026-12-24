@@ -59,6 +59,7 @@ static struct
 	person part's light, its boost by the game's minimum and the shading's darkest and brightest over the six axes
 	(thousandths), for the statistics line */
 	unsigned long object_shaded, object_shaded_fp, fp_seen;
+	unsigned long object_specular, object_mirrors;   /* those with a specular, and with a cube map in it */
 	unsigned long fp_light[3], fp_boost, fp_low, fp_high;
 	unsigned long lit_frame, lit_last;     /* of them, in this frame and in the one before */
 	unsigned long mesh_reported;       /* a bit a reason */
@@ -194,6 +195,62 @@ static float shade_ratio(const float constants[XR_MESH_SHADE_CONSTANTS][4], int 
 
 	return f < SHADE_FLOOR ? SHADE_FLOOR : f > SHADE_CEILING ? SHADE_CEILING : f;
 }
+
+/* The specular of a shaded object. The Xbox 360's shaders add two things to a surface that ours did without: the
+light's own highlight, and the level's cube map where the surface mirrors it, times the material's colours for them
+(render_mesh.cpp's hook works those out: mirror, highlight). Both are light, so they come times the object's light, as
+its colour does; `half` is that product for a white surface, halved because the combiners double it
+(xr_state_combine_specular). The highlight is of the direction most of the object's light comes from, as strong as the
+light on a surface that faces it, and less the less the light has a direction. REFLECTION_GAIN: 4 ^ 0.8, what
+h3x_cubes.py divided the cube maps by. */
+#define REFLECTION_GAIN 3.03143f
+extern unsigned long xbox_map_generation(void);   /* nx_pager.c */
+
+static void object_specular(const struct xr_game_mesh *source, struct xr_mesh *mesh, const float half[3])
+{
+	const float *sh = source->object_sh[1];   /* (green, the most of the luminance) */
+	static unsigned long masks_map;   /* the last map that showed a base map with a mask */
+	float direction[3] = { -sh[3], -sh[1], sh[2] }, length, faced, masked = 1.0f;
+	int channel, view;
+
+	if (!mesh->texture)
+		return;
+	length = xr_sqrtf(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]);
+	mesh->specular_mask = source->sheen_mask != 0;
+	/* (a map converted without its masks, Sierra 117: about the masks' mean instead. In the others a base map without
+	one had a mask that is white all over) */
+	if (mesh->specular_mask && mesh->texture->format != XR_FORMAT_DXT1)
+		masks_map = xbox_map_generation();
+	else if (mesh->specular_mask && masks_map != xbox_map_generation())
+	{
+		mesh->specular_mask = 0;
+		masked = 0.35f;
+	}
+	faced = 0.0f;
+	if (length > 1.0e-6f)
+	{
+		/* (1.732 s0: the most the three can be together, a light from one point) */
+		const float share = length / (1.732f * sh[0]);
+
+		for (channel = 0; channel < 3; channel++)
+			mesh->light_direction[channel] = direction[channel] / length;
+		faced = (share < 1.0f ? share : 1.0f) * xr_sqrtf(shade_ratio((const float (*)[4])mesh->shade_constants, 1,
+			mesh->light_direction[0], mesh->light_direction[1], mesh->light_direction[2]));
+	}
+	mesh->cube = xr_cube_find(source->cube_bsp, source->cube_image);
+	mesh->highlight_power = source->highlight_power;
+	mesh->slant = source->slant;
+	for (channel = 0; channel < 3; channel++)
+	{
+		mesh->highlight[channel] = masked * source->highlight[channel] * half[channel] * faced;
+		for (view = 0; mesh->cube && view < 3; view++)
+			mesh->reflection[view][channel] = masked * source->mirror[view][channel] * half[channel] * REFLECTION_GAIN;
+		if (mesh->highlight[channel] > 0.0f || mesh->reflection[2][channel] > 0.0f)
+			mesh->specular = 1;
+	}
+	game.object_specular += mesh->specular;
+	game.object_mirrors += mesh->specular && mesh->cube;
+}
 /* (h3_terrain.py) */
 static int terrain_mode(void);
 static int terrain_layers_now(void);
@@ -282,13 +339,15 @@ void xr_game_frame_end(void)
 
 			xr_mesh_shade_statistics(&shaded_draws, &normal_builds, &normal_vertices, &refused);
 			xr_log("game: shading: %lu object parts asked (%lu first person), %lu drawn shaded, %lu normal builds (%lu "
-				"vertices), %lu refused", game.object_shaded, game.object_shaded_fp, shaded_draws, normal_builds,
-				normal_vertices, refused);
+				"vertices), %lu refused; %lu with a specular, %lu of them mirror a cube map", game.object_shaded,
+				game.object_shaded_fp, shaded_draws, normal_builds, normal_vertices, refused, game.object_specular,
+				game.object_mirrors);
 			if (game.fp_seen)
 				xr_log("game: shading: a first-person part's light %lu %lu %lu thousandths (the game's minimum x%lu.%03lu), "
 					"its surfaces from %lu to %lu thousandths of it", game.fp_light[0], game.fp_light[1], game.fp_light[2],
 					game.fp_boost / 1000, game.fp_boost % 1000, game.fp_low, game.fp_high);
 			game.object_shaded = game.object_shaded_fp = game.fp_seen = 0;
+			game.object_specular = game.object_mirrors = 0;
 		}
 		game.object_lit = game.object_unlit = 0;
 		game.object_light_sum[0] = game.object_light_sum[1] = game.object_light_sum[2] = 0;
@@ -1806,6 +1865,7 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 		light of its own, or HALO3_XBOX_OBJECT_LIGHT=0): the gain and a light of 0.8, a sunlit surface's, so that
 		it does not stand out dark against the level. */
 		const int own = source->object_light_set && object_light_enabled();
+		float half[3];
 		int channel;
 
 		/* (h3_fpshade) and shaded by the way its surfaces face (above, "shading"): the colour may then go past one,
@@ -1860,9 +1920,12 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 				if (thousandths > game.object_light_high)
 					game.object_light_high = thousandths;
 			}
+			half[channel] = scale * 0.5f * light_gain() * light;
 			value = mesh.color[channel] * light_gain() * light;
 			mesh.color[channel] = value > (mesh.shade ? 2.0f : 1.0f) ? (mesh.shade ? 2.0f : 1.0f) : value;
 		}
+		if (mesh.shade)
+			object_specular(source, &mesh, half);
 		if (own)
 			game.object_lit++;
 		else if (source->object_light_set || mesh.kind != XR_MESH_WORLD)
@@ -1874,7 +1937,7 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 	colour a vertex, one colour for an instance): it is the stage's constant C0 = sheen / (2 * the material's colour),
 	which the combiners add to the texture (times the detail map, or a half) before the colour and the light
 	(xr_mesh.c, sheen_combine); a colour too dark to carry it is raised to sheen / 1.8, the constant then 0.9. */
-	if (mesh.texture && mesh.kind != XR_MESH_SKINNED && !mesh.tint_texture && !source->illum_kind &&
+	if (mesh.texture && (mesh.kind != XR_MESH_SKINNED || mesh.shade) && !mesh.tint_texture && !source->illum_kind &&
 		!source->change_texture_header && (mesh.combine == XR_COMBINE_LIGHTMAP || mesh.combine == XR_COMBINE_MODULATE_2X) &&
 		xr_game_sky_layer_now() < 0.0f)
 	{

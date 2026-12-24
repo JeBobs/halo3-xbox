@@ -12,11 +12,13 @@
 # which the part's colour (c[88]) already holds. The colour is multiplied by
 # the ratio's square root (about the display's gamma).
 #
-# c[65]           x: the largest the ratio may be
+# c[65]           x: the largest the ratio may be; y, z, w: the highlight's colour
 # c[66]           2, -1, 1, the smallest the ratio may be
 # c[67] to c[69]  red, green, blue: the normal's terms
 # c[70] to c[72]  red, green, blue: the (xy, yz, xz) terms
 # c[73] to c[75]  red, green, blue: the (xx, yy, zz, 1) terms
+# c[92]           the eye in the world; w: the highlight's power
+# c[93]           towards the light the highlight is of; w: how steeply the reflection's colour turns at a slant
 # (the others are xr_mesh.vp's)
 SLT R1, v[OPOS], c[80].w;
 MAD R0, R1, c[82], v[OPOS];
@@ -26,6 +28,7 @@ DP4 R2.x, R0, c[89];
 DP4 R2.y, R0, c[90];
 DP4 R2.z, R0, c[91];
 MOV R2.w, R0.w;
+ADD R10.xyz, c[92], -R2;
 DP4 R3.x, R2, c[76];
 DP4 R3.y, R2, c[77];
 DP4 R3.z, R2, c[78];
@@ -71,4 +74,24 @@ RSQ R9.z, R8.z;
 MUL R8.xyz, R8, R9;
 MUL o[COL0].xyz, R8, c[88];
 MOV o[COL0].w, c[88].w;
+# the highlight and the reflection (xr_mesh.vp's draws have neither): the way to the eye turned over at the normal looks
+# up the level's cube map (TEX3); the light in it to the highlight's power is COL1. c[65].yzw: the highlight's colour
+DP3 R10.w, R10, R10;
+RSQ R10.w, R10.w;
+MUL R10.xyz, R10, R10.w;
+DP3 R11.w, R5, R10;
+# (COL1's alpha: how far the reflection's colour is from the one seen face on to the one seen along the surface)
+MOV R4.xz, c[66].z;
+ADD R4.y, c[66].z, -R11.w;
+MOV R4.w, c[93].w;
+LIT R4, R4;
+MOV o[COL1].w, R4.z;
+ADD R11.w, R11.w, R11.w;
+MAD R11.xyz, R5, R11.w, -R10;
+MOV o[TEX3].xyz, R11;
+DP3 R9.x, R5, c[93];
+DP3 R9.y, R11, c[93];
+MOV R9.w, c[92].w;
+LIT R9, R9;
+MUL o[COL1].xyz, R9.z, c[65].yzww;
 END

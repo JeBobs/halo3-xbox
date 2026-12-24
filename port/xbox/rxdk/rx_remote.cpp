@@ -88,6 +88,17 @@ static int send_all(SOCKET s, const void *data, unsigned long bytes)
     return sent == bytes;
 }
 
+/* whether the kernel has 128 KB left: the network takes a picture's packets from it (with 20 KB left the picture
+stopped after 10 KB) */
+static bool packets_have_room(void)
+{
+    MM_STATISTICS memory;
+
+    memset(&memory, 0, sizeof(memory));
+    memory.Length = sizeof(memory);
+    return MmQueryStatistics(&memory) >= 0 && memory.AvailablePages >= 32;
+}
+
 static void send_line(SOCKET s, const char *line)
 {
     send_all(s, line, (unsigned long)strlen(line));
@@ -180,8 +191,11 @@ static void handle_client(SOCKET client)
         {
             unsigned long max_bytes = w * h * 3UL;
             unsigned char *bmp = (unsigned char *)malloc(54UL + max_bytes);
-            if (!bmp)   /* a campaign level leaves some 600 KB: half the size, every second pixel, then */
+            if (!bmp || !packets_have_room())   /* half the size, every second pixel, then */
+            {
+                free(bmp);
                 bmp = (unsigned char *)malloc(54UL + (max_bytes /= 4UL));
+            }
             if (!bmp)
             {
                 send_line(client, "ERR out of memory\r\n");

@@ -1646,6 +1646,12 @@ unsigned long xbox_map_generation(void)
 	return map_generation;
 }
 
+/* that map's path on the disc, without its ".map" (xr_cubes.c finds the file beside it) */
+const char *xbox_map_path(void)
+{
+	return pager_map;
+}
+
 /* a map's load begins, under pager_lock, its frames emptied: every lent page is the reserve's */
 static void lent_frames_off(void)
 {
@@ -1676,6 +1682,7 @@ int xbox_pager_tags_placed(void *tags, unsigned long size, void *free_begin, con
 	unsigned long frame, page, pages;
 
 	map_generation++;
+	snprintf(pager_map, sizeof(pager_map), "%s", path ? path : "a map");
 	/* MAP CHANGE ROOM: the C heap gives back what the last map left unused */
 	nx_heap_room(path ? path : "a map");
 	if (!pool_extra)
@@ -1721,7 +1728,6 @@ int xbox_pager_tags_placed(void *tags, unsigned long size, void *free_begin, con
 	lent_frames_off();
 	/* the last map's tag pages that were out: the swap file's copies are stale from here */
 	memset(page_valid + PAGER_BLOCK_PAGES / 8, 0, sizeof(page_valid) - PAGER_BLOCK_PAGES / 8);
-	snprintf(pager_map, sizeof(pager_map), "%s", path ? path : "a map");
 	tags_begin = (unsigned long)tags;
 	tags_bytes = XBOX_WINDOW_END - tags_begin;
 	pager_room_kept = room_from((unsigned long)free_begin);

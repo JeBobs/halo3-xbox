@@ -204,6 +204,11 @@ struct xr_game_mesh
 	const void *detail2_texture_header;
 	float detail2_transform[4];
 	long detail2_address_mode;
+	/* a common shader's specular on an object, in the display's terms for a white light of one (0: none; times the base
+	map's alpha with sheen_mask): what mirrors the level's cube map (seen face on, along the surface, and one for both; the
+	second by one minus the cosine to the power slant), the highlight and its power (of the cosine to the reflected eye); and which cube map: the BSP and the image in its cube map tag (NONE: none) */
+	float mirror[3][3], slant, highlight[3], highlight_power;
+	long cube_bsp, cube_image;
 };
 
 void xr_game_draw_mesh(const struct xr_game_mesh *mesh);

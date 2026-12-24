@@ -122,7 +122,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Build, upload and start halo3-xbox through the Sunder launcher")
     ap.add_argument("--no-build", action="store_true", help="upload what is already built")
     ap.add_argument("--no-launch", action="store_true", help="leave the console in the launcher")
-    ap.add_argument("--map", type=Path, action="append", default=[], help="a converted map to put in maps/ as well")
+    ap.add_argument("--map", type=Path, action="append", default=[], help="a converted map, or its .h3s or .h3c, to put in maps/ as well")
     ap.add_argument("--env", type=Path, default=REPO / "xbox_deploy.env")
     ap.add_argument("--timeout", type=float, default=90, help="seconds to wait for the launcher and the game")
     args = ap.parse_args()

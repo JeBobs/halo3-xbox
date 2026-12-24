@@ -160,6 +160,9 @@ struct xr_game_mesh
     const void *detail2_texture_header;
     float detail2_transform[4];
     long detail2_address_mode;
+    // an object's specular (xr_game.h)
+    float mirror[3][3], slant, highlight[3], highlight_power;
+    long cube_bsp, cube_image;
 };
 extern "C" unsigned char g_render_first_person_active;   // render_player_view.cpp
 extern "C" void xr_game_set_window(long x0, long y0, long x1, long y1, long screen_width, long screen_height);
@@ -1282,17 +1285,23 @@ enum
     k_port_xbox_name_albedo_specular_tint_blend,
     k_port_xbox_name_env_tint_color,
     k_port_xbox_name_base_map,
+    k_port_xbox_name_fresnel_color,
+    k_port_xbox_name_albedo_blend,
+    k_port_xbox_name_roughness,
+    k_port_xbox_name_normal_specular_power,
+    k_port_xbox_name_fresnel_steepness,
     k_port_xbox_name_count
 };
 static const char *const port_xbox_name_strings[k_port_xbox_name_count] =
 {
     "albedo_color", "detail_map", "detail_map2", "diffuse_coefficient", "specular_coefficient",
     "area_specular_contribution", "analytical_specular_contribution", "environment_map_specular_contribution",
-    "normal_specular_tint", "glancing_specular_tint", "albedo_specular_tint_blend", "env_tint_color", "base_map"
+    "normal_specular_tint", "glancing_specular_tint", "albedo_specular_tint_blend", "env_tint_color", "base_map",
+    "fresnel_color", "albedo_blend", "roughness", "normal_specular_power", "fresnel_curve_steepness"
 };
 static long port_xbox_name_ids[k_port_xbox_name_count] =
 {
-    NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE
+    NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE
 };
 #define PORT_XBOX_ENGINE_STRINGS 1882
 #define PORT_XBOX_NAME_CHUNK 0x4000
@@ -1465,7 +1474,16 @@ struct s_port_xbox_material_look
     long detail2;               // (build 87) two_detail's second detail map's entry (NONE: none)
     float sheen[3];
     long sheen_mask;
+    float mirror[3][3], slant, highlight[3], highlight_power;   // an object's specular (xr_game.h)
 };
+
+// What light (linear, times the light on the surface) adds to a surface of the given albedo: the frame holds the
+// display's terms, where two lights' sum is less than the sum of the two (and the Wraith's hull, whose albedo is black,
+// is nothing but the light added to it).
+static float port_xbox_added_light(float value, float albedo)
+{
+    return value > 0.0f ? port_xbox_gamma(albedo + value) - port_xbox_gamma(albedo) : 0.0f;
+}
 
 // (build 87) a material texture's bitmap's curve (bitmap_data: 1 xRGB, 3 linear, 0 unknown); -1 without a bitmap
 static long port_xbox_texture_curve(const s_render_method_postprocess_definition *postprocess, long texture_index)
@@ -1503,7 +1521,7 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
     const s_render_method_postprocess_definition *postprocess, long tag_index)
 {
     static long settings = -1;
-    static float sheen_scale = 0.36f;
+    static float sheen_scale = 0.36f, object_scale = 1.0f;
     static long log_left = 0;
     if (settings < 0)
     {
@@ -1512,6 +1530,10 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
         text = port_xbox_getenv("HALO3_XBOX_SHEEN");
         if (text && text[0] >= '0' && text[0] <= '9')
             sheen_scale = (float)atol(text) / 100.0f;
+        // (the specular of the shaded objects, in hundredths of what the material's constants give)
+        text = port_xbox_getenv("HALO3_XBOX_OBJECT_SPECULAR");
+        if (text && text[0] >= '0' && text[0] <= '9')
+            object_scale = (float)atol(text) / 100.0f;
         text = port_xbox_getenv("HALO3_XBOX_MATERIAL_LOG");
         log_left = text ? atol(text) : 0;
         xr_log("materials: colours %s, detail maps %s, specular %s (sheen %ld hundredths)", settings & 1 ? "on" : "off",
@@ -1548,6 +1570,9 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
         { k_port_xbox_name_analytical_specular, 0 }, { k_port_xbox_name_environment_specular, 0 },
         { k_port_xbox_name_normal_specular_tint, 0 }, { k_port_xbox_name_glancing_specular_tint, 0 },
         { k_port_xbox_name_albedo_specular_tint_blend, 0 }, { k_port_xbox_name_env_tint_color, 0 },
+        { k_port_xbox_name_fresnel_color, 0 }, { k_port_xbox_name_albedo_blend, 0 },
+        { k_port_xbox_name_roughness, 0 }, { k_port_xbox_name_normal_specular_power, 0 },
+        { k_port_xbox_name_fresnel_steepness, 0 },
     };
     for (long index = 0; index < (long)(sizeof(found) / sizeof(found[0])); index++)
     {
@@ -1598,6 +1623,36 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
             look->sheen[channel] = sheen_scale * port_xbox_gamma(value);
         }
         look->sheen_mask = specular_mask == 1 ? 1 : 0;
+        // An object's: cook_torrance's (model 1) colour is its fresnel_color, so much of it the albedo's (the map's own is
+        // not known here: a dark metal's, 0.2), its highlight as wide as its roughness; two_lobe_phong's (2) goes from the
+        // colour it has where the surface faces the eye to the one along it, by its fresnel_curve_steepness (0.1 on the
+        // Banshee: teal only face on, purple everywhere else). The highlight, and what has one colour for all, take them
+        // as at a slant of 0.4. The highlight is (power + 1) / 2 of the light, what the lobe holds.
+        const real_vector4d *fresnel = found[10].value, *albedo_blend = found[11].value;
+        const float rough = found[12].value ? found[12].value->i : 0.3f;
+        float power = model == 1 ? 0.5f / (rough * rough + 0.005f) : found[13].value ? found[13].value->i : 10.0f;
+        power = power < 1.0f ? 1.0f : power > 60.0f ? 60.0f : power;
+        const float share = model == 1 ? (albedo_blend ? albedo_blend->i : 0.0f) : mix;
+        look->highlight_power = power;
+        look->slant = model == 2 && found[14].value && found[14].value->i > 0.01f ? found[14].value->i : 0.01f;
+        const float between = model == 2 && glancing_tint ? powf(0.4f, look->slant) : 0.0f;
+        for (long channel = 0; channel < 3; channel++)
+        {
+            const float color = albedo_color && albedo_color->n[channel] < 1.0f ? albedo_color->n[channel] : 1.0f;
+            const float own = 0.2f * color, albedo = 0.1332f * (color > 0.0f ? color : 0.0f);   // (0.4 on the display)
+            const float base = model == 1 ? (fresnel ? fresnel->n[channel] : 0.5f) : normal_tint ? normal_tint->n[channel] : 1.0f;
+            const float along = model == 2 && glancing_tint ? glancing_tint->n[channel] : base;
+            const float seen[3] = { base, along, base + (along - base) * between };
+            float tint = 0.0f;
+            for (long view = 0; view < 3; view++)
+            {
+                tint = coefficient * (seen[view] + (own - seen[view]) * share);
+                look->mirror[view][channel] = object_scale * port_xbox_added_light(tint * ((area ? area->i : 0.0f) +
+                    (tag->get_selected_option(5) ? mirror * (env_tint ? env_tint->n[channel] : 1.0f) : 0.0f)), albedo);
+            }
+            look->highlight[channel] = object_scale * port_xbox_added_light(tint * (analytical ? analytical->i : 0.0f) *
+                (power + 1.0f) * 0.5f, albedo);
+        }
     }
     if (log_left > 0)
     {
@@ -1607,6 +1662,10 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
             look->gamma ? "to the display's terms" : "as it is", (long)(look->diffuse * 1000.0f), look->detail, look->detail2,
             (long)(look->sheen[0] * 1000.0f), (long)(look->sheen[1] * 1000.0f), (long)(look->sheen[2] * 1000.0f),
             look->sheen_mask ? " times the base map's alpha" : "");
+        xr_log("material %08lx: on an object: mirrors %ld %ld %ld/1000, highlight %ld %ld %ld/1000, power %ld/10", tag_index,
+            (long)(look->mirror[2][0] * 1000.0f), (long)(look->mirror[2][1] * 1000.0f), (long)(look->mirror[2][2] * 1000.0f),
+            (long)(look->highlight[0] * 1000.0f), (long)(look->highlight[1] * 1000.0f), (long)(look->highlight[2] * 1000.0f),
+            (long)(look->highlight_power * 10.0f));
     }
     return look;
 }
@@ -1809,6 +1868,10 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
         draw.sheen[1] = look->sheen[1];
         draw.sheen[2] = look->sheen[2];
         draw.sheen_mask = look->sheen_mask;
+        memcpy(draw.mirror, look->mirror, sizeof(draw.mirror));
+        memcpy(draw.highlight, look->highlight, sizeof(draw.highlight));
+        draw.highlight_power = look->highlight_power;
+        draw.slant = look->slant;
     }
 
     // the common shaders' change colours and glows
@@ -1918,6 +1981,11 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
         draw.object_light_set = port_xbox_object_light(draw.object_light, draw.object_sh, &draw.object_light_boost,
             g_render_first_person_active != 0) ? 1 : 0;
         draw.object_shade = draw.object_light_set;
+        // (the game fades from the cube map it last had to the one here: the nearer of the two)
+        const c_dynamic_cubemap_sample *cubemap = &((const render_lighting *)port_xbox_object_lighting)->cubemap;
+        const c_dynamic_cubemap_sample::s_sample *sample = cubemap->m_blend_factor < 0.5f ? &cubemap->m_last : &cubemap->m_current;
+        draw.cube_bsp = sample->cluster_reference.bsp_index;
+        draw.cube_image = sample->next_cubemap_index;
     }
     draw.first_person = g_render_first_person_active ? 1 : 0;
     // (mpvis: h3_albedo.py) a common shader baked the tint way, on a surface without the lightmap: its colour map

@@ -53,6 +53,9 @@ DP3 R6.y, R10, c[A0.x - 63];
 DP3 R6.z, R10, c[A0.x - 62];
 MAD R11.xyz, R6, R5.w, R11;
 MOV R2.w, R0.w;
+# the way to the eye (c[89], its w the highlight's power; c[90] is towards the light: a rigid mesh's node rows, which
+# this program has no use for)
+ADD R10.xyz, c[89], -R2;
 DP4 R3.x, R2, c[76];
 DP4 R3.y, R2, c[77];
 DP4 R3.z, R2, c[78];
@@ -94,4 +97,24 @@ RSQ R9.z, R8.z;
 MUL R8.xyz, R8, R9;
 MUL o[COL0].xyz, R8, c[88];
 MOV o[COL0].w, c[88].w;
+# the highlight and the reflection (xr_mesh.vp's draws have neither): the way to the eye turned over at the normal looks
+# up the level's cube map (TEX3); the light in it to the highlight's power is COL1. c[65].yzw: the highlight's colour
+DP3 R10.w, R10, R10;
+RSQ R10.w, R10.w;
+MUL R10.xyz, R10, R10.w;
+DP3 R11.w, R5, R10;
+# (COL1's alpha: how far the reflection's colour is from the one seen face on to the one seen along the surface)
+MOV R4.xz, c[66].z;
+ADD R4.y, c[66].z, -R11.w;
+MOV R4.w, c[90].w;
+LIT R4, R4;
+MOV o[COL1].w, R4.z;
+ADD R11.w, R11.w, R11.w;
+MAD R11.xyz, R5, R11.w, -R10;
+MOV o[TEX3].xyz, R11;
+DP3 R9.x, R5, c[90];
+DP3 R9.y, R11, c[90];
+MOV R9.w, c[89].w;
+LIT R9, R9;
+MUL o[COL1].xyz, R9.z, c[65].yzww;
 END

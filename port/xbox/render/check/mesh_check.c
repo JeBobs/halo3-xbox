@@ -175,6 +175,15 @@ static const unsigned long words_skinned[] =
 #include "programs/xr_mesh_skinned.inl"
 };
 
+static const unsigned long words_mesh_shaded[] =
+{
+#include "programs/xr_mesh_shaded.inl"
+};
+static const unsigned long words_skinned_shaded[] =
+{
+#include "programs/xr_mesh_skinned_shaded.inl"
+};
+
 static unsigned long field(const unsigned long *w, int token, int start, int length)
 {
 	return (w[token] >> start) & ((1UL << length) - 1);
@@ -302,6 +311,11 @@ static void run_program(const unsigned long *w, unsigned long vertex, float out[
 		}
 		case 4: ilu_out[0] = ilu_out[1] = ilu_out[2] = ilu_out[3] = (float)(1.0 / sqrt(fabs((double)in[2][0]))); break; /* RSQ */
 		case 5: ilu_out[2] = (float)pow(2.0, (double)in[2][0]); break;                                      /* EXP (z alone) */
+		case 7:                                                                                            /* LIT */
+			ilu_out[0] = ilu_out[3] = 1.0f;
+			ilu_out[1] = in[2][0] > 0.0f ? in[2][0] : 0.0f;
+			ilu_out[2] = in[2][0] > 0.0f ? (float)pow(in[2][1] > 0.0f ? (double)in[2][1] : 0.0, (double)in[2][3]) : 0.0f;
+			break;
 		default:
 			if (run_errors++ < 5)
 				printf("  ERROR: ILU operation %lu not interpreted\n", ilu);
@@ -423,6 +437,8 @@ void xr_state_fog(int mode, unsigned long constant) { (void)mode; (void)constant
 void xr_state_terrain_gain(int gain) { (void)gain; }
 void xr_state_overlay_program(const unsigned long *code, unsigned long count) { (void)code; (void)count; }
 void xr_state_combine_change_colors(int count, const float colors[4][3]) { (void)count; (void)colors; }
+void xr_state_combine_specular(int combine, int detail, int masked, const unsigned long reflection[3], int count,
+	const float colors[4][3]) { (void)combine; (void)detail; (void)masked; (void)reflection; (void)count; (void)colors; }
 void xr_state_combine_terrain(int pass, unsigned long factors[2][8]) { (void)pass; (void)factors; }
 void xr_state_combiner_factors(unsigned long factor0, unsigned long factor1) { (void)factor0; (void)factor1; }
 void xr_state_combiners(unsigned long id, unsigned long count, const unsigned long (*stages)[4], unsigned long final0,
@@ -671,6 +687,103 @@ int check_mesh_draw(const struct xr_mesh *mesh)
 
 void xr_draw_test_screen(void);
 
+/* ---------- a shaded object's specular: the reflected direction (o[TEX3]), the highlight and the slant's weight (o[COL1])
+of both shaded programs, against the same worked out here, for a camera whose place xr_view_eye has to find */
+
+static int specular_failures;
+
+static void check_specular(void)
+{
+	/* a camera at (3, -2, 5) that looks along (0.6, 0.8, 0), z up: x to the right, y up, w forward (z is not used) */
+	static const float view[16] = { 0.8f, -0.6f, 0, -3.6f, 0, 0, 1.5f, -7.5f, 0, 0, 0, 1, 0.6f, 0.8f, 0, -0.2f };
+	static const float node[3][4] = { { 0, -1, 0, 7 }, { 1, 0, 0, 1 }, { 0, 0, 1, 4 } };   /* a quarter turn, and moved */
+	static const float eye[3] = { 3, -2, 5 }, light[3] = { -0.6f, 0, 0.8f }, color[3] = { 0.9f, 0.5f, 0.25f };
+	static const float skinning[4] = { 765.0f, -31.5f, 1.0f, 0.0f };
+	static const float normals[6][3] = { { 0, 0, 1 }, { 0.6f, 0, 0.8f }, { -0.48f, 0.6f, 0.64f }, { 0, -0.8f, 0.6f },
+		{ 0, 0.8f, 0.6f }, { -0.6f, 0, -0.8f } };
+	/* a position, a normal as 0 to 1, a skinned vertex's weights and nodes: the first node alone */
+	float *vertex = (float *)(arena + sizeof(arena) - 64), found[3], out[16][4];
+	const unsigned long at = PHYSICAL_BASE + sizeof(arena) - 64;
+	int which, k, turn, lit_ones = 0;
+
+	if (!xr_view_eye(view, found) || fabs(found[0] - eye[0]) + fabs(found[1] - eye[1]) + fabs(found[2] - eye[2]) > 1e-4)
+	{
+		printf("specular: the eye at %.3f %.3f %.3f\n", found[0], found[1], found[2]);
+		specular_failures++;
+	}
+	for (which = 0; which < 2; which++)
+	{
+		float (*const constant)[4] = table + XR_CONSTANT_BASE;
+		float (*const eye_light)[4] = constant + (which ? XR_MESH_CONSTANT_NODE : XR_MESH_CONSTANT_SKINNING);
+
+		for (turn = 0; turn < 6; turn++)
+		{
+			double normal[3], way[3], length = 0, facing = 0, toward = 0, lit = 0, error = 0, wanted;
+
+			memset(table, 0, sizeof(table));
+			memset(formats, 0, sizeof(formats));
+			memset(vertex, 0, 64);
+			formats[XR_SLOT_POSITION] = formats[XR_SLOT_TEXCOORD2] = 2 | 3 << 4;
+			formats[XR_SLOT_WEIGHT] = formats[XR_SLOT_NORMAL] = 2 | 4 << 4;
+			offsets[XR_SLOT_POSITION] = at;
+			offsets[XR_SLOT_TEXCOORD2] = at + 12;
+			offsets[XR_SLOT_WEIGHT] = at + 24;
+			offsets[XR_SLOT_NORMAL] = at + 40;
+			vertex[6] = 1.0f;
+			memcpy(constant[XR_MESH_CONSTANT_VIEW_PROJECTION], view, sizeof(view));
+			memcpy(which ? table[0] : constant[XR_MESH_CONSTANT_NODE], node, sizeof(node));
+			if (which)
+				memcpy(constant[XR_MESH_CONSTANT_SKINNING], skinning, sizeof(skinning));
+			constant[XR_MESH_CONSTANT_POSITION_OFFSET][3] = 1.0f;
+			constant[XR_MESH_CONSTANT_SHADE][0] = 3.0f;
+			constant[XR_MESH_CONSTANT_SHADE + 1][0] = 2.0f;
+			constant[XR_MESH_CONSTANT_SHADE + 1][1] = -1.0f;
+			constant[XR_MESH_CONSTANT_SHADE + 1][2] = 1.0f;
+			constant[XR_MESH_CONSTANT_SHADE + 1][3] = 0.15f;
+			eye_light[0][3] = 6.0f;
+			eye_light[1][3] = 0.2f;
+			for (k = 0; k < 3; k++)
+			{
+				vertex[k] = (float)(turn * (k + 1)) * 0.25f - 1.0f;
+				vertex[3 + k] = normals[turn][k] * 0.5f + 0.5f;
+				constant[XR_MESH_CONSTANT_POSITION_SCALE][k] = 1.0f;
+				constant[XR_MESH_CONSTANT_SHADE][1 + k] = color[k];
+				eye_light[0][k] = eye[k];
+				eye_light[1][k] = light[k];
+			}
+			run_program(which ? words_skinned_shaded : words_mesh_shaded, 0, out);
+			for (k = 0; k < 3; k++)
+			{
+				normal[k] = node[k][0] * normals[turn][0] + node[k][1] * normals[turn][1] + node[k][2] * normals[turn][2];
+				way[k] = eye[k] - (node[k][0] * vertex[0] + node[k][1] * vertex[1] + node[k][2] * vertex[2] + node[k][3]);
+				length += way[k] * way[k];
+				lit += normal[k] * light[k];
+			}
+			for (k = 0; k < 3; k++)
+				facing += normal[k] * way[k] / sqrt(length);
+			for (k = 0; k < 3; k++)
+			{
+				way[k] = 2.0 * facing * normal[k] - way[k] / sqrt(length);
+				toward += way[k] * light[k];
+				error = worst(error, fabs(out[12][k] - way[k]));
+			}
+			error = worst(error, fabs(out[4][3] - pow(facing < 1.0 ? 1.0 - facing : 0.0, 0.2)));
+			wanted = lit > 0 && toward > 0 ? pow(toward, 6.0) : 0.0;
+			lit_ones += wanted > 0.05;
+			for (k = 0; k < 3; k++)
+				error = worst(error, fabs(out[4][k] - wanted * color[k]));
+			if (error > 0.002)
+			{
+				printf("specular: %s, normal %d: off by %.4f\n", which ? "skinned" : "rigid", turn, error);
+				specular_failures++;
+			}
+		}
+	}
+	printf("specular: 12 vertices, %d of them with a highlight\n", lit_ones);
+	if (!lit_ones || lit_ones == 12)
+		specular_failures++;
+}
+
 int main(void)
 {
 	static const unsigned long frames[] = { 0, 37, 200, 333, 479 };
@@ -687,6 +800,8 @@ int main(void)
 	}
 	depth_reversed = 0;
 	check_fog();
-	printf("%d cubes and %d fogs failed, %d interpreter errors\n", failures, fog_failures, run_errors);
-	return failures || fog_failures || run_errors ? 1 : 0;
+	check_specular();
+	printf("%d cubes, %d fogs and %d speculars failed, %d interpreter errors\n", failures, fog_failures, specular_failures,
+		run_errors);
+	return failures || fog_failures || specular_failures || run_errors ? 1 : 0;
 }

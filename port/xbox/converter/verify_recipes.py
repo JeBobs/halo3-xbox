@@ -97,7 +97,8 @@ def main():
         bank_seconds = time.time() - start
         if m not in recipes.SHARED_MAPS:
             engine._remove(os.path.join(c.retail_dir, f"{m}.map"))
-        for kind, path in (("map", os.path.join(c.maps_dir, f"{m}.map")), ("bank", os.path.join(c.banks_dir, f"{m}.h3s"))):
+        for kind, path in (("map", os.path.join(c.maps_dir, f"{m}.map")), ("bank", os.path.join(c.banks_dir, f"{m}.h3s")),
+                           ("cubes", os.path.join(c.banks_dir, f"{m}.h3c"))):
             with open(path, "rb") as f:
                 ours = f.read()
             ref, where = reference(os.path.basename(path))
@@ -107,7 +108,7 @@ def main():
                 a = digest_of(ours, retail_header) if kind == "map" else hashlib.sha1(ours).hexdigest()
                 b = digest_of(ref, retail_header) if kind == "map" else hashlib.sha1(ref).hexdigest()
                 verdict = "same" if a == b else f"DIFFERS (ours {len(ours)}, reference {len(ref)} bytes)"
-            seconds = map_seconds if kind == "map" else bank_seconds
+            seconds = map_seconds if kind == "map" else bank_seconds   # (the cubes are made with the bank)
             say(f"{m} {kind}: {verdict}; {len(ours)} bytes; {seconds:.0f} s; ref {where}")
             if not options.keep and verdict == "same":
                 os.remove(path)
