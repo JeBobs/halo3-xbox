@@ -458,6 +458,7 @@ int xr_texture_cache_vertex_space(unsigned char **memory, unsigned long *physica
 /* ---------- the fog (xr_fog.c, the real one), worked out by the program at a vertex and by the processor's model */
 
 float xr_game_level_fog_light(int channel) { (void)channel; return 1.0f; }
+int xr_game_level_fog_toward_sun(void) { return 0; }
 char *port_xbox_getenv(const char *name) { (void)name; return NULL; }
 void xr_game_atmosphere(const float *values, int valid, const float *eye, const float *forward, float exposure);
 

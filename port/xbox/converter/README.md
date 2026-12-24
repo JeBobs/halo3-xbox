@@ -119,9 +119,9 @@ the 128 MB ones (but the main menu) do too.
 ## Building the packages
 
 The converter runs from this folder as it is: `python3 converter_main.py`. The packages add the console
-programs (`port/xbox/programs/<128mb|128mb-933mhz|128mb-1.1ghz|128mb-1.4ghz|64mb>/default.xbe`: since 1.7.0
-build 94's, the same game as build 93 with faster code; since 1.5.0 the programs read the packed animations, older
-ones cannot) and the three
+programs (`port/xbox/programs/<128mb|128mb-933mhz|128mb-1.1ghz|128mb-1.4ghz|64mb>/default.xbe`: since 1.7.2
+build 97's; since 1.5.0 the programs read the packed animations, older ones cannot; Sandtrap's map of 1.7.2 and the
+programs of 1.7.2 go together) and the three
 libraries (`port/xbox/lib`: `h3x_sound_dsp` from [h3x_sound_dsp.c](../tools/h3x_sound_dsp.c) with
 `port/sdk/audio/xma_decoder.c`, `h3x_deflate` from [h3x_deflate.c](../tools/h3x_deflate.c) with the zlib
 sources, and `h3x_texels` from [h3x_texels.c](../tools/h3x_texels.c) with [stb](../tools/stb)'s headers, built with

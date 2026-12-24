@@ -103,6 +103,15 @@ _LIGHT = ["--linear-colours=display", "--lightmap-exposure=camera", "--lightmap-
 # (Epitaph's holograms and glass make the light the Xbox 360 measured far brighter than its lightmap says)
 _LIGHT_OWN = {"salvation": ["--lightmap-exposure=percentile"]}
 
+# Sandtrap (upstream's build 96): the Elephants' panels and hulls, whose diffuse coefficient the console's materials lose
+# (h3x_tint.py), and the sand's grain on all of the ground (half of it had none)
+_SHRINE = "objects\\levels\\multi\\shrine\\shaders\\"
+_SANDTRAP = {
+    128: ["--terrain-grain-detail=shrine_ground", f"--material-tint={_SHRINE}beh_panels*=0.544,0.504,0.447",
+          f"--material-tint={_SHRINE}beh_*=0.73,0.73,0.73"],
+    64: ["--terrain-grain-detail=shrine_ground", f"--material-tint={_SHRINE}beh_*=0.544,0.504,0.447"],
+}
+
 _MB64_OWN = {"chill", "construct", "cyberdyne", "deadlock", "guardian", "isolation", "riverworld", "salvation",
              "shrine", "snowbound", "zanzibar"}
 
@@ -129,6 +138,7 @@ def map_options(console, name):
     raises = [f"@look/raises/{name}.{console}.args"] if name in _RAISES.get(console, ()) else []
     # (Sunder's "Bicubic Sharper" at its own strength, tools64/h3x_sharper.py)
     light = _LIGHT + _LIGHT_OWN.get(name, []) if name != "mainmenu" else []
+    light += _SANDTRAP[console] if name == "shrine" else []
     return raises + _recipe(console, name) + light + (["--sharper=0.5"] if console == 64 else [])
 
 

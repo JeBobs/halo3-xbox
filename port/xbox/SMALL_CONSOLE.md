@@ -1245,6 +1245,9 @@ DOES NOT FIT" there, and fit on the console.
 - Measured on the console, the original's pictures in brackets: The Covenant's grass (84 86 63) (69-111 75-117 58-83);
   Isolation's (88 93 68) (75-102 75-109 52-68); Sandtrap's sunlit sand (191 165 125) (185 165 125); High Ground's haze
   (151 165 181) (155 168 184).
+- **Sandtrap** alone has more (upstream's builds 96 and 97): the Elephants' colour (`--material-tint`), the sand's grain on all
+  of the ground, and a haze that is brightest toward the sun. The original's is on every level (the port's cosine has the
+  wrong sign: `toward_sun`, `xr_game.c`); the others wait for a look at them on the console.
 - `python h3x_animpack.py --jobs N` packs a map's animations on N processors (The Covenant: 95 s instead of 509).
 
 **The detail settings of split screen** (the `perf` tag, four profiles, for one to four players) are in use: the port always

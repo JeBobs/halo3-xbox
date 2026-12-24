@@ -346,7 +346,8 @@ def sharper_levels(d3d_format, full_width, full_height, source_levels, read, wid
                 strength, d3d_format))]
 
 
-def build(d3d_format, full_width, full_height, drop, source_levels, read, dxt1=None, display=False, sharper=0.0):
+def build(d3d_format, full_width, full_height, drop, source_levels, read, dxt1=None, display=False, sharper=0.0,
+          fade=False):
     """The texture in the console's layout. full_width, full_height: the retail texture's; its level `drop` is the
     new level 0; source_levels: how many levels the retail texture has; read(level) -> that retail level's blocks in
     row order, as stored. sharper: sharper_levels(). Returns (bytes, format name, level count, the new format word)."""
@@ -395,6 +396,8 @@ def build(d3d_format, full_width, full_height, drop, source_levels, read, dxt1=N
             if display:
                 data = h3x_display.colour_blocks(data, name)
         out.append((lw, lh, data))
+    if fade:    # (build 96) --fade-mips
+        out = h3x_display.fade_levels(name, out)
     # (look64) --dxt1: DXT5 or DXT3 made DXT1 where the alpha is not wanted (settle_dxt1)
     name, out, word = settle_dxt1(name, out, dxt1, format_word(name, constants))
     return b"".join(lay_out_level(name, lw, lh, data, linear) for lw, lh, data in out), name, count, word

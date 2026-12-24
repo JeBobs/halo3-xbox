@@ -21,7 +21,8 @@ Xbox 360's shaders used, as the game's own processor copy of it works it out
   the scattered light           L = sun / (beta_m + beta_p) * (prefix_m *
                                 (1 + cos^2) + prefix_p * (1 - g^2) *
                                 (1 + g - 2 g cos)^-1.5) * (1 - T)
-  cos                           -(the sun light's direction . the view's)
+  cos                           -(the sun light's direction . the view's); the light's own way, not
+                                the way to the sun: see toward_sun in xr_game.c (build 96)
 
 and the eye sees the surface times T plus L. The port draws in the display's
 gamma (the lightmaps are baked to texel = (k / 4 * light)^(1 / 2.2):
@@ -245,6 +246,11 @@ void xr_game_atmosphere(const float *values, int valid, const float *eye, const 
 		fog.sun[1] = 0.0f;
 		fog.sun[2] = -1.0f;
 	}
+	/* (build 96) fog.sun is the way the light goes in every cosine here; the tag's vector points at the sun, so a
+	level that asks for the original's haze (brightest toward the sun) has it turned round: xr_game.c's table */
+	if (xr_game_level_fog_toward_sun())
+		for (channel = 0; channel < 3; channel++)
+			fog.sun[channel] = -fog.sun[channel];
 	fog.bias = values[6];
 	fog.thickness = values[7] > 0.1f ? values[7] : 0.1f;
 	fog.g = values[20] < 0.0f ? 0.0f : values[20] > 0.95f ? 0.95f : values[20];

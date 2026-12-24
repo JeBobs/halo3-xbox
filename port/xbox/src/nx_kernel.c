@@ -1571,8 +1571,86 @@ static unsigned long free_bytes_now(void)
 	return statistics.AvailablePages * 4096UL;
 }
 
+/* The most single pages at the window's start: what the game takes before the page cache, less a margin (the
+emulator's log, every map; the game's fixed sizes do not change on a 128 MB console). Without the large paging that is
+26,496 KB. With it 8.7 MB of those blocks are out of the pool (nx_pager.c: the runtime state, the network's heap and
+shared world, the interface pool) and 19,584 KB are left: with 26,240 KB of single pages the page cache then began with
+6.6 MB the GPU cannot read in place, and a map whose graphics pages needed that room had its largest page there, the
+level's own vertices: Valhalla without its ground and cliffs on a real console (build 97; HALO3_XBOX_POOL_TEST=1,26240
+shows it on the emulator), and Sierra 117 stopping at its zone set 11. */
+#define POOL_SINGLE_FRONT (26240UL * 1024UL)
+#define POOL_SINGLE_FRONT_PAGED (18432UL * 1024UL)
+
+static unsigned long pool_single_front(void)
+{
+	return pool_large_extra ? POOL_SINGLE_FRONT_PAGED : POOL_SINGLE_FRONT;
+}
+/* the end of the pool's first single pages in the window (0: none), and where its last ones begin (the window's end:
+none): the renderer checks a range in either page by page */
+static unsigned long pool_single_pages_end, pool_single_pages_back = XBOX_WINDOW_END;
+
+/* (build 97, a test) HALO3_XBOX_POOL_TEST=<layout>[,<front KB>]: the emulator's pool, which is one or two runs of
+physical memory, laid out as reserve_pool_gathered lays it out on a real console whose kernel manages 128 MB: 47,104 KB
+the GPU reads in place and 38,848 KB of single pages, no two of them neighbours (the start-up line of a tester's
+Cerbios console). What only such a console showed before (ground, weapons and trees missing where their vertices lay in
+single pages or across a join) then shows on the rig. Layout 1: the GPU's memory in one piece; 2: in five. The front:
+the single pages at the window's start, pool_single_front unless given. */
+#define POOL_TEST_RUN (47104UL * 1024UL)
+#define POOL_TEST_SINGLES (38848UL * 1024UL)
+
+static unsigned long pool_test_front;
+
+static int pool_test_layout(void)
+{
+	const char *setting = port_xbox_getenv("HALO3_XBOX_POOL_TEST"), *comma;
+
+	if (!setting || setting[0] < '1' || setting[0] > '2')
+		return 0;
+	comma = strchr(setting, ',');
+	pool_test_front = comma ? strtoul(comma + 1, NULL, 10) * 1024UL : pool_single_front();
+	if (pool_test_front > POOL_TEST_SINGLES)
+		pool_test_front = POOL_TEST_SINGLES;
+	return setting[0] - '0';
+}
+
+/* the physical page behind the test pool's byte offset; low: the kernel's own block */
+static unsigned long pool_test_page(int layout, unsigned long offset, unsigned long low_physical)
+{
+	/* (five pieces: 6, 9, 11, 4 and 16 MB of the block, in this order in the window: the largest last) */
+	static const unsigned char order[5] = { 3, 1, 4, 0, 2 }, megabytes[5] = { 4, 9, 16, 6, 11 };
+	unsigned long upper = UPPER_MEMORY_TAKEN - POOL_TEST_RUN;
+	unsigned long single;
+
+	if (offset >= pool_test_front && offset < pool_test_front + POOL_TEST_RUN)
+	{
+		unsigned long at = offset - pool_test_front, begin;
+		int piece, before;
+
+		if (layout == 2)
+			for (piece = 0; piece < 5; piece++)
+			{
+				const unsigned long size = (unsigned long)megabytes[order[piece]] << 20;
+
+				if (at < size)
+				{
+					for (begin = 0, before = 0; before < order[piece]; before++)
+						begin += (unsigned long)megabytes[before] << 20;
+					return UPPER_MEMORY_BEGIN + begin + at;
+				}
+				at -= size;
+			}
+		return UPPER_MEMORY_BEGIN + at;
+	}
+	single = offset < pool_test_front ? offset : offset - POOL_TEST_RUN;
+	/* (from the top down: a page's neighbour in the window is the page before it in memory) */
+	if (single < upper)
+		return UPPER_MEMORY_BEGIN + UPPER_MEMORY_TAKEN - 0x1000UL - single;
+	return low_physical + POOL_TEST_SINGLES - upper - 0x1000UL - (single - upper);
+}
+
 static int reserve_pool_unmanaged(void)
 {
+	int layout = pool_test_layout();
 	unsigned long low = POOL_LOW_EXTRA, size, window_begin, address;
 	void *low_block = NULL;
 	char text[200];
@@ -1598,7 +1676,9 @@ static int reserve_pool_unmanaged(void)
 	}
 	if (!low_block)
 		low = 0;
-	size = UPPER_MEMORY_TAKEN + low;
+	if (layout && low < POOL_TEST_SINGLES + POOL_TEST_RUN - UPPER_MEMORY_TAKEN)
+		layout = 0;
+	size = layout ? POOL_TEST_SINGLES + POOL_TEST_RUN : UPPER_MEMORY_TAKEN + low;
 	window_begin = XBOX_WINDOW_END - pool_large_extra - size;
 	snprintf(text, sizeof(text), "halo3-xbox:   taking the memory above the kernel's 64 MB: %lu KB at physical %08lx, and %lu KB "
 		"of the kernel's at %08lx in front of it; mapping them at %08lx\n", UPPER_MEMORY_TAKEN / 1024, UPPER_MEMORY_BEGIN,
@@ -1613,13 +1693,31 @@ static int reserve_pool_unmanaged(void)
 	}
 	if (!pool_large_extra && !prepare_window(window_begin, size))
 		return 0;
+	if (layout)
+	{
+		const unsigned long low_physical = (unsigned long)MmGetPhysicalAddress(low_block);
+
+		for (address = 0; address < size; address += 4096)
+		{
+			*page_table_entry(window_begin + address) = pool_test_page(layout, address, low_physical) | PAGE_PRESENT |
+				PAGE_WRITABLE | PAGE_ACCESSED | PAGE_DIRTY;
+			flush_translation(window_begin + address);
+		}
+		pool_single_pages_end = window_begin + pool_test_front;
+		pool_single_pages_back = window_begin + pool_test_front + POOL_TEST_RUN;
+		snprintf(text, sizeof(text), "halo3-xbox:   A TEST (HALO3_XBOX_POOL_TEST): the pool laid out as a real 128 MB console's, "
+			"layout %d: %lu KB of single pages, %lu KB for the GPU at %08lx, %lu KB of single pages\n", layout,
+			pool_test_front / 1024, POOL_TEST_RUN / 1024, pool_single_pages_end, (POOL_TEST_SINGLES - pool_test_front) / 1024);
+		nx_print(text);
+	}
+	else
 	for (address = 0; address < low; address += 4096)
 	{
 		*page_table_entry(window_begin + address) = ((unsigned long)MmGetPhysicalAddress(low_block) + address) |
 			PAGE_PRESENT | PAGE_WRITABLE | PAGE_ACCESSED | PAGE_DIRTY;
 		flush_translation(window_begin + address);
 	}
-	for (address = 0; address < UPPER_MEMORY_TAKEN; address += 4096)
+	for (address = 0; !layout && address < UPPER_MEMORY_TAKEN; address += 4096)
 	{
 		*page_table_entry(window_begin + low + address) = (UPPER_MEMORY_BEGIN + address) | PAGE_PRESENT | PAGE_WRITABLE |
 			PAGE_ACCESSED | PAGE_DIRTY;
@@ -1807,9 +1905,6 @@ the text cache was never made: no text at all on the tester's console (disc 39).
 /* what the kernel's virtual memory keeps after the pool's single pages: the heaps and the stacks (the game commits a
 couple of megabytes beyond its image) */
 #define POOL_VIRTUAL_MARGIN 0x00400000UL
-/* the end of the pool's first single pages in the window (0: none), and where its last ones begin (the window's end:
-none): the renderer checks a range in either page by page */
-static unsigned long pool_single_pages_end, pool_single_pages_back = XBOX_WINDOW_END;
 
 unsigned long xbox_pool_single_pages_end(void)
 {
@@ -1821,11 +1916,6 @@ unsigned long xbox_pool_single_pages_back(void)
 	return pool_single_pages_back;
 }
 
-/* the most single pages at the window's start: what the game holds there when a map's page cache is made, 18,688 KB,
-less a margin (the emulator's log, "the cache's buffer" less the window's start; the game's fixed sizes do not change
-on a 128 MB console). More than that is the page cache's memory in single pages, where no page of the GPU's fits:
-26,240 here, from when the game held 26,496, cost it 7.5 MB, and Sierra 117 stopped at its zone set 11. */
-#define POOL_SINGLE_FRONT (18432UL * 1024UL)
 #define POOL_PIECES 32
 
 static int pool_joined;
@@ -1953,7 +2043,7 @@ static int reserve_pool_gathered(unsigned long total_pages)
 		goto failed;
 	/* single pages for the first stage (the processor's data), the contiguous blocks after it (stage 4, the page
 	cache), the rest of the single pages at the window's end (the scenario's tags) */
-	front = virtual_size < POOL_SINGLE_FRONT ? virtual_size : POOL_SINGLE_FRONT;
+	front = virtual_size < pool_single_front() ? virtual_size : pool_single_front();
 	for (address = 0; address < front; address += 4096)
 	{
 		*page_table_entry(window_begin + address) =

@@ -51,6 +51,7 @@ of a material (collisions.cpp) uses only the blend map's query and the tag's own
 Pictures are written beside the map: <map>.terrain<N>.png is C, <map>.terrain<N>b.png is B.
 """
 
+import fnmatch
 import struct
 
 import h3x_cut
@@ -86,6 +87,11 @@ def add_arguments(parser):
                         help="a terrain material's baked colour times F (the first GLOB matching its name, a bare F "
                              "for every material; repeatable; default 1): the 360's sunlit sand is brighter than the "
                              "console's clipped light can make the retail colour")
+    parser.add_argument("--terrain-grain-detail", action="append", default=[], metavar="GLOB",
+                        help="(build 96) a terrain material whose grain (A) is its heaviest layer's detail map, where that "
+                             "layer's base map lies once over the terrain (the colour texture holds it; repeatable)")
+    parser.add_argument("--terrain-side-for", action="append", default=[], metavar="GLOB=N",
+                        help="(build 96) the side of one terrain material's colour texture (--terrain-side for the rest)")
     parser.add_argument("--terrain-colour-entry", choices=("bump", "base"), default="bump",
                         help="the texture entry the colour texture B takes over: a bump map's (default; every "
                              "layer keeps its base map) or the lightest other layer's base map's (as before)")
@@ -132,6 +138,9 @@ class Reader:
         while index + 1 < self.t.levels and (max(self.t.width >> index, 1) > 64 or max(self.t.height >> index, 1) > 64):
             index += 1
         w, h, planes = self.level(index)
+        # (build 96) a texture whose smaller levels are made here holds its mean in linear light
+        if getattr(self.t, "fade", False):
+            return [255.0 * (sum((v / 255.0) ** 2.2 for v in plane) / len(plane)) ** (1.0 / 2.2) for plane in planes[:3]]
         return [sum(plane) / float(len(plane)) for plane in planes[:3]]
 
 
@@ -265,6 +274,7 @@ def prepare(m, textures, parts, retail, options, log):
             continue
 
         # C: the terrain's colour
+        side = side_for(options, short)
         reader, blend_scale = blend[0], blend[1]
         bw, bh, weights = reader.level(reader.level_for(side))
 
@@ -318,6 +328,10 @@ def prepare(m, textures, parts, retail, options, log):
         for c in present:
             base = layers[c]
             placeholder = max(base[0].t.width, base[0].t.height) <= 4 and details[c] is not None
+            # (build 96, --terrain-grain-detail) a base map laid once over the terrain is in the colour texture already
+            if details[c] is not None and max(abs(base[1][0]), abs(base[1][1])) <= 1.5 and \
+                    any(fnmatch.fnmatchcase(short.lower(), g.lower()) for g in getattr(options, "terrain_grain_detail", None) or ()):
+                placeholder = True
             grain[c] = (details[c] if placeholder else base) + (placeholder,)
         tiling = {c: max(abs(grain[c][1][0]), abs(grain[c][1][1])) for c in present}
         a = next((c for c in order if tiling[c] <= options.terrain_tiling), order[0])
@@ -380,6 +394,15 @@ def prepare(m, textures, parts, retail, options, log):
             passed=None if a == order[0] else tiling[order[0]], every=every,
             bases={handles[slot] & 0xFFFF for slot in slots if 0 <= slot < entries.count and handles[slot] != 0xFFFFFFFF}))
     settle(options)
+
+
+def side_for(options, short):
+    """(build 96) The side of a terrain material's colour texture: --terrain-side-for's, else --terrain-side."""
+    for item in getattr(options, "terrain_side_for", None) or []:
+        glob, _, value = item.rpartition("=")
+        if fnmatch.fnmatchcase(short.lower(), glob.lower()):
+            return int(value)
+    return options.terrain_side
 
 
 def colour_scale(options, short):
