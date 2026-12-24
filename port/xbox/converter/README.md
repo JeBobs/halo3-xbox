@@ -80,7 +80,9 @@ For each map the converter runs the repository's own tools with the options the 
   and detail maps the Xbox 360 stores in linear light to the display's terms, as the console draws every texture
   (`--linear-colours display`, [h3x_display.py](../tools/h3x_display.py)): about half of a level's colour maps, which
   were far too dark before (the grass of The Covenant was black). The baked light goes with them, one rule for every
-  level (`_LIGHT` in [recipes.py](recipes.py)): the exposure of the Xbox 360's camera, fitted to its pictures. The
+  level (`_LIGHT` in [recipes.py](recipes.py)): the exposure of the Xbox 360's camera, fitted to its pictures. Materials
+  and terrains have one rule too (`_MATERIALS`): the mean colour of the maps the console does not draw, and the
+  ground's grain. The
   option sets are in
   [port/xbox/tools/look](../tools/look). A 64 MB console's maps are made by
   [port/xbox/tools64](../tools64), the copy of the tools they were made and tested with, which also cuts objects

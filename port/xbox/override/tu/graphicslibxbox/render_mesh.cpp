@@ -1822,9 +1822,13 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
     // (build 85) a common shader's look beyond its map (port_xbox_material_look); not for the converter's baked
     // albedos (their "diffuse map green" names the bake)
     const s_port_xbox_material_look *look = 0;
-    if (materials[part->material_index].render_method.group_tag == 'rmsh' &&
-        postprocess->query_constants[s_render_method_postprocess_definition::_runtime_queryable_property_diffuse_map_green] == NONE)
+    if (materials[part->material_index].render_method.group_tag == 'rmsh')
         look = port_xbox_material_look(tag, postprocess, tag_index);
+    // (every lit material's, a baked one's too, whether or not its template names a colour: without one it was dropped,
+    // and Sandtrap's Elephants, the Elites' armour, crates and Sentinels were drawn 1.1 to 1.4 times too bright)
+    const float coefficient = look ? look->diffuse : 1.0f;
+    if (postprocess->query_constants[s_render_method_postprocess_definition::_runtime_queryable_property_diffuse_map_green] != NONE)
+        look = 0;
     // The material's diffuse colour: one of its real constants, which the template marks as the diffuse map is. The
     // game's own reading of a surface's colour (sample_diffuse_textures, geometry_sampling.cpp) is the map, white
     // where there is none, times this constant; a material of one plain colour has only the constant. (Build 85: the
@@ -1838,11 +1842,17 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
             draw.color[0] = color->i;
             draw.color[1] = color->j;
             draw.color[2] = color->k;
-            if (look && look->gamma)
+            for (long channel = 0; channel < 3; channel++)
             {
-                for (long channel = 0; channel < 3; channel++)
-                    draw.color[channel] = port_xbox_gamma(draw.color[channel] < 0.0f ? 0.0f : draw.color[channel]) * look->diffuse;
+                if (look && look->gamma)
+                    draw.color[channel] = port_xbox_gamma(draw.color[channel] < 0.0f ? 0.0f : draw.color[channel]);
+                draw.color[channel] *= coefficient;
             }
+            draw.color_set = 1;
+        }
+        else if (diffuse_found && coefficient < 1.0f)
+        {
+            draw.color[0] = draw.color[1] = draw.color[2] = coefficient;
             draw.color_set = 1;
         }
     }

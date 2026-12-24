@@ -497,24 +497,21 @@ colour lit by the sky's own light, seen through the atmosphere; the console pain
 air (xr_fog_sky) over it. Fitted to the original's pictures of High Ground: its haze, (155 168 184) just over the far
 hills where it hides the dome, wants the light the game's formula gives times fog_light (red, green, blue: xr_fog.c,
 with HALO3_XBOX_FOG_LIGHT) at the port's exposure (render_mesh.cpp, port_xbox_view_exposure: the lightmap's k / 4 and
-the light gain, fitted to the level's surfaces; 3.5 3.9 4.25 before the gain was counted); and its sky, (122 141 173) about 23 degrees up, where the formula lets 45% of the
+the light gain, fitted to the level's surfaces); and its sky, (122 141 173) about 23 degrees up, where the formula lets 45% of the
 dome through, wants the dome (82 108 160) there: a gradient from 324d87 overhead to 5f78aa at the horizon. Levels
 without an entry keep the old colours; the settings (HALO3_XBOX_SKY_ZENITH, _HORIZON) override both. */
-/* (upstream's build 96) Sandtrap. toward_sun: the original's haze is brightest toward the sun: its scattering function takes
-the camera first and the surface second (render_lightmap_shadows.cpp calls it so), so its cosine is the sun's direction . the
-way from the eye, where the port has had the opposite since build 84. With it one fog_light gives the original's pictures
-both their haze over the dunes, (192 179 142) about 10 degrees up, and their far dunes, (175 162 129) at the horizon
-(4.5 4.35 4.1 before the light gain was counted in the exposure). The levels without the flag keep the port's cosine. */
+/* (upstream's build 96) Sandtrap: one fog_light gives the original's pictures both their haze over the dunes, (192 179
+142) about 10 degrees up, and their far dunes, (175 162 129) at the horizon (4.5 4.35 4.1 before the light gain was
+counted in the exposure). */
 static const struct sky_dome
 {
 	const char *map;
 	unsigned long zenith, horizon;
 	float fog_light[3];
-	int toward_sun;
 } sky_domes[] =
 {
-	{ "deadlock", 0x324D87UL, 0x5F78AAUL, { 1.43f, 1.59f, 1.73f } },
-	{ "shrine", 0xB9AF8DUL, 0xB9AF8DUL, { 1.74f, 1.68f, 1.59f }, 1 },
+	{ "deadlock", 0x324D87UL, 0x5F78AAUL, { 0.67f, 0.77f, 0.89f } },
+	{ "shrine", 0xB9AF8DUL, 0xB9AF8DUL, { 1.74f, 1.68f, 1.59f } },
 };
 static const struct sky_dome *sky_dome_now;
 static unsigned long sky_map_changes;
@@ -566,12 +563,6 @@ float xr_game_level_fog_light(int channel)
 {
 	return sky_dome_now && channel >= 0 && channel < 3 && sky_dome_now->fog_light[channel] > 0.0f ?
 		sky_dome_now->fog_light[channel] : 1.0f;
-}
-
-/* (build 96) whether the level's haze is brightest toward its sun (xr_fog.c), as the original's */
-int xr_game_level_fog_toward_sun(void)
-{
-	return sky_dome_now && sky_dome_now->toward_sun;
 }
 
 int xr_game_sky_is_gradient(void)

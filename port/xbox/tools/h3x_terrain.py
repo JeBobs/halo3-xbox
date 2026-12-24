@@ -328,8 +328,10 @@ def prepare(m, textures, parts, retail, options, log):
         for c in present:
             base = layers[c]
             placeholder = max(base[0].t.width, base[0].t.height) <= 4 and details[c] is not None
-            # (build 96, --terrain-grain-detail) a base map laid once over the terrain is in the colour texture already
+            # (build 96, --terrain-grain-detail) a base map laid once over the terrain is in the colour texture already;
+            # its detail map is a grain where it repeats often (Isolation's wall has one laid once: its base map is better)
             if details[c] is not None and max(abs(base[1][0]), abs(base[1][1])) <= 1.5 and \
+                    min(abs(details[c][1][0]), abs(details[c][1][1])) >= 8 and \
                     any(fnmatch.fnmatchcase(short.lower(), g.lower()) for g in getattr(options, "terrain_grain_detail", None) or ()):
                 placeholder = True
             grain[c] = (details[c] if placeholder else base) + (placeholder,)

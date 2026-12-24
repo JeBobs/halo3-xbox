@@ -100,17 +100,12 @@ _LOOK128_OWN = {"chill", "construct", "cyberdyne", "deadlock", "guardian", "isol
 # median screen brightness on Guardian is 30 to 53, on High Ground 124 to 137.
 _LIGHT = ["--linear-colours=display", "--lightmap-exposure=camera", "--lightmap-k-scale=0.39",
           "--lightmap-exposure-reference=1.866,-4.8365,0.4378"]
+# Every level's materials (upstream's build 96 had both for Sandtrap): a terrain whose base map lies once over it gets its
+# grain from the detail map, and a common shader's maps that the console does not draw give it their mean colour, on 128
+# MB where they cannot be baked, on 64 MB always (h3x_albedo.py)
+_MATERIALS = {128: ["--terrain-grain-detail=*"], 64: ["--terrain-grain-detail=*", "--albedo-bake=mean", "--albedo-texels=16384"]}
 # (Epitaph's holograms and glass make the light the Xbox 360 measured far brighter than its lightmap says)
 _LIGHT_OWN = {"salvation": ["--lightmap-exposure=percentile"]}
-
-# Sandtrap (upstream's build 96): the Elephants' panels and hulls, whose diffuse coefficient the console's materials lose
-# (h3x_tint.py), and the sand's grain on all of the ground (half of it had none)
-_SHRINE = "objects\\levels\\multi\\shrine\\shaders\\"
-_SANDTRAP = {
-    128: ["--terrain-grain-detail=shrine_ground", f"--material-tint={_SHRINE}beh_panels*=0.544,0.504,0.447",
-          f"--material-tint={_SHRINE}beh_*=0.73,0.73,0.73"],
-    64: ["--terrain-grain-detail=shrine_ground", f"--material-tint={_SHRINE}beh_*=0.544,0.504,0.447"],
-}
 
 _MB64_OWN = {"chill", "construct", "cyberdyne", "deadlock", "guardian", "isolation", "riverworld", "salvation",
              "shrine", "snowbound", "zanzibar"}
@@ -137,8 +132,7 @@ def map_options(console, name):
     recipe."""
     raises = [f"@look/raises/{name}.{console}.args"] if name in _RAISES.get(console, ()) else []
     # (Sunder's "Bicubic Sharper" at its own strength, tools64/h3x_sharper.py)
-    light = _LIGHT + _LIGHT_OWN.get(name, []) if name != "mainmenu" else []
-    light += _SANDTRAP[console] if name == "shrine" else []
+    light = _LIGHT + _LIGHT_OWN.get(name, []) + _MATERIALS[console] if name != "mainmenu" else []
     return raises + _recipe(console, name) + light + (["--sharper=0.5"] if console == 64 else [])
 
 

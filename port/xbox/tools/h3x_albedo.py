@@ -45,15 +45,17 @@ with albedo_color, albedo_color2, albedo_color3 and neutral_gray the four real c
 alone: Narrows' panels dark blue-grey where most of them are the base map's own grey. The way "mask" bakes base *
 (detail * 4.59479)^(1 / 2.2) * T^(1 / 2.2) (T from the constants as the shader takes them, in linear light) at the
 base map's tile into entry 0 and sets albedo_color to (1, 1, 1, 1), which the renderer multiplies by.
-Where the material's texture entries are another material's too (Narrows' elevator panels share one set three ways,
-its centre blockers two) no bake can go in them: "mask mean" sets that material's own albedo_color to the mean over
-the mask's tile of (detail * 4.59479 * T)^(1 / 2.2), the factor the bake would have given each texel.
 
 Only opaque materials (no alpha blending, no alpha test), whose four maps are readable (no placeholder needed: a
 1x1 default_detail is read as its one texel), whose postprocess block, textures and constants no other material
 shares. The material's other maps (base, details, overlay where it went into the bake) are drawn by nothing any
 more: options.albedo_undrawn, the bitmap tags that only baked materials' first four entries use, get no data
 (h3x_cut.allowances: "albedo undrawn").
+
+The rest (mean_colours below), and with --albedo-bake mean (the 64 MB maps: a bake costs its texture's memory, this
+nothing) all but the few whose picture is the overlay (the way "overlay"): the factor the maps left out would have put on the base map, as one colour, the mean over a tile. The
+renderer multiplies the diffuse map by it, as the "diffuse color" query names it: a real constant that only maps the
+console does not draw were using takes it. (Upstream's build 96 measured Sandtrap's Elephants by hand: h3x_tint.py.)
 
 --albedo-bake off: as before. Pictures beside the map: <map>.albedo<N>.png (the bake).
 """
@@ -69,9 +71,10 @@ NOT_MATERIALS = ("rmt2", "rmdf", "rmop")
 
 
 def add_arguments(parser):
-    parser.add_argument("--albedo-bake", choices=("on", "off"), default="on",
-                        help="bake a common shader's 'two detail overlay' albedo into one texture (default on; "
-                             "h3x_albedo.py)")
+    parser.add_argument("--albedo-bake", choices=("on", "mean", "off"), default="on",
+                        help="bake a common shader's 'two detail overlay' or 'color mask' albedo into one texture, and "
+                             "give those that cannot be baked its mean colour (default on); mean: the colour for all "
+                             "but those whose picture is not the base map (h3x_albedo.py)")
     parser.add_argument("--albedo-texels", type=int, default=65536,
                         help="the most texels a baked albedo has (default 65536: 256 x 256)")
 
@@ -152,7 +155,7 @@ def bake(base, detail, detail2, overlay, width, height, with_overlay=True):
 
 
 class White:
-    """A map that is white everywhere (bake_mask's base in "mask mean": the factor alone)."""
+    """A map that is white everywhere (bake_mask's base in mean_factor: the factor alone)."""
 
     def at(self, u, v):
         return 255.0, 255.0, 255.0, 255.0
@@ -196,8 +199,8 @@ def prepare(m, textures, parts, retail, options, log):
     """Works out and bakes every material this tool rewrites: options.albedo_plans (for make) and
     options.albedo_undrawn (for h3x_cut.allowances)."""
     options.albedo_plans, options.albedo_undrawn, options.albedo_uses = [], set(), {}
-    options.albedo_constant_plans = []
-    if getattr(options, "albedo_bake", "off") != "on" or options.layout != "console":
+    mode = getattr(options, "albedo_bake", "off")
+    if mode == "off" or options.layout != "console":
         return
     by_tag = {}
     for t in textures:
@@ -235,7 +238,7 @@ def prepare(m, textures, parts, retail, options, log):
         at = post.at
         template = m.u32(at + 12) & 0xFFFF
         option = template_option(m, template)
-        if option not in (6, 8):
+        if option not in ((6, 8) if mode == "on" else (6,)):
             continue
         entries = m.block(at + 0x10, 0x18)
         constants = m.block(at + 0x1C, 0x10)
@@ -255,10 +258,7 @@ def prepare(m, textures, parts, retail, options, log):
             log(f"albedo {short}: not the four maps of 'two detail overlay' first, or its queries are not the usual: "
                 "left as it is")
             continue
-        # (a "color mask" material whose texture entries alone are shared, Narrows' three elevator panels and two
-        # centre blockers: its own colour constant takes the mask's mean colour, "mask mean" below)
-        entries_shared = shared.get(entries.at, 0) > 1
-        if shared.get(at, 0) > 1 or shared.get(constants.at, 0) > 1 or (entries_shared and option != 8):
+        if shared.get(at, 0) > 1 or shared.get(constants.at, 0) > 1 or shared.get(entries.at, 0) > 1:
             log(f"albedo {short}: its postprocess block, textures or constants are shared with another material: "
                 "left as it is")
             continue
@@ -294,18 +294,6 @@ def prepare(m, textures, parts, retail, options, log):
             # (the colour constant must not be another entry's transform: the console reads it as the colour only)
             if any(m.tags[entries.offset(i) + 0x15] == mask_c + 1 for i in range(entries.count)):
                 log(f"albedo {short}: its colour constant is also a texture's transform: left as it is")
-                continue
-            if entries_shared:
-                # "mask mean": the texture entries are another material's too, so no bake can go in them; the colour
-                # the console multiplies the base map by (albedo_color) becomes the mean over the mask's tile of
-                # (detail * 4.59479 * T)^(1 / 2.2), the factor the bake would have put on each texel
-                m_scale = maps[2][1]
-                sources = [Source(reader, scale, m_scale, (m_scale[2], m_scale[3]), 64) for reader, scale, _ in maps]
-                planes = bake_mask(White(), sources[1], sources[2], colours, neutral, 64, 64)
-                mean = tuple(min(2.0, sum(p) / (255.0 * len(p))) for p in planes)
-                old = tuple(round(v, 3) for v in colours[0][:3])
-                options.albedo_constant_plans.append(dict(
-                    short=short, offset=constants.offset(mask_c + 1), colour=mean, old=old))
                 continue
             # the carrier: the base map, or the mask where the base map repeats a whole number of times over it
             carrier = 2 if ratio(maps[2][1], maps[0][1]) is None and ratio(maps[0][1], maps[2][1]) is not None else 0
@@ -346,6 +334,10 @@ def prepare(m, textures, parts, retail, options, log):
             way, carrier = "base", 0
         else:
             way, carrier = "overlay", 3
+        # (mean: a colour does for the others; here the base map is a mask and the picture is the overlay: Snowbound's
+        # purple plates had the mask's blots, 20 plates wide)
+        if mode == "mean" and way != "overlay":
+            continue
         c_reader, c_scale = maps[carrier][0], maps[carrier][1]
         width, height = side_for(c_reader.t.width, c_reader.t.height, texels)
         offset = (c_scale[2], c_scale[3])
@@ -389,23 +381,154 @@ def short_of_hosts(parts, cuts, options, log):
     return True
 
 
+# the maps of a common shader the console draws nothing of ("two detail overlay" and "color mask", unbaked)
+UNDRAWN_ALWAYS = ("bump_detail_map", "bump_map")
+UNDRAWN = {6: ("detail_map_overlay", "detail_map2", "detail_map"), 8: ("color_mask_map", "detail_map")}
+
+
+def mean_factor(option, base, detail, detail2, last, colours, neutral):
+    """The colour (0 up, the display's terms) that stands in for the maps left out: the sum of the albedo over the
+    sum of the base map. Maps as (width, height, planes); detail, detail2 and the overlay count as their means."""
+    def means(image):
+        return [sum(p) / float(len(p)) for p in image[2][:3]]
+    d1 = means(detail)
+    if option == 8:
+        planes = bake_mask(White(), Flat(d1), Whole(last), colours, neutral, 64, 64)
+        return [sum(p) / (255.0 * len(p)) for p in planes]
+    d2, over = means(detail2), means(last)
+    planes = base[2]
+    alpha = planes[3] if len(planes) > 3 else [255] * len(planes[0])
+    out = []
+    for c in range(3):
+        a, b = linear(d1[c]), linear(d2[c])
+        table = [4.0 * (((255 - v) * a + v * b) / 255.0) ** (1.0 / 2.2) * over[c] / 255.0 for v in range(256)]
+        weight = sum(planes[c])
+        out.append(sum(p * table[int(v)] for p, v in zip(planes[c], alpha)) / weight if weight else table[128])
+    return out
+
+
+class Flat:
+    def __init__(self, colour):
+        self.colour = tuple(colour[:3]) + (255.0,)
+
+    def at(self, u, v):
+        return self.colour
+
+
+class Whole:
+    """An image over its own tile."""
+
+    def __init__(self, image):
+        self.w, self.h, self.planes = image
+
+    def at(self, u, v):
+        i = int(v * self.h) % self.h * self.w + int(u * self.w) % self.w
+        return [p[i] for p in self.planes]
+
+
+def mean_colours(m, textures, parts, retail, baked, options, log):
+    """The patches that give every "two detail overlay" and "color mask" material that was not baked (baked: tags) its
+    mean colour."""
+    by_image = {(t.tag, t.image): t for t in textures}
+    by_segment = {(part.segment, part.tier): part for part in parts}
+    names_of = h3x_terrain.template_names(m)
+    groups = {}         # real constants' address -> [materials], each postprocess block once
+    for tag, group in sorted(m.tag_groups.items()):
+        if not group.startswith("rm") or group in NOT_MATERIALS:
+            continue
+        post = m.block(m.at(m.tag_addresses[tag], 0x34) + 0x28, 0x84)
+        if not post.count:
+            continue
+        constants, entries = m.block(post.at + 0x1C, 0x10), m.block(post.at + 0x10, 0x18)
+        sharers = groups.setdefault(constants.at, {})
+        if constants.count and post.at not in sharers:
+            template = m.u32(post.at + 12) & 0xFFFF
+            sharers[post.at] = dict(
+                tag=tag, short=m.tag_names.get(tag, "?").split(chr(92))[-1], at=post.at, constants=constants, entries=entries,
+                option=template_option(m, template) if group == "rmsh" else None, names=names_of.get(template, []),
+                blend=m.s32(post.at + 0x68), query=struct.unpack_from(">6h", m.tags, post.at + 0x74))
+
+    def image_of(x, name):
+        if name not in x["names"] or x["names"].index(name) >= x["entries"].count:
+            return None
+        e = x["entries"].offset(x["names"].index(name))
+        t = by_image.get((m.u32(e + 12) & 0xFFFF, struct.unpack_from(">H", m.tags, e + 0x10)[0]))
+        if t is None or t.pair_index is not None or t.type != 0 or h3x_native.channels(t.d3d_format) is None or \
+                (t.record["segment"], 0) not in by_segment:
+            return None
+        secondary = by_segment.get((t.record["segment"], 1))
+        reader = h3x_terrain.Reader(t, (retail.part(by_segment[(t.record["segment"], 0)]),
+                                        retail.part(secondary) if secondary else None))
+        index = 0
+        while index + 1 < t.levels and max(t.width >> index, t.height >> index) > 64:
+            index += 1
+        return reader.level(index)
+
+    patches, done, left = [], [], []
+    for sharers in groups.values():
+        sharers = list(sharers.values())
+        # (not a sky's: it glows by itself, and the console paints its own: xr_game.c's sky_domes)
+        wanted = [x for x in sharers if x["option"] in UNDRAWN and x["tag"] not in baked and x["blend"] == 0 and x["query"][1] == 0
+                  and chr(92) + "sky" + chr(92) not in m.tag_names.get(x["tag"], "")]
+        if not wanted:
+            continue
+        # the constants free in every material that shares them: only maps nothing draws use them, no query names them
+        constants = sharers[0]["constants"]
+        free = {}
+        for x in sharers:
+            dead = UNDRAWN_ALWAYS + (UNDRAWN[x["option"]] if x in wanted else ())
+            for i in range(x["entries"].count):
+                c = m.tags[x["entries"].offset(i) + 0x15]
+                name = x["names"][i] if i < len(x["names"]) else "?"
+                rank = dead.index(name) if name in dead else None
+                free[c] = None if rank is None or free.get(c, 0) is None else max(rank, free.get(c, 0))
+            colour_at, specular_at = x["query"][4:6]
+            if colour_at >= 0:      # (its own colour constant, where nobody else has it)
+                free[colour_at] = None if len(sharers) > 1 or colour_at in free else -1
+            if specular_at >= 0:
+                free[specular_at] = None
+        free = [c for rank, c in sorted((rank, c) for c, rank in free.items() if rank is not None and c < constants.count)]
+        given = {}
+        for x in wanted:
+            option, mask_c = x["option"], None
+            maps = [image_of(x, n) for n in ("base_map", "detail_map", "detail_map2", "detail_map_overlay", "color_mask_map")]
+            maps = [maps[0], maps[1], maps[2], maps[3]] if option == 6 else [maps[0], maps[1], maps[1], maps[4]]
+            colours = neutral = None
+            if option == 8 and None not in maps:
+                mask_c = m.tags[x["entries"].offset(x["names"].index("color_mask_map")) + 0x15]
+                if mask_c + 4 < constants.count and x["query"][4] == mask_c + 1:
+                    colours = [struct.unpack_from(">4f", m.tags, constants.offset(mask_c + k)) for k in (1, 2, 3)]
+                    neutral = struct.unpack_from(">4f", m.tags, constants.offset(mask_c + 4))
+            if None in maps or (option == 8 and colours is None):
+                missing = [n for n, i in zip(("base", "detail", "detail2", "overlay or mask"), maps) if i is None]
+                left.append(f"{x['short']} (cannot read its {', '.join(missing) or 'colours'})")
+                continue
+            colour = tuple(round(min(2.0, v), 3) for v in mean_factor(option, *maps, colours, neutral))
+            if colour not in given:
+                if not free:
+                    left.append(f"{x['short']} (no constant is free)")
+                    continue
+                given[colour] = free.pop(0)
+                patches.append((constants.offset(given[colour]), struct.pack(">4f", *colour, 1.0)))
+            patches.append((x["at"] + 0x7C, struct.pack(">h", given[colour])))
+            done.append(f"{x['short']} ({option}: {colour[0]:.2f} {colour[1]:.2f} {colour[2]:.2f})")
+    log(f"albedo means: {len(done)} materials" + (": " + ", ".join(done) if done else "")
+        + (f"; left as they are: {', '.join(left)}" if left else ""))
+    return patches
+
+
 def make(m, textures, parts, retail, cuts, options, log, taken=()):
     """Encodes every planned bake and rewrites its material. Returns ({host resource: (bytes, width, height, levels,
     format word, label)}, patches)."""
-    plans = getattr(options, "albedo_plans", None)
-    extra = []
-    for plan in getattr(options, "albedo_constant_plans", None) or ():
-        extra.append((plan["offset"], struct.pack(">4f", plan["colour"][0], plan["colour"][1], plan["colour"][2], 1.0)))
-        log(f"albedo {plan['short']}: mask mean (its texture entries are another material's too): albedo_color "
-            f"{plan['old']} now ({plan['colour'][0]:.3f}, {plan['colour'][1]:.3f}, {plan['colour'][2]:.3f})")
-    if not plans:
-        return {}, extra
+    plans = getattr(options, "albedo_plans", None) or []
+    if getattr(options, "albedo_bake", "off") == "off" or options.layout != "console":
+        return {}, []
     o = m.at(m.tags_header_va, 0x28)
     count, instances = struct.unpack_from(">iI", m.tags, o + 8)
     io = m.at(instances, count * 8)
     salts = {i: struct.unpack_from(">H", m.tags, io + i * 8 + 2)[0] for i in range(count)}
     pool = hosts(parts, cuts, set(taken))
-    out, patches = {}, []
+    out, patches, baked = {}, [], set()
     for number, plan in enumerate(plans):
         if not pool:
             log(f"albedo {plan['short']}: no bitmap tag left to hold its bake: left as it is")
@@ -432,6 +555,7 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
             if level + 1 < levels:
                 image = pixels.halve(image)
         data = b"".join(chunks)
+        baked.add(plan["tag"])
         out[host.resource] = (data, width, height, levels, h3x_native.format_word("DXT1"),
                               ("DXT1 (a material's albedo)", "bake"))
         entries, constants, at = plan["entries"], plan["constants"], plan["at"]
@@ -466,7 +590,7 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
     if plans:
         log(f"albedo: {len(out)} materials baked, {sum(len(v[0]) for v in out.values())} bytes; "
             f"{len(options.albedo_undrawn)} bitmap tags only they used get no data (--albedo-bake off: none of this)")
-    return out, patches + extra
+    return out, patches + mean_colours(m, textures, parts, retail, baked, options, log)
 
 
 def main():

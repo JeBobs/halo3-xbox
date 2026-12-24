@@ -1245,9 +1245,23 @@ DOES NOT FIT" there, and fit on the console.
 - Measured on the console, the original's pictures in brackets: The Covenant's grass (84 86 63) (69-111 75-117 58-83);
   Isolation's (88 93 68) (75-102 75-109 52-68); Sandtrap's sunlit sand (191 165 125) (185 165 125); High Ground's haze
   (151 165 181) (155 168 184).
-- **Sandtrap** alone has more (upstream's builds 96 and 97): the Elephants' colour (`--material-tint`), the sand's grain on all
-  of the ground, and a haze that is brightest toward the sun. The original's is on every level (the port's cosine has the
-  wrong sign: `toward_sun`, `xr_game.c`); the others wait for a look at them on the console.
+- **Materials** (upstream's builds 96 and 97 had these for Sandtrap alone, the colours measured by hand):
+  - The *diffuse coefficient* of a lit material counts always (`render_mesh.cpp`). It was dropped where the template names no
+    colour: 4 to 30 materials a level (the Elephants, the Elites' armour, crates, Sentinels), 1.1 to 1.4 times too bright.
+  - The maps the console draws nothing of ("two detail overlay", "color mask") give the material *their mean colour*, where
+    the 128 MB maps cannot bake them and on 64 MB always (`--albedo-bake=mean`, `tools/h3x_albedo.py`, `mean_colours`): 56
+    materials of the 18 levels, by 0.45 to 1.39. It takes a constant that nothing else reads, so no memory. The Elephants
+    come out at (0.69 0.65 0.57); by hand they were (0.75 0.69 0.61). Where the base map is only a mask and the picture is
+    the overlay (Snowbound's purple plates, 4 materials in all) the 64 MB maps have the bake too, 128 a side.
+    `python tools/h3x_albedo_test.py` checks the sums.
+  - A terrain whose base map lies once over it takes its *grain* from its detail map (`--terrain-grain-detail=*`), if that
+    repeats 8 times or more: Sandtrap's dunes, the grounds of Last Resort, High Ground and The Storm, Sierra 117's crater.
+  - The *haze* is brightest toward the sun, as the original's (the cosine had the wrong sign since build 84). High Ground's
+    light, fitted to its pictures, went from (1.43 1.59 1.73) to (0.67 0.77 0.89), so near the formula's own 1.
+  - Left: other albedos' detail maps have a mean of 1.00 but for a few props (the shield generator 0.66, a flag 1.45); two
+    materials of Narrows have a mask the converter cannot read (`chill_centerblocker*`).
+  - Run on every level in the emulator, which draws no pictures. Looked at on the console (64 MB): Sandtrap, High Ground,
+    Valhalla, Snowbound, Epitaph, Construct, Narrows, Last Resort, Sierra 117, and The Ark indoors only.
 - `python h3x_animpack.py --jobs N` packs a map's animations on N processors (The Covenant: 95 s instead of 509).
 
 **The detail settings of split screen** (the `perf` tag, four profiles, for one to four players) are in use: the port always

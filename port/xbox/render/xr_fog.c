@@ -21,8 +21,7 @@ Xbox 360's shaders used, as the game's own processor copy of it works it out
   the scattered light           L = sun / (beta_m + beta_p) * (prefix_m *
                                 (1 + cos^2) + prefix_p * (1 - g^2) *
                                 (1 + g - 2 g cos)^-1.5) * (1 - T)
-  cos                           -(the sun light's direction . the view's); the light's own way, not
-                                the way to the sun: see toward_sun in xr_game.c (build 96)
+  cos                           -(the way the sun's light goes . the view's): 1 toward the sun
 
 and the eye sees the surface times T plus L. The port draws in the display's
 gamma (the lightmaps are baked to texel = (k / 4 * light)^(1 / 2.2):
@@ -234,11 +233,14 @@ void xr_game_atmosphere(const float *values, int valid, const float *eye, const 
 	beta_m (3), beta_p (3), the Rayleigh prefix (3), the Mie prefix (3), g, sea level, beta_p's height scale,
 	beta_m's height scale */
 	sun_length = xr_sqrtf((values[3] * values[3] + values[4] * values[4] + values[5] * values[5]));
+	/* fog.sun is the way the light goes in every cosine here; the tag's vector points at the sun. (From build 84 it
+	was used as it is, and the haze was brightest away from the sun; upstream's build 96 found it on Sandtrap: the
+	game's scattering function takes the camera first and the surface second, render_lightmap_shadows.cpp) */
 	if (sun_length > 1e-6f)
 	{
-		fog.sun[0] = values[3] / sun_length;
-		fog.sun[1] = values[4] / sun_length;
-		fog.sun[2] = values[5] / sun_length;
+		fog.sun[0] = -values[3] / sun_length;
+		fog.sun[1] = -values[4] / sun_length;
+		fog.sun[2] = -values[5] / sun_length;
 	}
 	else
 	{
@@ -246,11 +248,6 @@ void xr_game_atmosphere(const float *values, int valid, const float *eye, const 
 		fog.sun[1] = 0.0f;
 		fog.sun[2] = -1.0f;
 	}
-	/* (build 96) fog.sun is the way the light goes in every cosine here; the tag's vector points at the sun, so a
-	level that asks for the original's haze (brightest toward the sun) has it turned round: xr_game.c's table */
-	if (xr_game_level_fog_toward_sun())
-		for (channel = 0; channel < 3; channel++)
-			fog.sun[channel] = -fog.sun[channel];
 	fog.bias = values[6];
 	fog.thickness = values[7] > 0.1f ? values[7] : 0.1f;
 	fog.g = values[20] < 0.0f ? 0.0f : values[20] > 0.95f ? 0.95f : values[20];
