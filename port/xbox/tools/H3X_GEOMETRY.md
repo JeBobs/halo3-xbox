@@ -110,6 +110,8 @@ swaps each element in place, so they are the offsets the renderer uses too.
 | `prt` | on | declarations 9, 10, 11 (4, 4, 12 bytes) | | **no vertices, no bytes**: count 0, size 0, stride and place in the list kept, address = the part's start |
 | `world` | off | declaration 1 | 32: position +0 (3 floats), texture coordinates +12 (2 floats), normal +20, tangent +24, binormal +28 | **20**: position +0, texture coordinates +12 |
 | `instances` | off | declaration 2 owned by the level ('sLdT', 'sbsp') | as rigid | **12** |
+| `light-pairs` | off, not in `all` | declaration 6, with `light` and word 1 alone | 20 | **4 for two buffers**: a colour of 16 bits in either half; the descriptors' strides say which, 2 (the upper) and 3 |
+| `decorators` | off, not in `all` | declaration 20 of the level | 16 | no vertices, no bytes |
 | `light` | off | declaration 6 | 20: five words | `--geometry-light-words 1` (default): **4**, word 1 (the constant term) **at offset 0**; `0,1`: 8, both in place |
 
 Why `prt` is a zero-vertex buffer and not a cleared reference: no code reads a PRT buffer's contents or count (it

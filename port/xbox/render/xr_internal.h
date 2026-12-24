@@ -254,8 +254,9 @@ void xr_log(const char *format, ...);
 /* the vertex programs, loaded once into the NV2A's program memory */
 enum xr_program
 {
-	XR_PROGRAM_2D,
 	XR_PROGRAM_MESH,           /* world and rigid meshes: with or without a lightmap, a colour a vertex; with the fog */
+	/* (after the mesh program: the largest effect's, 91 instructions at the end, reaches into this one and not that) */
+	XR_PROGRAM_2D,
 	XR_PROGRAM_MESH_SKINNED,
 	XR_PROGRAM_MESH_TERRAIN,   /* (h3_terrain.py) a terrain's second pass: four textures at the vertex's own coordinate */
 	XR_PROGRAM_COUNT
@@ -290,6 +291,7 @@ enum
 	XR_MESH_CONSTANT_COLOR,
 	XR_MESH_CONSTANT_NODE,                                     /* three rows: 89 to 91 (the shaded program) */
 	XR_MESH_CONSTANT_SUN = XR_MESH_CONSTANT_NODE,              /* xr_mesh.vp's: the fog's */
+	XR_MESH_CONSTANT_COLOR_HALF = 90,                          /* xr_mesh.vp's: two, and its c[92] */
 	XR_MESH_CONSTANT_SKINNING = 92,
 	XR_MESH_CONSTANT_LIGHT = 93,                               /* xr_mesh.vp's lightmap coordinates */
 	/* xr_mesh.vp's and xr_mesh_skinned.vp's second texture: its coordinates' scale and offset */
@@ -593,9 +595,11 @@ struct xr_mesh
 	float terrain_layer_factor[3][3];
 	/* or a colour a vertex that multiplies the constant one (an instance's baked light): four bytes (blue, green,
 	red, alpha) at vertex_colors, every vertex_color_stride bytes, in another vertex buffer. NULL: none. Not with
-	a second texture, not for skinned meshes. */
+	a second texture, not for skinned meshes. vertex_color_half: 1 or 2, a colour of 16 bits in the upper or the lower
+	half of the four bytes (h3x_lightmap.py half_colour); 0 all four. */
 	const void *vertex_colors;
 	unsigned long vertex_color_stride;
+	int vertex_color_half;
 	/* or the material's change colours: their weights in a second texture (the change colour map) at the first
 	texture's coordinates, and the colours, red, green, blue, 0 to 1 (XR_COMBINE_CHANGE_COLOR_2 and _4). NULL:
 	none. Not with a lightmap or a colour a vertex. */

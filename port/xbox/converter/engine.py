@@ -428,6 +428,8 @@ class Converter:
             stamp["sounds"] = 3     # (h3x_sound.py: every sound, a rate for each; banks of before are made again)
         if kind == "map" and self.job.console == 64:
             stamp["tool"] = recipes.map_tool(64)    # (1.0.0 made a 64 MB main menu with the wrong tools)
+        if kind == "map" and self.job.console == 64 and name in dict(recipes.CAMPAIGN):
+            stamp["light"] = 2      # (campaign64.args: the light in pairs, no decorators; maps of before are made again)
         if kind == "map":
             stamp["environment"] = recipes.map_environment(self.job.console, name)
             stamp["animations"] = recipes.animation_options(self.job.console, name)

@@ -852,9 +852,12 @@ extern "C" void geometry_sampling_compute_triangle_sample(const real_point3d *po
     {
         // PORT_XBOX (h3_campaign.py): a stripped per-vertex lighting vertex (h3x_geometry.py "light") has one or two
         // of the five words; the terms it lacks are zero
-        long count = vertex_lightprobe_stride / sizeof(unsigned long);
+        // or half of one, a colour of 16 bits ("strides" 2 and 3: light-pairs, h3x_lightmap.py whole_colour)
+        const bool half = vertex_lightprobe_stride == 2 || vertex_lightprobe_stride == 3;
+        long count = half ? 1 : vertex_lightprobe_stride / sizeof(unsigned long);
         if (count > 5)
             count = 5;
+        unsigned long whole[3];
         const unsigned long *vertex_data[3];
         vertex_data[0] = geometry_sampling_vertex_lightprobe_get(vertex_lightprobes, triangle->indices[0], count);
         vertex_data[1] = geometry_sampling_vertex_lightprobe_get(vertex_lightprobes, triangle->indices[1], count);
@@ -863,6 +866,12 @@ extern "C" void geometry_sampling_compute_triangle_sample(const real_point3d *po
         __dcbf(0, geometry_sampling_vertex_lightprobe_get(vertex_lightprobes, triangle->indices[0], count));
         __dcbf(0, geometry_sampling_vertex_lightprobe_get(vertex_lightprobes, triangle->indices[1], count));
         __dcbf(0, geometry_sampling_vertex_lightprobe_get(vertex_lightprobes, triangle->indices[2], count));
+        for (long vertex = 0; half && vertex < 3; vertex++)
+        {
+            const unsigned long bits = vertex_lightprobe_stride == 2 ? *vertex_data[vertex] >> 16 : *vertex_data[vertex] & 0xFFFF;
+            whole[vertex] = 0xFF000000UL | (bits >> 8) << 16 | ((bits >> 5 & 0x38) | (bits & 7)) * 255 / 63 << 8 | (bits & 0xFF);
+            vertex_data[vertex] = &whole[vertex];
+        }
         real_vector3d unpacked[3][5];
         memset(unpacked, 0, sizeof(unpacked));
         for (long vertex = 0; vertex < 3; vertex++)

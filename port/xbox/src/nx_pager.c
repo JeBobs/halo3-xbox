@@ -1088,6 +1088,16 @@ void xbox_page_cache_required_refused(unsigned long necessary, unsigned long mem
 	xbox_map_does_not_fit(necessary, memory_bytes);
 }
 
+/* the graphics pages moved together before a load (xbox_page_cache_join) */
+void xbox_page_cache_joined(unsigned long pages, unsigned long bytes, unsigned long free_run, unsigned long microseconds)
+{
+	char text[200];
+
+	snprintf(text, sizeof(text), "halo3-xbox: page cache split: %lu graphics pages moved together (%lu KB, %lu ms): %lu KB "
+		"free in one run\n", pages, bytes / 1024, microseconds / 1000, free_run / 1024);
+	nx_print(text);
+}
+
 /* PAGE INDEX FIT: the resource swap could not build its page index (the heap refused it): the converter's marks
 place the pages instead, and the pages' byte swap cannot be made (port_resource_swap_page needs the index) */
 void xbox_page_cache_index_missing(int marks_present)

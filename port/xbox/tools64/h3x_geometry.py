@@ -52,6 +52,15 @@ What is taken out, by class (--geometry-strip; the declaration number and every 
   light      declaration 6 (per-vertex lighting, five 32-bit words): the words --geometry-light-words names
              (default 1: the constant term, which then lies at offset 0); stride 4 a word kept
 
+and two that "all" does not include:
+
+  light-pairs  (with light, word 1 alone) two of a resource's light buffers in one: each vertex' 32 bits hold a colour
+             of 16 for either (h3x_lightmap.py half_colour), because the NV2A takes no stride that is not a multiple
+             of 4. The descriptors say which: stride 2 the upper halves (its size: all the bytes), stride 3 the lower
+             ones (the same address, size 0, so that the loader turns the words once)
+  decorators declaration 20 of the level (a decorator's copies): no bytes, as prt; for a console that draws none
+             (HALO3_XBOX_DECORATORS=0, 64 MB)
+
 rigid, skinned and prt are the default: no code of the game reads those bytes (only the Xbox 360's GPU did).
 world, instances and light are off by default because the game's geometry sampler (tu/blamlibxbox/
 geometry_sampling.cpp: the material under a collision with a terrain shader, the light an object or an effect
@@ -76,6 +85,7 @@ from h3x_map import MapError, MapFile  # noqa: E402
 
 GEOMETRY_TYPE = bytes.fromhex("8aeb8021f60a4164970c709123365545")   # render_geometry_api_resource_definition
 CLASSES = ("rigid", "skinned", "prt", "world", "instances", "light")
+EXTRA_CLASSES = ("light-pairs", "decorators")   # by name only: "all" is CLASSES
 DEFAULT_CLASSES = ("rigid", "skinned", "prt")
 DEFAULT_LIGHT_WORDS = (1,)
 LEVEL_GROUPS = ("sLdT", "sbsp")      # the tags whose geometry the game's geometry sampler reads on the processor
@@ -98,6 +108,7 @@ VECTOR_NORMAL_WORDS = {2: (24, (0, 1, 2, 3), 1), 3: (32, (0, 1, 2, 3, 6, 7), 2)}
 NORMAL_WORD = 3
 PRT_STRIDES = {9: 4, 10: 4, 11: 12}
 LIGHT_DECLARATION, LIGHT_STRIDE = 6, 20
+DECORATOR_DECLARATION, DECORATOR_STRIDE = 20, 16
 PRT_STREAM = 3                       # s_mesh.vertex_buffer_indices[3]
 
 
@@ -120,11 +131,11 @@ def parse_classes(text):
         names = list(text)
     if names == ["none"]:
         return frozenset()
-    if names == ["all"]:
-        return frozenset(CLASSES)
+    if "all" in names:
+        names = [name for name in names if name != "all"] + list(CLASSES)
     for name in names:
-        if name not in CLASSES:
-            raise MapError(f"--geometry-strip: no class '{name}' (there are: {', '.join(CLASSES)}; all; none)")
+        if name not in CLASSES + EXTRA_CLASSES:
+            raise MapError(f"--geometry-strip: no class '{name}' (there are: {', '.join(CLASSES + EXTRA_CLASSES)}; all; none)")
     return frozenset(names)
 
 
@@ -169,7 +180,7 @@ def settings(options):
 def add_arguments(parser):
     parser.add_argument("--geometry-strip", default=",".join(DEFAULT_CLASSES), metavar="CLASSES",
                         help="the vertex data the console never reads that is taken out of the render geometry: a "
-                             f"comma list of {', '.join(CLASSES)}; all; none (default {','.join(DEFAULT_CLASSES)}: what "
+                             f"comma list of {', '.join(CLASSES + EXTRA_CLASSES)}; all; none (default {','.join(DEFAULT_CLASSES)}: what "
                              "no code of the game reads. world, instances and light need the console's "
                              "geometry_sampling.cpp to read the stripped layouts: H3X_GEOMETRY.md)")
     parser.add_argument("--geometry-light-words", default=",".join(str(w) for w in DEFAULT_LIGHT_WORDS), metavar="N[,N]",
@@ -373,13 +384,15 @@ def collect(m):
 class Shape:
     """What becomes of one buffer. action: "whole", "strip" (words: the 32-bit words of each vertex that stay) or
     "empty". klass: the class that could take bytes out of it (None: no class does); why: if it is left whole
-    all the same, the reason."""
-    __slots__ = ("buffer", "action", "klass", "words", "count", "stride", "size", "offset", "why", "convert_normal_word")
+    all the same, the reason. partner: the other light buffer of a pair ("paired": the one whose colours lie in
+    its partner's words); terms: the retail word 1 of each of its vertices then (build)."""
+    __slots__ = ("buffer", "action", "klass", "words", "count", "stride", "size", "offset", "why", "convert_normal_word",
+                 "partner", "terms")
 
     def __init__(self, buffer):
         self.buffer, self.action, self.klass, self.words, self.why = buffer, "whole", None, None, ""
         self.count, self.stride, self.size, self.offset = buffer.count, buffer.stride, buffer.size, buffer.offset
-        self.convert_normal_word = None
+        self.convert_normal_word = self.partner = self.terms = None
 
 
 class Strip:
@@ -434,6 +447,8 @@ def _decide(geometry, shape, classes, light_words, packed_normals=False):
         stride, words, shape.klass, wanted = PRT_STRIDES[b.declaration], (), "prt", None
     elif b.declaration == LIGHT_DECLARATION:
         stride, words, shape.klass, wanted = LIGHT_STRIDE, light_words, "light", None
+    elif b.declaration == DECORATOR_DECLARATION and geometry.group in LEVEL_GROUPS:
+        stride, words, shape.klass, wanted = DECORATOR_STRIDE, (), "decorators", None
     else:
         return
     if shape.klass not in classes:
@@ -450,12 +465,22 @@ def _decide(geometry, shape, classes, light_words, packed_normals=False):
         shape.why = "no mesh uses it"
     elif wanted and any(use != wanted for use in b.uses):
         shape.why = "a mesh of another vertex type, or another stream, uses it"
-    elif shape.klass == "prt":
+    elif shape.klass in ("prt", "decorators"):
         shape.action, shape.count, shape.size = "empty", 0, 0
     else:
         shape.action, shape.words = "strip", tuple(words)
         shape.stride = 4 * len(words)
         shape.size = b.count * shape.stride
+
+
+def _pair_lights(strip):
+    """light-pairs: a resource's light buffers two and two, by length (the shorter one's colours fit in the other's)."""
+    lights = sorted((s for s in strip.shapes if s.klass == "light" and s.action == "strip" and s.words == (1,)),
+                    key=lambda s: -s.count)
+    for upper, lower in zip(lights[::2], lights[1::2]):
+        upper.partner, lower.partner = lower, upper
+        upper.stride, lower.stride = 2, 3
+        lower.action, lower.size = "paired", 0
 
 
 def _shared_tables(m, geometries):
@@ -543,6 +568,8 @@ def plan(m, geometries, options=None):
             continue
         if not any(shape.action != "whole" for s in members for shape in s.shapes):
             continue
+        if "light-pairs" in classes and len(members) == 1:
+            _pair_lights(first)
         # the new offsets: the buffers in their retail order, each on 4 bytes, each slot as long as the longest of
         # the members' buffers there; a slot that is empty in all of them points at the part's start
         slots = range(len(first.shapes))
@@ -558,6 +585,9 @@ def plan(m, geometries, options=None):
             if longest:
                 cursor = offset + longest
         for s in members:
+            for shape in s.shapes:
+                if shape.action == "paired":
+                    shape.offset = shape.partner.offset
             s.method = "strip" if s.geometry.has_data else "tables"
             s.new_size = max([shape.offset + shape.size for shape in s.shapes if shape.size], default=0)
     return strips
@@ -585,7 +615,9 @@ def build(strip, primary):
     out = bytearray(strip.new_size)
     for shape in strip.shapes:
         b = shape.buffer
-        if b.size == 0 or shape.action == "empty":
+        if shape.partner and b.offset + b.size <= len(primary):
+            shape.terms = struct.unpack_from(f">{b.count * 5}I", primary, b.offset)[1::5]
+        if b.size == 0 or shape.action in ("empty", "paired"):
             continue
         if b.offset + b.size > len(primary):
             raise MapError(f"resource {strip.resource} ({strip.geometry.name}): {b.describe()} runs past its part")
@@ -687,7 +719,7 @@ def summary(strips, required, log):
                 name = DECLARATION_NAMES.get(b.declaration, "?")
                 key = (f"{b.declaration:2d} {name}" + (" (level)" if shape.klass == "instances" else
                                                        " (models)" if shape.klass == "rigid" else ""),
-                       str(b.stride), str(shape.stride) if shape.action == "strip" else "0" if shape.action == "empty" else "")
+                       str(b.stride), str(shape.stride) if shape.action in ("strip", "paired") else "0" if shape.action == "empty" else "")
             row = rows[key]
             row["buffers"] += 1
             row["vertices"] += b.count if b.kind == "vertex" else 0

@@ -296,8 +296,8 @@ static struct
 	unsigned long start; /* its first instruction's slot in the program memory */
 } programs[XR_PROGRAM_COUNT] =
 {
-	{ program_2d, sizeof(program_2d) / sizeof(program_2d[0]), 0 },
 	{ program_mesh, sizeof(program_mesh) / sizeof(program_mesh[0]), 0 },
+	{ program_2d, sizeof(program_2d) / sizeof(program_2d[0]), 0 },
 	{ program_mesh_skinned, sizeof(program_mesh_skinned) / sizeof(program_mesh_skinned[0]), 0 },
 	{ program_mesh_terrain, sizeof(program_mesh_terrain) / sizeof(program_mesh_terrain[0]), 0 },
 };

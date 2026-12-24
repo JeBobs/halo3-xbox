@@ -661,6 +661,7 @@ extern "C" void xbox_pager_borrow(unsigned long begin, unsigned long end);
 extern "C" void xbox_pager_borrowed_back(const char *why);
 extern "C" void tag_resource_page_table_compute_resize_sizes(
     c_tag_resource_page_table *table, unsigned long *out_necessary_size, unsigned long *out_reading_size);
+extern "C" void xbox_page_cache_join(c_tag_resource_page_table *table);
 extern "C" void tag_resource_page_table_compact_pages(c_tag_resource_page_table *table)
 {
     tag_resource_page_table_dispose_idle_pages(table);
@@ -674,8 +675,13 @@ extern "C" void tag_resource_page_table_compact_pages(c_tag_resource_page_table 
         unsigned long necessary = 0, reading = 0;
         s_lruv_cache *room = table->m_lruv_cache.m_cache;
         tag_resource_page_table_compute_resize_sizes(table, &necessary, &reading);
-        if (xbox_page_cache_memory_end() ||
-            (room && ((unsigned long)room->maximum_page_count << room->page_size_bits) > necessary + reading))
+        if (xbox_page_cache_memory_end())
+        {
+            // (the split: the GPU's pages alone move, which no animation is on)
+            xbox_page_cache_join(table);
+            return;
+        }
+        if ((room && ((unsigned long)room->maximum_page_count << room->page_size_bits) > necessary + reading))
             return;
     }
     s_lruv_cache *cache = table->m_lruv_cache.m_cache;
@@ -1829,6 +1835,9 @@ extern "C" int port_resource_page_class(const s_port_resource_zone_view *view, u
 // (and the converter's mark for the same, h3x_resources.py page_flags: 1 marked, 0 not, -1 no such page)
 extern "C" int port_resource_page_marked(const s_port_resource_zone_view *view, unsigned int page_index);
 extern "C" void xbox_page_cache_mismatch(long page, int marked, unsigned long resource);
+extern "C" void xbox_page_cache_joined(unsigned long pages, unsigned long bytes, unsigned long free_run, unsigned long microseconds);
+extern "C" void nx_gpu_wait_until_idle(void);
+extern "C" unsigned long long nx_microseconds(void);
 // PAGE INDEX FIT: no page index (the heap refused it): a line, once a map (nx_pager.c)
 extern "C" void xbox_page_cache_index_missing(int marks_present);
 // (h3_seams) the pool's pages by the window's own entries (nx_kernel.c), a setting, and the line after a load (nx_pager.c)
@@ -2345,6 +2354,58 @@ extern "C" void xbox_page_cache_check_required(c_tag_resource_page_table *table,
     tag_resource_page_table_compute_resize_sizes(table, &necessary, &reading);
     xbox_page_cache_required_refused(necessary, (unsigned long)xbox_page_cache_memory_pages(&table->m_lruv_cache) <<
         table->m_lruv_cache.m_cache->page_size_bits, xbox_split_refused - refused_before);
+}
+
+// The memory part's free pages made one run: a zone set's largest page (Sierra 117's lightmap, 1.5 MB) found the last
+// set's room in pieces. The GPU's pages move down in their order, each inside one run of physical memory; the
+// processor's, and one still locked or being read, stay. Its callers hold the cache's locks (compact_pages).
+extern "C" void xbox_page_cache_join(c_tag_resource_page_table *table)
+{
+    c_tag_resource_page_table::c_tag_resource_lruv_cache *lruv = &table->m_lruv_cache;
+    s_lruv_cache *cache = lruv->m_cache;
+    if (!cache)
+        return;
+    const long memory_pages = xbox_page_cache_memory_pages(lruv);
+    const unsigned long long from = nx_microseconds();
+    unsigned long moved = 0, bytes = 0;
+    long page = 0;
+    xbox_seams_update((unsigned long)lruv->m_buffer.m_address, (unsigned long)memory_pages << cache->page_size_bits,
+        cache->page_size_bits);
+    for (long handle = cache->first_block_index; handle != -1; handle = xbox_lruv_block(cache, handle)->next_block_index)
+    {
+        s_lruv_block *block = xbox_lruv_block(cache, handle);
+        if (block->page_index >= memory_pages)
+            break;
+        long target = block->page_index;
+        for (int run = 0; run < xbox_seams.count; run++)
+        {
+            const long first = xbox_seams.first[run] > page ? xbox_seams.first[run] : page;
+            if (first < target && first + block->page_count <= xbox_seams.end[run])
+                target = first;
+        }
+        unsigned int resource;
+        if (target < block->page_index && !xbox_page_class(handle, &resource))
+        {
+            if (!moved)
+            {
+                // (no frame still draws from them, and the free pages are the cache's again)
+                nx_gpu_wait_until_idle();
+                xbox_pager_borrowed_back("the graphics pages joined");
+            }
+            table->m_published_interface->prepare_for_move(handle);
+            if (table->get_resource_page_from_handle(handle).get_state() == 3)
+            {
+                tag_resource_page_handle_lruv_move(table, handle, block->page_index, target);
+                block->page_index = target;
+                moved++;
+                bytes += (unsigned long)block->page_count << cache->page_size_bits;
+            }
+        }
+        page = block->page_index + block->page_count;
+    }
+    if (moved)
+        xbox_page_cache_joined(moved, bytes, (unsigned long)(memory_pages > page ? memory_pages - page : 0) <<
+            cache->page_size_bits, (unsigned long)(nx_microseconds() - from));
 }
 
 // after a load (the same override): the memory part's free ranges, lent to the pager until the cache wants them

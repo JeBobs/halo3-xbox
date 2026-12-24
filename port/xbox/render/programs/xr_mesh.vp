@@ -42,7 +42,11 @@
 # c[85] to c[87]  the texture coordinates' sign repair, scale and offset
 # c[88]           the vertex colour: the material's
 # c[89]           minus the sun's direction in the view's axes
-# c[92]           x: 1 with a colour a vertex (v[COL0]), 0 without; y: one less x
+# c[90], c[91]    a colour of 16 bits in half of v[COL0]'s 32 (two instances share the buffer: h3x_lightmap.py,
+#                 half_colour); zeros without:
+#                 c[90] x: 255 / 8 (a hair more) for the upper half, y: for the lower
+#                 c[91] 8 / 255 (red, blue), 64 / 63 (green), 1 / 8, 0
+# c[92]           x: 1 with a colour a vertex (v[COL0]), 0 without; y: 1 without any; z: the alpha that adds
 # c[93]           a lightmap's coordinates (v[TEX1]): x 65536, y 1 / 65535,
 #                 z 0, w 1; zeros without one
 # c[94], c[95]    the second texture's scale and offset at the first's
@@ -86,7 +90,15 @@ MUL R0, R0, c[86];
 ADD o[TEX0], R0, c[87];
 #
 # The colour: the vertex's (times c[92].x) or one (c[92].y), times the material's.
-MAD R1, v[COL0], c[92].x, c[92].y;
+# Or from half of the vertex's: its bytes in eighths (R2.x, R2.z) are red and blue, green's six bits are what they
+# have over a whole number.
+MAD R1, v[COL0], c[92].x, c[92].yyyz;
+DP3 R2.x, v[COL0].wyzz, c[90].xyzz;
+DP3 R2.z, v[COL0].xzzz, c[90].xyzz;
+EXP R4.y, R2.x;
+EXP R7.y, R2.z;
+MAD R2.y, R7.y, c[91].z, R4.y;
+MAD R1.xyz, R2.xyzz, c[91].xyxx, R1;
 MUL o[COL0], R1, c[88];
 #
 # The fog, as the Xbox 360's atmosphere (render_lightmap_shadows_compute_scattering

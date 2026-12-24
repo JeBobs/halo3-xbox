@@ -1848,7 +1848,14 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 
 			mesh.color[channel] = value > 1.0f ? 1.0f : value;
 		}
-		if (source->light_kind == 2 && source->light_vertices && source->light_stride >= 4)
+		if (source->light_kind == 2 && source->light_vertices && (source->light_stride == 2 || source->light_stride == 3))
+		{
+			/* (h3x_geometry.py, light-pairs) a word a vertex for two instances: this one's half of it */
+			mesh.vertex_colors = source->light_vertices;
+			mesh.vertex_color_stride = 4;
+			mesh.vertex_color_half = (int)source->light_stride - 1;
+		}
+		else if (source->light_kind == 2 && source->light_vertices && source->light_stride >= 4)
 		{
 			/* (word 1 of the light's five: the second of the words a map keeps, or its only one) */
 			mesh.vertex_colors = (const unsigned char *)source->light_vertices + (source->light_stride >= 8 ? 4 : 0);

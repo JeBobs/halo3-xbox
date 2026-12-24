@@ -1447,16 +1447,24 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 		xr_state_constants(XR_MESH_CONSTANT_NODE, &identity[0][0], 3);
 	}
 
-	/* (build 84) the one mesh program's switches (programs/xr_mesh.vp): a colour a vertex or none (c[92]), a
+	/* (build 84) the one mesh program's switches (programs/xr_mesh.vp): a colour a vertex or none (c[90] to c[92]), a
 	lightmap's coordinates or none (c[93]), and with a lightmap no second texture at the first's coordinates (c[94],
 	c[95]) */
 	if (mesh->kind != XR_MESH_SKINNED && !shade)
 	{
 		static const float light[4] = { 65536.0f, UNSIGNED_SHORT_SCALE, 0.0f, 1.0f };
-		static const float vertex_color[4] = { 1.0f, 0.0f, 0.0f, 0.0f }, material_color[4] = { 0.0f, 1.0f, 0.0f, 0.0f };
+		/* c[90] to c[92]: no colour a vertex; one of four bytes; one in the upper, in the lower half of them. A byte's
+		eighths (the whole ones a hair over, so that none falls below), and back. */
+#define EIGHTHS (255.0f / 8.0f * (1.0f + 1.0f / 8192.0f))
+		static const float color_switch[4][3][4] = {
+			{ { 0.0f }, { 0.0f }, { 0.0f, 1.0f, 1.0f, 0.0f } },
+			{ { 0.0f }, { 0.0f }, { 1.0f, 0.0f, 0.0f, 0.0f } },
+			{ { EIGHTHS }, { 8.0f / 255.0f, 64.0f / 63.0f, 1.0f / 8.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f } },
+			{ { 0.0f, EIGHTHS }, { 8.0f / 255.0f, 64.0f / 63.0f, 1.0f / 8.0f, 0.0f }, { 0.0f, 0.0f, 1.0f, 0.0f } },
+		};
 		static const float zeros[2][4];
 
-		xr_state_constants(XR_MESH_CONSTANT_SKINNING, colored ? vertex_color : material_color, 1);
+		xr_state_constants(XR_MESH_CONSTANT_COLOR_HALF, &color_switch[colored ? 1 + mesh->vertex_color_half : 0][0][0], 3);
 		xr_state_constants(XR_MESH_CONSTANT_LIGHT, lit ? light : zeros[0], 1);
 		if (lit)
 			xr_state_constants(XR_MESH_CONSTANT_TEXCOORD1_SCALE, &zeros[0][0], 2);

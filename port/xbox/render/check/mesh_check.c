@@ -209,6 +209,8 @@ static void fetch(int slot, unsigned long vertex, float v[4])
 		}
 		else if (type == 4)
 			v[index] = (float)data[index] / 255.0f;
+		else if (type == 0)   /* (Direct3D's order: blue, green, red, alpha) */
+			v[index] = (float)data[index == 3 ? 3 : 2 - index] / 255.0f;
 		else
 			printf("  ERROR: array type %lu in slot %d\n", type, slot);
 	}
@@ -310,7 +312,10 @@ static void run_program(const unsigned long *w, unsigned long vertex, float out[
 			break;
 		}
 		case 4: ilu_out[0] = ilu_out[1] = ilu_out[2] = ilu_out[3] = (float)(1.0 / sqrt(fabs((double)in[2][0]))); break; /* RSQ */
-		case 5: ilu_out[2] = (float)pow(2.0, (double)in[2][0]); break;                                      /* EXP (z alone) */
+		case 5:                                                                                              /* EXP (y and z) */
+			ilu_out[1] = (float)((double)in[2][0] - floor((double)in[2][0]));
+			ilu_out[2] = (float)pow(2.0, (double)in[2][0]);
+			break;
 		case 7:                                                                                            /* LIT */
 			ilu_out[0] = ilu_out[3] = 1.0f;
 			ilu_out[1] = in[2][0] > 0.0f ? in[2][0] : 0.0f;
@@ -784,6 +789,67 @@ static void check_specular(void)
 		specular_failures++;
 }
 
+/* ---------- a colour a vertex: four bytes of its own, or 16 bits in either half of four that two instances share
+(h3x_lightmap.py whole_colour: what the half must come out as) */
+
+static int color_failures;
+
+static void check_vertex_colors(void)
+{
+	static const float projection[16] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1 };
+	static const unsigned short indices[3] = { 0, 1, 2 };
+	static float vertices[15];
+	unsigned long colors[3];
+	struct xr_mesh mesh;
+	double worst_color = 0.0;
+	int turn, half, i, k;
+
+	memset(&mesh, 0, sizeof(mesh));
+	mesh.kind = XR_MESH_WORLD;
+	mesh.primitive = XR_TRIANGLES;
+	mesh.vertices = vertices;
+	mesh.vertex_count = 3;
+	mesh.vertex_stride = 20;
+	mesh.texcoord_offset = 12;
+	mesh.indices = indices;
+	mesh.index_count = 3;
+	mesh.view_projection = projection;
+	mesh.texture_scale[0] = mesh.texture_scale[1] = 1.0f;
+	mesh.alpha_test = -1;
+	mesh.color[0] = mesh.color[1] = mesh.color[2] = mesh.color[3] = 1.0f;
+	mesh.vertex_color_stride = 4;
+	for (turn = 0; turn < 60; turn++)
+	{
+		for (i = 0; i < 3; i++)
+			colors[i] = (unsigned long)(turn * 3 + i) * 0x9E3779B1UL ^ (unsigned long)(turn * 3 + i) << 13;
+		if (turn == 0)
+			colors[1] = 0xFFFFFFFFUL;
+		for (half = -1; half < 3; half++)
+		{
+			mesh.vertex_colors = half < 0 ? NULL : colors;
+			mesh.vertex_color_half = half < 0 ? 0 : half;
+			arena_used = 0;
+			if (!xr_mesh_draw(&mesh))
+				color_failures++;
+			for (i = 0; i < 3; i++)
+			{
+				const unsigned long bits = half == 1 ? colors[i] >> 16 : colors[i] & 0xFFFF;
+				const unsigned long wanted = half < 0 ? 0xFFFFFFFFUL : half == 0 ? colors[i] : 0xFF000000UL |
+					(bits >> 8) << 16 | ((bits >> 5 & 0x38) | (bits & 7)) * 255 / 63 << 8 | (bits & 0xFF);
+				float out[16][4];
+
+				run_program(words_mesh, (unsigned long)i, out);
+				for (k = 0; k < 4; k++)
+					worst_color = worst(worst_color, fabs(out[3][k] * 255.0 -
+						(double)(wanted >> (k == 3 ? 24 : 16 - 8 * k) & 255)));
+			}
+		}
+	}
+	printf("colours a vertex: at most %.2f of 255 off\n", worst_color);
+	if (worst_color > 2.5)
+		color_failures++;
+}
+
 int main(void)
 {
 	static const unsigned long frames[] = { 0, 37, 200, 333, 479 };
@@ -801,7 +867,8 @@ int main(void)
 	depth_reversed = 0;
 	check_fog();
 	check_specular();
-	printf("%d cubes, %d fogs and %d speculars failed, %d interpreter errors\n", failures, fog_failures, specular_failures,
-		run_errors);
-	return failures || fog_failures || specular_failures || run_errors ? 1 : 0;
+	check_vertex_colors();
+	printf("%d cubes, %d fogs, %d speculars and %d colours failed, %d interpreter errors\n", failures, fog_failures,
+		specular_failures, color_failures, run_errors);
+	return failures || fog_failures || specular_failures || color_failures || run_errors ? 1 : 0;
 }

@@ -15,12 +15,15 @@
 --fp-side=64
 --policy=bump=none
 --lightmap-side=256
---geometry-strip=all
+--geometry-strip=all,light-pairs,decorators
+# (a console of 64 MB draws no decorators: HALO3_XBOX_DECORATORS=0. Only the 'dctr' tags name these)
+--drop=levels\shared\decorators\*
 # the light of a vertex: its colour alone (word 0, the light's direction, only turned an object's shading beside such a
 # surface): Sierra 117's first area has 712,414 of them, 2.7 MB
 --geometry-light-words=1
-# the Arbiter's own arms (the player is the Chief) and the birds
+# the Arbiter's and the Elites' own arms (the player is the Chief) and the birds
 --drop=objects\characters\dervish\fp\*
+--drop=objects\characters\elite\fp_*
 --drop-flocks
 --half-pairs=none
 # the Chief, his arms and the marines' faces a step up: what the player looks at most

@@ -1954,9 +1954,10 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
         draw.light_vertices = port_xbox_instance_light.vertices;
         draw.light_stride = port_xbox_instance_light.stride;
     }
-    // (h3_campaign.py: a stripped per-vertex lighting buffer, --geometry-light-words 0,1, is 8 bytes a vertex with the
-    // converter's colour still at offset 4; xr_game.c takes any stride of 8 and more)
-    else if (port_xbox_instance_light.kind == 2 && port_xbox_instance_light.stride >= 8 &&
+    // (h3_campaign.py: a stripped per-vertex lighting buffer, --geometry-light-words, is 8 bytes a vertex with the
+    // converter's colour still at offset 4, or 4 bytes, the colour alone; "strides" 2 and 3 are the halves of a pair:
+    // xr_game.c)
+    else if (port_xbox_instance_light.kind == 2 && port_xbox_instance_light.stride >= 2 &&
         port_xbox_instance_light.count == (long)resource->get_vertex_count())
     {
         draw.light_kind = 2;

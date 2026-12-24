@@ -494,6 +494,22 @@ def colour_of(values, k, gamma):
     return out
 
 
+def half_colour(colour):
+    """A D3DCOLOR in 16 bits (h3x_geometry.py, light-pairs): red's upper five bits and green's upper three, blue's
+    upper five and green's lower three. The renderer (programs/xr_mesh.vp) takes each byte whole for red and for blue,
+    green's bits with it: the five are chosen with them in place (at most 4 of 255 off, 7 at the ends)."""
+    red, green, blue = colour >> 16 & 0xFF, colour >> 8 & 0xFF, colour & 0xFF
+    green = (green * 63 + 127) // 255
+    upper, lower = green >> 3, green & 7
+    return (min(31, max(0, red - upper + 4) >> 3) << 3 | upper) << 8 | min(31, max(0, blue - lower + 4) >> 3) << 3 | lower
+
+
+def whole_colour(half):
+    """What the renderer makes of a half_colour: the D3DCOLOR (geometry_sampling.cpp does the same sum)."""
+    upper, lower = half >> 8, half & 0xFF
+    return 0xFF << 24 | upper << 16 | ((upper & 7) << 3 | lower & 7) * 255 // 63 << 8 | lower
+
+
 def rewrite_vertices(m, parts, retail, strips, lit, options, log):
     """The per-vertex lighting of the baked lightmaps' geometry (vertex declaration 6: five 32-bit words a vertex,
     word 1 the constant term): word 1 becomes the colour a lightmap texel would have, min(1, k * term / 4) ^ (1 /
@@ -506,6 +522,8 @@ def rewrite_vertices(m, parts, retail, strips, lit, options, log):
     SHOULDER[0] = getattr(options, "lightmap_shoulder", 0.0)
     for strip in strips:
         if strip.resource not in lit:
+            if strip.method == "strip" and any(shape.partner for shape in strip.shapes):
+                raise MapError(f"resource {strip.resource}: its light is in pairs (light-pairs) and nothing lights it")
             continue
         primary = by_segment.get((strip.segment, 0))
         if primary is None:
@@ -517,6 +535,26 @@ def rewrite_vertices(m, parts, retail, strips, lit, options, log):
         for shape in strip.shapes:
             b = shape.buffer
             if b.kind == "index" or b.declaration != 6 or not shape.count:
+                continue
+            if shape.partner:
+                if shape.action == "paired":
+                    continue
+                halves = []
+                for one in (shape, shape.partner):
+                    values = DIRECTIONS[0].vertices.get((strip.resource, one.buffer.index)) if DIRECTIONS[0] else None
+                    if values is not None and len(values) != one.count:
+                        values = None
+                    along += values is not None
+                    colours = []
+                    for v, term in enumerate(one.terms):
+                        value = values[v] if values is not None else None
+                        if value is None and term not in memo:
+                            memo[term] = vertex_colour(term, k, gamma)
+                        colours.append(half_colour(memo[term] if value is None else colour_of(value, k, gamma)))
+                    halves.append(colours + [0] * (shape.count - one.count))
+                    buffers += 1
+                    vertices += one.count
+                struct.pack_into(f">{shape.count}I", data, shape.offset, *(a << 16 | c for a, c in zip(*halves)))
                 continue
             # (h3_campaign.py) a buffer --geometry-light-words stripped keeps the words it names, in rising order, at
             # 4 bytes each (h3x_geometry.py): word 1 is then at 4 x its place among them. Before, such a buffer was

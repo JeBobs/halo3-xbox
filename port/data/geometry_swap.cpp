@@ -179,6 +179,16 @@ extern "C" uint32_t port_geometry_swap_vertices(uint32_t declaration, uint32_t s
         return k_port_geometry_unknown_declaration;
     if ((uint64_t)vertex_count * stride > data_size)
         return k_port_geometry_size_mismatch;
+    if (declaration == 6 && stride == 2) {
+        // Two buffers of per-vertex light in one (port/xbox/tools64/h3x_geometry.py, light-pairs): a word a vertex,
+        // whatever the stride says. The other buffer of the pair (stride 3) has no size and does not come here.
+        uint8_t *word = (uint8_t *)data;
+        for (uint32_t offset = 0; offset + 4 <= data_size; offset += 4, word += 4) {
+            const uint8_t first = word[0], second = word[1];
+            word[0] = word[3], word[1] = word[2], word[2] = second, word[3] = first;
+        }
+        return k_port_geometry_ok;
+    }
 
     uint32_t types[8], offsets[8], count = 0;
     while (port_geometry_vertex_declaration_element(declaration, count, &types[count], &offsets[count]))

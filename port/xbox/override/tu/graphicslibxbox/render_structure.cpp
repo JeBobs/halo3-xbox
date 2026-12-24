@@ -2386,7 +2386,8 @@ void c_structure_renderer::render_decorators()
                 const c_rasterizer_vertex_buffer *instance_buffer = render_geometry_get_vertex_buffer(
                     &bsp->decorator_instance_buffer, group.instance_buffer_index);
                 if (!vertices || !vertices->get_d3d_buffer() || !instance_buffer || !instance_buffer->get_d3d_buffer() ||
-                    instance_buffer->get_vertex_stride() != 16 || geometry.compression_info.count <= 0 ||
+                    instance_buffer->get_vertex_stride() != 16 || instance_buffer->get_vertex_count() == 0 ||
+                    geometry.compression_info.count <= 0 ||
                     model->instance_starting_mesh_index < 0 || model->instance_starting_mesh_index >= geometry.meshes.count ||
                     set->texture.index == NONE)
                     continue;

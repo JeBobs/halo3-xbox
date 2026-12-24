@@ -1017,12 +1017,21 @@ Converted only when named (`verify_recipes.py ... --console 64 --maps 005_intro,
   rest is the actors' thinking. In xemu, the same fight: 1,919 reads in ten seconds before, 571 after.
   `HALO3_PROBE_MAP=010_jungle HALO3_PROBE_TOUR=20 HALO3_PROBE_TOUR_FIRST=6 HALO3_PROBE_SQUADS=26 HALO3_PROBE_FACE=2`, with
   `HALO3_DATA=T:\h3xtest` so that its checkpoints do not take the place of the player's.
-- **The light a vertex** is one word, its colour (`--geometry-light-words=1`): 2.7 MB less in Sierra 117's zone set 1.
-- **What does not fit.** A zone set's graphics pages must be in memory together: 19.5 MB on the console, 18.7 MB in
-  xemu. Sierra 117's need 16.6 to 19.3 MB, but 20.9 (zone set 9) and 22.4 (zone set 11). A switch to one that does not
-  fit stops with "THIS MAP DOES NOT FIT", not at a null vertex buffer. So does the console's switch from zone set 6 to 7,
-  whose pages would fit: they need one free run of 1,496 KB (the lightmap's page 399), and what 6 leaves is in pieces, the
-  largest 1,324 KB. Nothing moves a page to join them (tag_resource_page_table_compact_pages).
+- **The light a vertex** is its colour alone (`--geometry-light-words=1`), and in a campaign level 16 bits of it
+  (`--geometry-strip=...,light-pairs`, `h3x_geometry.py`): two instances share a buffer, each in its half of the four
+  bytes, because the NV2A takes no stride that is not a multiple of 4. The mesh program picks the half
+  (`programs/xr_mesh.vp`, c[90] and c[91]). At most 7 of 255 from the colour in 32 bits, 2 on average; 2 MB less in
+  zone set 9. (Until 2026-12-23 `render_mesh.cpp` refused a light of 4 bytes a vertex: on 64 MB every instance of every
+  map, its trees and rocks, was drawn without its baked light.)
+- **No decorators.** A console of 64 MB draws none, so a campaign level's map has no data for them (`decorators`, and
+  `--drop=levels\shared\decorators\*`): 1.2 MB less in zone set 11. `HALO3_XBOX_DECORATORS=1` draws none either then.
+- **What fits.** A zone set's graphics pages must be in memory together: 19.4 MB on the console, 18.6 MB in xemu, less
+  0.1 to 0.6 MB that objects still in use hold of the last one. Sierra 117's need 8.3 to 17.8 MB, and 19.0 in the
+  closing scene (zone set 11: 0.4 MB to spare on the console; it does not fit in xemu). A switch to one that does not fit
+  stops with "THIS MAP DOES NOT FIT", not at a null vertex buffer.
+- **The free memory is one run.** A page needs its memory in one piece (Sierra 117's largest: 3.1 MB), and what the last
+  zone set leaves is in many. Before a load the graphics pages that stay are moved together
+  (`xbox_page_cache_join`, `tag_resource_cache_paging.cpp`; once the GPU is idle): 3 to 370 ms, a line in the log.
 - **One campaign level is cached at a time** (`xbox_storage.c` cache_layout), so the loader's copy of Arrival ahead of
   time waits while another level is loaded (`cache_files_windows_request_map_load`).
 
