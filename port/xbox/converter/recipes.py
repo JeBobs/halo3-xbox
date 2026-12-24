@@ -120,7 +120,8 @@ def map_options(console, name):
     """h3x_resources.py's options for a map on a console of 128 or 64 MB: the texture raises first, then the
     recipe."""
     raises = [f"@look/raises/{name}.{console}.args"] if name in _RAISES.get(console, ()) else []
-    return raises + _recipe(console, name)
+    # (Sunder's "Bicubic Sharper" at its own strength, tools64/h3x_sharper.py)
+    return raises + _recipe(console, name) + (["--sharper=0.5"] if console == 64 else [])
 
 
 def _recipe(console, name):

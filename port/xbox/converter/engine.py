@@ -178,23 +178,29 @@ def sound_library():
     return prebuilt_library("h3x_sound_dsp")
 
 
-def deflate_library(folder):
-    """The page compressor (h3x_deflate.c with zlib 1.3, so that every computer writes the same bytes): the
-    package's, else built into folder with the C compiler (cc). None if neither (then Python's own zlib)."""
-    path = prebuilt_library("h3x_deflate")
+def built_library(folder, name, include, more=()):
+    """A library of the converter's (tools/<name>.c): the package's, else built into folder with the C compiler (cc).
+    None if neither."""
+    path = prebuilt_library(name)
     if path:
         return path
-    zlib_dir = os.path.join(TOOLS, "zlib")
-    sources = [os.path.join(TOOLS, "h3x_deflate.c")] + \
-        [os.path.join(zlib_dir, f + ".c") for f in ("adler32", "crc32", "deflate", "trees", "zutil")]
-    out = os.path.join(folder, "h3x_deflate" + LIBRARY_SUFFIX)
+    include = os.path.join(TOOLS, include)
+    sources = [os.path.join(TOOLS, name + ".c")] + [os.path.join(include, f + ".c") for f in more]
+    out = os.path.join(folder, name + LIBRARY_SUFFIX)
     try:
         if not os.path.exists(out) or any(os.path.getmtime(s) > os.path.getmtime(out) for s in sources):
-            subprocess.run([shutil.which("cc") or shutil.which("gcc") or "cc", "-O2", "-shared", "-fPIC", "-I", zlib_dir, "-o", out] + sources, check=True,
+            subprocess.run([shutil.which("cc") or shutil.which("gcc") or "cc", "-O2", "-ffp-contract=off", "-shared", "-fPIC",
+                            "-I", include, "-o", out] + sources, check=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return out
     except (OSError, subprocess.CalledProcessError):
         return None
+
+
+def deflate_library(folder):
+    """The page compressor (h3x_deflate.c with zlib 1.3, so that every computer writes the same bytes), or None (then
+    Python's own zlib)."""
+    return built_library(folder, "h3x_deflate", "zlib", ("adler32", "crc32", "deflate", "trees", "zutil"))
 
 
 def format_seconds(seconds):
@@ -227,6 +233,7 @@ class Converter:
         self.step_started = None
         self.step_weight = 0.0
         self.deflate_lib = None
+        self.texels_lib = None
 
     # --- control ------------------------------------------------------------------------------------------
 
@@ -397,6 +404,11 @@ class Converter:
 
     def prepare_libraries(self):
         self.deflate_lib = deflate_library(self.work)
+        # (the filter that makes a 64 MB map's textures smaller, h3x_sharper.py)
+        self.texels_lib = built_library(self.work, "h3x_texels", "stb")
+        if not self.texels_lib:
+            self.log("note: no C compiler for the texture filter: a 64 MB console's textures are the discs' own smaller "
+                     "levels (softer)")
         if not self.deflate_lib:
             self.log("note: no C compiler for the page compressor: Python's own zlib compresses the pages (the maps "
                      "are as good, but their bytes may differ from other copies of the converter)")
@@ -514,6 +526,8 @@ class Converter:
             env.setdefault("H3X_SOUND_BUILD", self.work)
         if self.deflate_lib:
             env["H3X_DEFLATE_LIB"] = self.deflate_lib
+        if self.texels_lib:
+            env["H3X_TEXELS_LIB"] = self.texels_lib
         command = worker_command(tool, args)
         kwargs = {}
         if sys.platform == "win32":

@@ -43,7 +43,9 @@ from array import array
 
 import h3x_display
 import h3x_pixels as pixels
+import h3x_sharper
 import h3x_xenos as xenos
+from h3x_map import MapError
 
 X, Y, Z, W, ZERO, ONE = range(6)
 MARK = 1 << 17
@@ -296,10 +298,48 @@ def dxn_to_dxt5(rows):
     return bytes(out)
 
 
-def build(d3d_format, full_width, full_height, drop, source_levels, read, dxt1=None, display=False):
+SHARPER_LOG = []
+
+
+def sharper_levels(d3d_format, full_width, full_height, source_levels, read, width, height, name, strength):
+    """--sharper: every level from the retail texture's largest (h3x_sharper.py) -> [(width, height, texels or
+    blocks in row order)], or None where the retail levels stay: no library, no largest level in the maps, DXT1
+    with transparent texels."""
+    if not h3x_sharper.library():
+        return None
+    code = SAME.get(d3d_format & 63, d3d_format & 63)
+    c = channels(d3d_format)
+
+    def retail(level):
+        """The retail level's texels, or None."""
+        w, h = max(full_width >> level, 1), max(full_height >> level, 1)
+        try:
+            rows = pixels.unswap(read(level), xenos.endian(d3d_format))
+        except MapError:
+            return None
+        if code in DXT_NAMES and c == (X, Y, Z, W):
+            return h3x_sharper.decode(rows, code, w, h)
+        rgba = bytearray(w * h * 4)
+        for i, plane in enumerate(colour_planes(decode_stored(code, w, h, rows, d3d_format), c)):
+            rgba[i::4] = bytes(plane)
+        return bytes(rgba)
+
+    largest = retail(0)
+    if largest is None:
+        return None
+    if c[3] <= W and c[3] == c[0]:
+        strength = 0.0      # (one channel, the alpha too: alpha is not sharpened)
+    SHARPER_LOG.append(name)
+    return [(w, h, h3x_sharper.encode(name, w, h, texels) if name in h3x_sharper.DXT else
+             encode_plain(name, w, h, [texels[i::4] for i in range(4)]))
+            for w, h, texels in h3x_sharper.levels(largest, retail, source_levels, full_width, full_height, width, height,
+                                                   level_count(width, height), strength, d3d_format)]
+
+
+def build(d3d_format, full_width, full_height, drop, source_levels, read, dxt1=None, display=False, sharper=0.0):
     """The texture in the console's layout. full_width, full_height: the retail texture's; its level `drop` is the
     new level 0; source_levels: how many levels the retail texture has; read(level) -> that retail level's blocks in
-    row order, as stored. Returns (bytes, format name, level count, the new format word)."""
+    row order, as stored. sharper: sharper_levels(). Returns (bytes, format name, level count, the new format word)."""
     width, height = max(full_width >> drop, 1), max(full_height >> drop, 1)
     name, how, constants = target(d3d_format, width, height)
     code = SAME.get(d3d_format & 63, d3d_format & 63)
@@ -307,11 +347,13 @@ def build(d3d_format, full_width, full_height, drop, source_levels, read, dxt1=N
     c = channels(d3d_format)
     linear = not (power_of_two(width) and power_of_two(height))
     count = level_count(width, height)
-    out = []
+    sharp = sharper_levels(d3d_format, full_width, full_height, source_levels, read, width, height, name,
+                           sharper) if sharper and not display else None
+    out = sharp or []
     image = None        # the stored channels of the level before, once a level has had to be made
     rows = None
     w = h = 0
-    for level in range(count):
+    for level in range(0 if sharp else count):
         lw, lh = max(width >> level, 1), max(height >> level, 1)
         from_level = level + drop
         made = None
@@ -466,7 +508,8 @@ def power2_size(width, height, limit):
     return (a, b) if width >= height else (b, a)
 
 
-def build_power2(d3d_format, full_width, full_height, source_levels, read, width, height, dxt1=None, display=False):
+def build_power2(d3d_format, full_width, full_height, source_levels, read, width, height, dxt1=None, display=False,
+                 sharper=0.0):
     """As build(), for a texture whose sides are not powers of two (--npot power2): level 0 is the smallest retail
     level that is no smaller than width x height on either side (the largest, if none is), resampled to width x
     height (h3x_pixels.resize); the levels under it are made by halving. Written as any texture with sides that are
@@ -476,13 +519,18 @@ def build_power2(d3d_format, full_width, full_height, source_levels, read, width
     code = SAME.get(d3d_format & 63, d3d_format & 63)
     endian = xenos.endian(d3d_format)
     c = channels(d3d_format)
+    count = level_count(width, height)
+    sharp = sharper_levels(d3d_format, full_width, full_height, source_levels, read, width, height, name,
+                           sharper) if sharper and not display else None
+    if sharp:
+        name, out, word = settle_dxt1(name, sharp, dxt1, format_word(name, constants))
+        return b"".join(lay_out_level(name, lw, lh, data, False) for lw, lh, data in out), name, count, word
     pick = 0
     while pick + 1 < source_levels and (full_width >> (pick + 1)) >= width and (full_height >> (pick + 1)) >= height:
         pick += 1
     w, h = max(full_width >> pick, 1), max(full_height >> pick, 1)
     stored = decode_stored(code, w, h, pixels.unswap(read(pick), endian), d3d_format)
     image = pixels.resize(pixels.Image(w, h, colour_planes(stored, c)), width, height)
-    count = level_count(width, height)
     out = []
     for level in range(count):
         lw, lh = max(width >> level, 1), max(height >> level, 1)

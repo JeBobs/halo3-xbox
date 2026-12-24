@@ -63,6 +63,7 @@ def main():
     with open(salt, "wb") as f:
         import xex_salt
         f.write(xex_salt.read_salt(disc.read("default.xex")))
+    c.prepare_libraries()
     for m in recipes.SHARED_MAPS:
         c._extract(disc, m)
     ref_iso = None

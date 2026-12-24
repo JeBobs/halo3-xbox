@@ -1061,6 +1061,10 @@ def main():
                              "groups (prt3, decs, lens, ...; commas or repeated) keeps level 0 alone where its "
                              "mipmaps take a 4 KB page of their own")
     # (look64, 2026-12-03)
+    parser.add_argument("--sharper", type=float, default=0.0, metavar="N",
+                        help="a texture made smaller is made from its largest level by a Catmull-Rom filter and an unsharp "
+                             "mask of strength N, 0 to 1 (h3x_sharper.py; needs $H3X_TEXELS_LIB), in place of the retail "
+                             "texture's own smaller levels; the interface's are not (default 0: off)")
     parser.add_argument("--dxt1", choices=("off", "opaque", "auto"), default="off",
                         help="a DXT5 or DXT3 texture written in the console's layout becomes DXT1 (half the bytes, the "
                              "same colours, alpha 255): opaque: when its alpha is 255 in every level it keeps; auto: "

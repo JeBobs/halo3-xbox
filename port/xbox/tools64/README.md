@@ -7,10 +7,28 @@ The maps of the 64 MB disc (build 75: the main menu and the eleven multiplayer m
 dual wielding (`--drop-animations`, `--no-dual-wield`), and has the 64 MB look's `--dxt1`, `--weapon-side` and
 `--one-level`. The option files in `tools/look/mb64` are written for it.
 
-This folder is that copy as it made those maps, with one change: `h3x_hash.py` is `tools/h3x_hash.py`, which deflates
+This folder is that copy as it made those maps, with two changes. `h3x_hash.py` is `tools/h3x_hash.py`, which deflates
 through zlib 1.3 when `$H3X_DEFLATE_LIB` names the converter's library, so that every computer writes the same
-bytes. The disc converter runs it for a 64 MB console (`converter/recipes.py`, `map_tool`); its output is the tested
-disc's, byte for byte. The 128 MB maps are made by `tools/`.
+bytes. And `--sharper N` (below) makes the smaller textures from the largest. Without it the output is the tested disc's,
+byte for byte. The disc converter runs this folder for a 64 MB console (`converter/recipes.py`, `map_tool`), with
+`--sharper=0.5`. The 128 MB maps are made by `tools/`, which does not have the option.
+
+## `--sharper N`: how a texture is made smaller
+
+A 64 MB map holds most textures at an eighth of their size. The Xbox 360's own smaller levels, which were used for that,
+were averaged again and again and are soft. With `--sharper` every level comes straight from the largest one, as
+Sunder's cooker does it ("Bicubic Sharper"; N is its strength, Sunder's own is 0.5): a Catmull-Rom filter in linear
+light, then an unsharp mask. The sizes, and so the memory, stay the same. `tools/h3x_texels.c` does the work, for
+`h3x_sharper.py`; the converter builds it (`$H3X_TEXELS_LIB`), and without a C compiler the retail levels are used.
+
+- Linear light only where the texture's format says its colours are gamma-encoded: the retail levels follow that too.
+- **Cut-outs** (leaves, grass): a colour counts by its alpha, or the black round a leaf darkens it. The retail levels
+  tell which textures those are: their visible colour stays the same from level to level.
+- **Glow maps** (the lights of weapons, vehicles, armour) fade to black over the retail levels, so a map that began at a
+  smaller level had them dark. The largest level kept here has the full light, and the ones below fade as Bungie's do.
+- Left as they were: lightmaps, the interface, textures of 4 texels a side, DXT1 with see-through texels.
+- `python h3x_sharper.py` (with `$H3X_TEXELS_LIB`) checks the filter. `h3x_nativecheck.py --sharper` checks only the
+  layout of these textures.
 
 Run it as `tools/` is run, from `port/xbox/tools` (the option files' paths are relative to it), for example:
 

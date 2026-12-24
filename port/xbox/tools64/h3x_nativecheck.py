@@ -384,6 +384,7 @@ def main():
     parser.add_argument("converted")
     parser.add_argument("--maps-dir")
     parser.add_argument("--list", action="store_true")
+    parser.add_argument("--sharper", action="store_true", help="the map was made with h3x_resources.py --sharper")
     options = parser.parse_args()
     maps_dir = options.maps_dir or os.path.dirname(os.path.abspath(options.retail))
     old = Side(options.retail, maps_dir)
@@ -449,6 +450,9 @@ def main():
         power2 = drop == 16 and not linear and bool(a.width & (a.width - 1) or a.height & (a.height - 1))
         if drop == 16 and not power2:
             failures.append(f"{name}: {b.width}x{b.height} is no level of the retail {a.width}x{a.height}")
+            continue
+        if (drop or power2) and options.sharper:
+            results["made smaller by --sharper (layout only)"] += 1     # (its texels: h3x_sharper.py --check)
             continue
         source = h3x_textures.layout_of(a)
         parts = (old.part(a, 0), old.part(a, 1))

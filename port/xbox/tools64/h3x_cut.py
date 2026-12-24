@@ -78,7 +78,7 @@ def write_level(layout, level, layer, out, address, blocks):
 class Shape:
     """What becomes of one texture of a resource."""
     __slots__ = ("texture", "drop", "width", "height", "levels", "method", "halvings", "cls", "word", "native", "filtered",
-                 "power2", "dxt1")
+                 "power2", "dxt1", "sharper")
 
     def __init__(self, texture):
         self.texture = texture
@@ -87,6 +87,7 @@ class Shape:
         self.cls, self.word, self.native = "", texture.d3d_format, None
         self.filtered = False       # made from level 0 by the box filter alone, not from the retail texture's own levels
         self.power2 = False         # --npot power2: resampled to sides that are powers of two (h3x_native.build_power2)
+        self.sharper = 0.0          # --sharper: how much, where the texture is made smaller (h3x_native.sharper_levels)
         self.dxt1 = None            # (look64) --dxt1: "unused" or "opaque" (h3x_native.settle_dxt1)
 
 
@@ -317,6 +318,9 @@ def shape_of(texture, options, lone, classes, sizes, allow):
         shape.drop, shape.width, shape.height, shape.method = drop, width, height, "native"
         shape.levels = h3x_native.level_count(width, height)
         shape.native = h3x_native.target(t.d3d_format, width, height)
+        # (not the interface's, drawn texel for pixel and in sheets; not a gradient of a few rows, a table to look up in)
+        if (drop or shape.power2) and not by_area and min(t.width, t.height) > 4:
+            shape.sharper = getattr(options, "sharper", 0.0)
         # (look64) --one-level GROUP: an effect's texture (every user of one of these groups) keeps level 0
         # alone where its mipmaps take a 4 KB page of their own
         if getattr(options, "one_level", None) and shape.levels > 1 and getattr(t, "users", None) and \
@@ -546,11 +550,11 @@ def build(cut, primary, secondary):
             if shape.power2:
                 data, name, count, word = h3x_native.build_power2(t.d3d_format, t.width, t.height, t.levels, read,
                                                                   shape.width, shape.height, dxt1=shape.dxt1,
-                                                                  display=getattr(t, "to_display", False))
+                                                                  display=getattr(t, "to_display", False), sharper=shape.sharper)
             else:
                 data, name, count, word = h3x_native.build(t.d3d_format, t.width, t.height, shape.drop,
                                                            1 if shape.filtered else t.levels, read, dxt1=shape.dxt1,
-                                                           display=getattr(t, "to_display", False))
+                                                           display=getattr(t, "to_display", False), sharper=shape.sharper)
             shape.levels, shape.word = count, word
             if shape.native and name != shape.native[0]:     # (look64) --dxt1
                 shape.native = (name, "dxt1 " + shape.dxt1)
@@ -666,6 +670,10 @@ def summary(cuts, required, log):
         log(f"--dxt1: {len(made)} textures DXT1 instead of DXT5 or DXT3 ({unused} whose alpha nothing reads, "
             f"{len(made) - unused} whose alpha is all 255 or only a near-white sheen mask): "
             f"{sum(r4(2 * c.new_primary) - r4(c.new_primary) for c in made) // 1024} KB less on 4 KB")
+    if h3x_native.SHARPER_LOG:
+        log(f"--sharper: {len(h3x_native.SHARPER_LOG)} textures made smaller from their largest level "
+            "(Catmull-Rom, then sharpened)")
+        h3x_native.SHARPER_LOG.clear()
     # (build 89) the base maps whose alpha only the sheen's specular mask reads (h3x_native.settle_dxt1 "masked")
     if h3x_native.MASKED_LOG:
         kept = [e for e in h3x_native.MASKED_LOG if not e[2]]
