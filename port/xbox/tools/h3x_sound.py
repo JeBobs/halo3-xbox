@@ -24,14 +24,14 @@ only, one permutation each (every permutation of the tag plays it), 11025 Hz, gu
 
 STREAMED sounds, never held whole: the console reads each from the disc as it plays through a ring (full set only,
 but for the main menu's music, which the small set streams too). Music (the main menu's and the campaign's, stereo
-22050 Hz, MUSIC_PERMUTATIONS of each tag), mission and cinematic dialogue (22050 Hz), the multiplayer announcer
-(22050 Hz, English: the other languages' tags play it), the AI's combat dialogue (16000 Hz, one permutation; with
+MUSIC_PERMUTATIONS of each tag), mission and cinematic dialogue, the multiplayer announcer (English: the other
+languages' tags play it), the AI's combat dialogue (16000 Hz at most, one permutation; with
 --chatter families each family of voices -- marine1 to marine6 -- speaks with its first voice that has the line),
-ambience (stereo where it is, 22050 Hz, two permutations), vehicle engines (16000 Hz, two), looping objects
-(16000 Hz, one), and -- "prompt", dropped when no ring is free at once -- the weapons' actions (a grenade's throw,
-the laser's charge) and the extras the full set had no room for, the units' and vehicles' animations (getting in
-and out, hatches), doors, overheating, and every sound no rule names (16000 Hz, one). A permutation left out plays a kept one, chunk by chunk in
-proportion.
+ambience (stereo where it is, two permutations), vehicle engines (two), looping objects (one), and -- "prompt",
+dropped when no ring is free at once -- the weapons' actions (a grenade's throw, the laser's charge) and the extras the full set had no room for, the units' and vehicles' animations (getting in
+and out, hatches), doors, overheating, and every sound no rule names (one). The streamed sounds are at 22050 Hz
+(music, dialogue, ambience) or 16000 at most, and at 16000 or 11025 where they have little treble
+(STREAM_RATES). A permutation left out plays a kept one, chunk by chunk in proportion.
 
 Layout (little-endian), version 2:
   header   'H3SB', 2, resident stream count, full key count, small key count, offsets of the resident streams, the
@@ -169,6 +169,14 @@ SMALL_UI = {"sound\\game_sfx\\ui\\button_based_ui_sounds\\cursor_vertical",
             "sound\\game_sfx\\ui\\button_based_ui_sounds\\a_button",
             "sound\\game_sfx\\ui\\button_based_ui_sounds\\b_button", "sound\\game_sfx\\ui\\back1"}
 SMALL_RATE, MUSIC_RATE = 11025, 22050
+# A streamed sound's rate is its kind's or a lower one of these, never a higher: the lowest that loses nothing to speak
+# of, by the loudest 50 ms of what is over the rate's reach against the loudest 50 ms of the sound, in dB. A console of
+# 64 MB reads every sound as it plays, and a stereo ambience at 11025 Hz takes 2.6 times fewer reads than at 22050; in a
+# fight ambience and loops were three reads of four, so those may lose more, and the music and the story's lines next to
+# nothing. (The resident sounds keep their kind's: each is one read at any.)
+STREAM_RATES = (11025, 16000)
+RATE_LOSS = {"ambience": -15, "loop": -15, "music": -35, "dialog": -35, "announcer": -35}
+RATE_LOSS_OTHERS = -25
 LIMITS = {  # kind: (full permutations, full seconds, full rate, small permutations, small seconds); a sound named
     # ...\loop (a looping sound's body: the SMG's fire) is never cut in the full set, and cut to SMALL_LOOP in the
     # small one. The full set is sized for FULL_ROOM.
@@ -191,7 +199,7 @@ def extra_rank(sound):
     name = sound.name
     return (2 if "_water" in name else 0 if name.startswith("sound\\weapons\\") and "\\equipment\\" not in name else 1,
             sound.index)
-# streamed kinds: (permutations, rate, channels (0: as the sound has, mono or stereo), priority for a ring, flags)
+# streamed kinds: (permutations, highest rate, channels (0: as the sound has, mono or stereo), priority for a ring, flags)
 STREAMED_KINDS = {
     "music": (2, MUSIC_RATE, 0, 3, 0), "dialog": (99, 22050, 1, 3, 0), "announcer": (99, 22050, 1, 3, 0),
     "chatter": (1, 16000, 1, 2, 0), "vehicle": (2, 16000, 1, 2, 0), "ambience": (2, 22050, 0, 1, 0),
@@ -233,6 +241,8 @@ def dsp():
     lib.h3s_resample.restype = ctypes.c_long
     lib.h3s_resample.argtypes = [ctypes.POINTER(ctypes.c_float), ctypes.c_long, ctypes.c_double, ctypes.c_double,
                                  ctypes.POINTER(ctypes.c_float), ctypes.c_long]
+    lib.h3s_treble.restype = ctypes.c_double
+    lib.h3s_treble.argtypes = [ctypes.POINTER(ctypes.c_float), ctypes.c_long, ctypes.c_double, ctypes.c_double]
     lib.h3s_adpcm.restype = ctypes.c_long
     lib.h3s_adpcm.argtypes = [ctypes.POINTER(ctypes.c_float), ctypes.c_long, ctypes.c_uint, ctypes.c_long,
                               ctypes.c_char_p]
@@ -355,10 +365,22 @@ class Bank:
             timeline += count * 512
         return played, layout
 
+    def rate_for(self, pcm, rate_in, highest, kind):
+        """The rate a sound needs (STREAM_RATES). (One too short for whole blocks at a lower rate stays: it is one read
+        at any.)"""
+        loss = 10 ** (RATE_LOSS.get(kind, RATE_LOSS_OTHERS) / 10)
+        count = len(pcm[0])
+        for rate in STREAM_RATES:
+            if rate < highest and count * rate / rate_in >= WHOLE_BLOCKS_FROM and all(
+                    self.lib.h3s_treble((ctypes.c_float * count).from_buffer(ch), count, float(rate_in), rate * 0.475) < loss
+                    for ch in pcm):
+                return rate
+        return highest
+
     def add_stream(self, pcm, rate_in, rate, channels, seconds, flags, label, loop=False):
         """Resamples (and downmixes or cuts) a permutation's samples (arrays of floats, one a channel) into a new
-        stream; returns its index and the ratio of its samples to the source's. A cut sound fades out; a cut loop
-        instead blends what followed the cut into its start, so that it repeats without a seam."""
+        stream, at `rate` or a lower one that does for it (rate_for); returns its index and the ratio of its samples to
+        the source's. A cut sound fades out; a cut loop instead blends what followed the cut into its start, so that it repeats without a seam."""
         if channels == 1 and len(pcm) == 2:
             left, right = pcm
             mono = array.array("f", left)
@@ -379,6 +401,8 @@ class Bank:
                 for ch in pcm:
                     for i in range(fade):
                         ch[limit - fade + i] *= 1.0 - (i + 1) / fade
+        if flags & STREAMED:
+            rate = self.rate_for(pcm, rate_in, rate, label.split(" ", 1)[0])
         count = len(pcm[0])
         capacity = int(count * rate / rate_in) + 2
         ratio = rate / rate_in
@@ -770,7 +794,7 @@ def main():
                     if kind == "chatter":
                         bank.streams[stream]["chatter"] = True
                     total = bank.streams[stream]["samples"]
-                    seconds_total += total / rate
+                    seconds_total += total / bank.streams[stream]["rate"]
                     spans = []
                     for i, (chunk, begin, at) in enumerate(layout):
                         first = int(round(at * ratio))

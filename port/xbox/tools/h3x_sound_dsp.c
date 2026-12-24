@@ -162,6 +162,52 @@ static double sinc(double x)
    taps for 1024 fractional positions are worked out once a call. */
 #define TAPS 16
 #define PHASES 1024
+/* what a sound has over a frequency: the loudest 50 ms of that against the loudest 50 ms of the whole, as a ratio of
+their energies (an eighth order Butterworth high pass; windows every 25 ms) */
+double h3s_treble(const float *in, long count, double rate, double from)
+{
+	static const double q[4] = { 0.50979558, 0.60134489, 0.89997622, 2.5629154 };
+	double b[4], a1[4], a2[4], z1[4] = { 0 }, z2[4] = { 0 };
+	double w = 2.0 * M_PI * from / rate, all = 0.0, high = 0.0, all_before = 0.0, high_before = 0.0, all_most = 0.0, high_most = 0.0;
+	long n, hop = (long)(rate * 0.025);
+	int k;
+
+	if (from >= rate / 2.0 || hop < 1)
+		return 0.0;
+	for (k = 0; k < 4; k++)
+	{
+		double alpha = sin(w) / (2.0 * q[k]), a0 = 1.0 + alpha;
+
+		b[k] = (1.0 + cos(w)) / 2.0 / a0;
+		a1[k] = -2.0 * cos(w) / a0;
+		a2[k] = (1.0 - alpha) / a0;
+	}
+	for (n = 0; n < count; n++)
+	{
+		double x = in[n];
+
+		all += x * x;
+		for (k = 0; k < 4; k++)
+		{
+			double y = b[k] * x + z1[k];
+
+			z1[k] = -2.0 * b[k] * x - a1[k] * y + z2[k];
+			z2[k] = b[k] * x - a2[k] * y;
+			x = y;
+		}
+		high += x * x;
+		if ((n + 1) % hop == 0 || n + 1 == count)
+		{
+			all_most = all + all_before > all_most ? all + all_before : all_most;
+			high_most = high + high_before > high_most ? high + high_before : high_most;
+			all_before = all;
+			high_before = high;
+			all = high = 0.0;
+		}
+	}
+	return all_most > 0.0 ? high_most / all_most : 0.0;
+}
+
 long h3s_resample(const float *in, long count, double rate_in, double rate_out, float *out, long capacity)
 {
 	static float table[PHASES + 1][2 * TAPS];

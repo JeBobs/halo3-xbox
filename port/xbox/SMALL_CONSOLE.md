@@ -1061,10 +1061,15 @@ console of 64 MB held 40 KB of sounds (footsteps, gunfire, the menu's clicks) an
 - **What the converter left out** for want of memory (the far gunfire, casings, debris and dropped weapons, vehicle
   collisions: 284 of Sierra 117's sound tags) is in the banks, at the lowest priority. A sound of 0.15 s or more is a
   whole number of blocks, so that a loop has no gap.
+- **Rates**: a streamed sound is at its kind's rate (22050 Hz for music, dialogue and ambience, 16000 for the rest) or, by
+  how much treble it has, at 16000 or 11025 (`STREAM_RATES`, `h3x_sound.py`): 1,000 of Sierra 117's 3,315. Ambience and
+  loops were three of four reads in a fight, and may lose more than the others. A quarter fewer reads there, 30% in
+  Valhalla.
 - **Memory**: 110 KB for the chip's rings, 416 KB for the drive's. 380 KB of the kernel's is left in Sierra 117.
-- **Measured** in the fight above, on the console: 30 voices at most, 728 sounds asked for in 90 seconds, none refused, none
-  ran dry. Reading them takes a fifth of the drive's time, and the fight runs at some 63% of real time (7.5 frames a
-  second) where it ran at 80 to 88% nearly silent. Valhalla: 30 frames a second, 9 voices, 3% of the processor.
+- **Measured** in the fight above, on the console: 33 voices at most, 787 sounds asked for in 90 seconds, none refused, none
+  ran dry. Reading them takes an eighth of the drive's time, and the fight gets to 72% of real time (8.5 frames a second);
+  62% and 7.6 with every sound at its kind's rate, 80 to 88% nearly silent. Valhalla: 30 frames a second, 9 voices, 3% of
+  the processor.
 - **A resource page's conversion** needed a bit for each byte of the page, 650 KB for Sierra 117's largest, and without
   them left the page in the disc's byte order and said nothing: the game then went round in a collision tree for ever.
   It keeps the offsets of the page's blocks instead (`s_claims`, `port/data/resource_swap.cpp`): 4 to 32 KB.
