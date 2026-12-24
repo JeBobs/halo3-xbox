@@ -1,0 +1,9 @@
+/* The title image that dashboards show; link-xbox-rxdk.py puts it into the XBE. A TGA: from a PNG the bundler makes no DXT1. */
+Texture TitleImage
+{
+    Source title_image.tga
+    Format D3DFMT_DXT1
+    Width 128
+    Height 128
+    Levels 1
+}

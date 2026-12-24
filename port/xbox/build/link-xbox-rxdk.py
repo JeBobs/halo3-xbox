@@ -524,6 +524,13 @@ def finalize_xbe(
     if not is_lld and patchsub.is_file():
         run_checked([str(patchsub), "-i", str(exe), "-s", "0x000E"], "patchsubsystem.exe")
 
+    title_image = xbe.with_name("title_image.xpr")
+    run_checked(
+        [str(rxdk / "bin" / "bundler.exe"), str(repo / "port" / "xbox" / "build" / "title_image.rdf"),
+         "-o", str(title_image), "-h", str(title_image.with_suffix(".h"))],
+        "bundler.exe",
+    )
+
     imagebld = rxdk / "bin" / "imagebld.exe"
     imagebld_cmd = [
         str(imagebld),
@@ -532,6 +539,7 @@ def finalize_xbe(
         f"/MAP:{map_file}",
         f"/TESTNAME:{title}",
         f"/TESTID:0x{title_id}",
+        f"/TITLEIMAGE:{title_image}",
         "/NOLIBWARN",
         "/NOPRELOAD:BINK",
         "/NOPRELOAD:D3DX",
