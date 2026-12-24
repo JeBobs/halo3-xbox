@@ -150,6 +150,7 @@ given (a line for the first few); the line about the pages for the GPU that did 
 int xbox_pager_gpu_refused(unsigned long address);
 /* the pager's faults since the start and the microseconds they took, on every thread (both wrap: take differences) */
 void xbox_pager_totals(unsigned long *faults, unsigned long *microseconds);
+void xbox_pager_frame(void);
 void xbox_pager_split_report(char *text, unsigned long size);
 /* the large paging on a console of 128 MB (nx_pager.c, HALO3_XBOX_LARGE_PAGING=1): the addresses reserve_pool adds
 above the pool's memory (0: none), and the page of addresses with a page table of ours the pager reaches frames by */

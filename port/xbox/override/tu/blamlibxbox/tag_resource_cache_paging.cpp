@@ -649,6 +649,9 @@ extern "C" void tag_resource_page_table_dispose_minimum_size(c_tag_resource_page
 
 // @address 0x2ac770 tag_resource_page_table_compact_pages
 extern "C" unsigned long xbox_page_cache_memory_end(void);
+// (the memory part's free pages, which the pager borrows between loads: nx_pager.c)
+extern "C" void xbox_pager_borrow(unsigned long begin, unsigned long end);
+extern "C" void xbox_pager_borrowed_back(const char *why);
 extern "C" void tag_resource_page_table_compute_resize_sizes(
     c_tag_resource_page_table *table, unsigned long *out_necessary_size, unsigned long *out_reading_size);
 extern "C" void tag_resource_page_table_compact_pages(c_tag_resource_page_table *table)
@@ -753,6 +756,8 @@ bool c_tag_resource_page_table::c_tag_resource_lruv_cache::resize(
     bool result = false;
     unsigned long size = minimum_size + extra_size;
     unsigned long aligned_size = resource_align_up(size, m_alignment_bits);
+    if (aligned_size < m_buffer.m_size)
+        xbox_pager_borrowed_back("a smaller cache");
     if (aligned_size >= resource_lruv_get_used_size(m_cache) &&
         m_allocator->resize(&m_buffer, minimum_size, aligned_size, flags) &&
         (allow_partial || m_buffer.m_size >= aligned_size))
@@ -2211,6 +2216,9 @@ long xbox_page_storage_block_new(c_tag_resource_page_table::c_tag_resource_lruv_
 {
     s_lruv_cache *cache = lruv->m_cache;
     const long memory_pages = xbox_page_cache_memory_pages(lruv);
+    unsigned int owner;
+    if (!xbox_page_class(handle, &owner))
+        xbox_pager_borrowed_back("a page of the GPU's");
     // (h3_seams) the memory part's runs of physical memory: where the GPU's pages may go
     const long gpu_pages = memory_pages < (long)cache->maximum_page_count ? memory_pages : (long)cache->maximum_page_count;
     xbox_seams_update((unsigned long)lruv->m_buffer.m_address, (unsigned long)gpu_pages << cache->page_size_bits,
@@ -2241,7 +2249,10 @@ long xbox_page_storage_block_new(c_tag_resource_page_table::c_tag_resource_lruv_
         // the pager's part first; memory is as good for it, when that part has no room
         block_index = xbox_lruv_block_new_in(cache, handle, size, memory_pages, (long)cache->maximum_page_count);
         if (block_index == -1)
+        {
+            xbox_pager_borrowed_back("a page of the processor's");
             block_index = lruv_block_new(cache, handle, size, 0);
+        }
     }
     else
     {
@@ -2327,6 +2338,30 @@ extern "C" void xbox_page_cache_check_required(c_tag_resource_page_table *table,
     tag_resource_page_table_compute_resize_sizes(table, &necessary, &reading);
     xbox_page_cache_required_refused(necessary, (unsigned long)xbox_page_cache_memory_pages(&table->m_lruv_cache) <<
         table->m_lruv_cache.m_cache->page_size_bits, xbox_split_refused - refused_before);
+}
+
+// after a load (the same override): the memory part's free ranges, lent to the pager until the cache wants them
+extern "C" void xbox_page_cache_lend(c_tag_resource_page_table *table)
+{
+    c_tag_resource_page_table::c_tag_resource_lruv_cache *lruv = &table->m_lruv_cache;
+    s_lruv_cache *cache = lruv->m_cache;
+    if (!cache || !xbox_page_cache_memory_end())
+        return;
+    const long memory_pages = xbox_page_cache_memory_pages(lruv);
+    const unsigned long buffer = (unsigned long)lruv->m_buffer.m_address;
+    long page = 0;
+    for (long handle = cache->first_block_index; page < memory_pages; )
+    {
+        const s_lruv_block *block = handle != -1 ? xbox_lruv_block(cache, handle) : 0;
+        const long gap_end = block && block->page_index < memory_pages ? block->page_index : memory_pages;
+        if (gap_end > page)
+            xbox_pager_borrow(buffer + ((unsigned long)page << cache->page_size_bits),
+                buffer + ((unsigned long)gap_end << cache->page_size_bits));
+        if (!block)
+            break;
+        page = block->page_index + block->page_count;
+        handle = block->next_block_index;
+    }
 }
 
 // after a map's required pages are loaded (the override of tag_resource_cache_external_access.cpp): where the cache's
@@ -4086,6 +4121,7 @@ static bool tag_resource_page_relocated_to_disc_order(c_tag_resource_page_datum 
 extern "C" bool tag_resource_page_table_read_pages(
     c_tag_resource_page_table *table, s_tag_resource_sync_reader *reader, c_tag_resource_controller_page_table_io_listener *listener)
 {
+    xbox_pager_borrowed_back("the loader's window");
     c_basic_buffer<void> window = reader->get_buffer();
     long handle;
     c_basic_buffer<void> buffer(c_basic_buffer<void>::_uninitialized);

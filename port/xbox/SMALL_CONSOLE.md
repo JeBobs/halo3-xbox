@@ -1007,13 +1007,25 @@ Converted only when named (`verify_recipes.py ... --console 64 --maps 005_intro,
 - **Tags larger than the memory** (Sierra 117: 39 MB) are paged from their first byte (`load_paged`, `nx_pager.c`) and
   read a megabyte at a time.
 - **The program's own zeroed data** is lent to the pager as frames, 8 MB of it, and comes back a page at a time when it
-  is touched (`lend_zeroes`; `HALO3_XBOX_LEND=0`: none). What multiplayer does without and start-up gave back to the
+  is touched (`lend_zeroes`; `HALO3_XBOX_LEND=0`: none). Every three seconds what came back, is zeroes again and nobody
+  used since the last look is lent again (`lend_again`): before, a level only ever lost frames. What multiplayer does without and start-up gave back to the
   kernel counts as lent too on a campaign level: more of Havok's runtime pool, and its overflow pool, which path finding
   borrows.
+- **The graphics memory a zone set leaves free** (1.5 to 9 MB in Sierra 117; 0.8 to 4 MB in other maps) is borrowed by
+  the pager until the cache places a page there (`xbox_pager_borrow`; `HALO3_XBOX_BORROW=0`: none).
+- **Which page goes** (WHICH PAGE GOES, `nx_pager.c`): the one unused for the most frames of the game, not a clock's. A
+  page read ahead leaves early only if nothing ever used it.
+- **A fight, measured** (Sierra 117, zone set 6, 26 actors placed by a probe, on the console): 40% of real time and 5.7 to
+  6.7 frames a second before these three, 80 to 88% and 7.8 to 9.2 after; reading takes 1.7 of ten seconds, not 4.7. The
+  rest is the actors' thinking. In xemu, the same fight: 1,919 reads in ten seconds before, 571 after.
+  `HALO3_PROBE_MAP=010_jungle HALO3_PROBE_TOUR=20 HALO3_PROBE_TOUR_FIRST=6 HALO3_PROBE_SQUADS=26 HALO3_PROBE_FACE=2`, with
+  `HALO3_DATA=T:\h3xtest` so that its checkpoints do not take the place of the player's.
 - **The light a vertex** is one word, its colour (`--geometry-light-words=1`): 2.7 MB less in Sierra 117's zone set 1.
 - **What does not fit.** A zone set's graphics pages must be in memory together: 19.5 MB on the console, 18.7 MB in
   xemu. Sierra 117's need 16.6 to 19.3 MB, but 20.9 (zone set 9) and 22.4 (zone set 11). A switch to one that does not
-  fit stops with "THIS MAP DOES NOT FIT", not at a null vertex buffer.
+  fit stops with "THIS MAP DOES NOT FIT", not at a null vertex buffer. So does the console's switch from zone set 6 to 7,
+  whose pages would fit: they need one free run of 1,496 KB (the lightmap's page 399), and what 6 leaves is in pieces, the
+  largest 1,324 KB. Nothing moves a page to join them (tag_resource_page_table_compact_pages).
 - **One campaign level is cached at a time** (`xbox_storage.c` cache_layout), so the loader's copy of Arrival ahead of
   time waits while another level is loaded (`cache_files_windows_request_map_load`).
 
@@ -1059,7 +1071,8 @@ black in its own albedo.
   picture. e64.sh packs a disc whose only multiplayer map is salvation.next.map and starts Forge on
   it (the coordinator's input script). profile_share.py turns the sampling profiler's reports
   (`HALO3_XBOX_PROFILE=60`) into each thread's share of the processor.
-- `HALO3_XBOX_PAGE_CENSUS=1000`: the page census ("The hard disk as memory" above);
+- `HALO3_XBOX_PAGE_CENSUS=1000`: the page census ("The hard disk as memory" above; on a paged map the pager's own, a
+  sample a frame, a line every 300);
   h3x-work/paging/census_sum.py `<log> [--from s]` sums its lines. The paging's runs used
   h3x-work/paging/run.sh `<name> <MB> <valhalla|epitaph|menu> <seconds> [disc arguments]`, which runs
   xemu and a log receiver of its own in a network namespace of their own, on a display inside it (Xvfb :89): the

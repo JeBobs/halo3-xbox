@@ -1671,6 +1671,7 @@ static void slow_frame_line(unsigned long long now, unsigned long frame_microsec
 	unsigned long faults, paging, evictions, texture_bytes, texture_count;
 	const unsigned long long gpu = nx_gpu_waited_microseconds;
 
+	xbox_pager_frame();
 	xbox_pager_totals(&faults, &paging);
 	xr_texture_cache_usage(&texture_bytes, &texture_count, &evictions);
 	if (frame_microseconds > 100000 && now - line_at > 1000000)

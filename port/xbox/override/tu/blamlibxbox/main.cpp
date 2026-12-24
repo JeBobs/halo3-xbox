@@ -3352,6 +3352,55 @@ static void main_probe_camera_update()
     }
 }
 
+// HALO3_PROBE_SQUADS=<actors>: at each stop of the tour, before its checkpoint, the scenario's squads nearest to the player
+// are placed (as the ai_place script command) until about that many actors are: a fight without the level's scripts
+#include "ai/squads.h"
+#include "ai/squad_definitions.h"
+static void main_probe_squads_place()
+{
+    const char *setting = getenv("HALO3_PROBE_SQUADS");
+    const long wanted = setting != 0 ? atol(setting) : 0;
+    const long unit = main_probe_tour_player_unit();
+    static unsigned char placed[1024 / 8];
+    long actors = 0, squads = 0;
+    char text[160];
+    if (wanted <= 0 || unit == -1)
+        return;
+    memset(placed, 0, sizeof(placed));
+    long resource_lock = tag_resources_lock_game();
+    real_point3d eye;
+    object_get_origin(unit, &eye);
+    while (actors < wanted) {
+        long nearest = -1, nearest_count = 0;
+        float nearest_distance = 60.0f * 60.0f;
+        for (long index = 0; index < global_scenario->squads.count && index < 1024; index++) {
+            const squad_definition *squad = &((const squad_definition *)global_scenario->squads.address)[index];
+            if ((placed[index >> 3] & (1 << (index & 7))) || squad->fire_team_block.count <= 0)
+                continue;
+            const fire_team_definition *team = &((const fire_team_definition *)squad->fire_team_block.address)[0];
+            if (team->starting_locations.count <= 0)
+                continue;
+            const real_point3d *at = (const real_point3d *)&((const actor_starting_location_definition *)team->starting_locations.address)[0].position;
+            const float dx = at->x - eye.x, dy = at->y - eye.y, dz = at->z - eye.z;
+            const float distance = dx * dx + dy * dy + dz * dz;
+            if (distance < nearest_distance) {
+                nearest_distance = distance;
+                nearest = index;
+                nearest_count = team->starting_locations.count;
+            }
+        }
+        if (nearest == -1)
+            break;
+        placed[nearest >> 3] |= (unsigned char)(1 << (nearest & 7));
+        squad_create(nearest, -1, -1, -1, false, true, true);
+        actors += nearest_count;
+        squads++;
+    }
+    tag_resources_unlock_game(resource_lock);
+    csnzprintf(text, sizeof(text), "halo3-xbox: probe squads: %ld squads of some %ld actors placed\n", squads, actors);
+    nx_log_quiet(text);
+}
+
 static void main_probe_tour_update()
 {
     static long period_ms = -2;
@@ -3437,9 +3486,12 @@ static void main_probe_tour_update()
                 stop + 1, stops, stop, global_zone_set_index);
         main_switch_zone_set(stop);
     } else if (step == 1) {
+        main_probe_squads_place();
         main_globals.reset_requested = true;
         csnzprintf(text, sizeof(text), "halo3-xbox: tour: stop %ld of %ld: checkpoint save requested (zone set %ld)\n", stop + 1, stops,
             global_zone_set_index);
+    } else if (getenv("HALO3_PROBE_SQUADS") != 0) {
+        csnzprintf(text, sizeof(text), "halo3-xbox: tour: stop %ld of %ld: the fight goes on, no revert\n", stop + 1, stops);
     } else {
         main_globals.revert_requested = true;
         csnzprintf(text, sizeof(text), "halo3-xbox: tour: stop %ld of %ld: checkpoint revert requested (zone set %ld)\n", stop + 1,
