@@ -141,6 +141,8 @@ void xbox_census_cache(const void *begin, unsigned long size);
 /* the pager on a console of 64 MB (nx_pager.c): the addresses reserve_pool adds above the pool's memory and below
 its window, and the pool it made */
 unsigned long xbox_pager_extra(void);
+void xbox_pager_check(const char *when); /* the pager's books and pages against the swap file: a line */
+unsigned long xbox_map_memory_kb(const char *list, const char *path); /* "map=KB map=KB ...": the map's, or 0 */
 unsigned long xbox_pager_blocks(void);
 unsigned long xbox_pager_blocks_large(void);
 void xbox_pager_pool(unsigned long window, unsigned long physical, unsigned long bytes, unsigned long extra,

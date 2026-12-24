@@ -201,6 +201,16 @@ def allowances(textures, options, classes, sizes):
                     cls, limit, by_area = "terrain undrawn", "none", False
                 else:
                     cls, limit, by_area = h3x_policy.allowance((classes[t.tag] - {"terrain"}) or {"other"}, sizes, options)
+        # a map only baked albedos read (tools/h3x_albedo.py): drawn by nothing any more
+        if classes is not None and cls != "--side" and "blend" not in classes[t.tag] and \
+                t.tag in (getattr(options, "albedo_undrawn", None) or ()) and t.tag not in grain:
+            cls, limit, by_area = "albedo undrawn", "none", False
+        # (as tools/h3x_cut.py, for the 128 MB campaign; empty on 64 MB, --terrain-layer-side=0) the map a terrain
+        # layer is drawn with by the renderer's second pass: at least the side the terrain tool settled on
+        layer_maps = getattr(options, "terrain_layer_maps", None) or {}
+        if classes is not None and cls != "--side" and "blend" not in classes[t.tag] and t.tag in layer_maps and \
+                t.type == 0 and not by_area and (limit == "none" or (isinstance(limit, int) and limit < layer_maps[t.tag])):
+            cls, limit, by_area = "terrain layer", layer_maps[t.tag], False
         # --raise GLOB=N: a larger side for the colour maps (the classes the console draws on a 3D surface: base and
         # other) of the tags that match: a family of models by its path, without giving anything to its bump,
         # specular and other maps as --side would (--side takes a tag whatever its class). The first match counts.

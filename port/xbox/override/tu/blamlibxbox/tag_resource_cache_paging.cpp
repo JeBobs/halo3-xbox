@@ -4180,7 +4180,8 @@ static bool tag_resource_page_relocated_to_disc_order(c_tag_resource_page_datum 
     xbox_page_swap(page, 0, "relocated, trying disc order");
     if (tag_resource_cache_paging_verify_hash(page->m_page->buffer, size, expected))
         return false;
-    xbox_page_swap(page, 1, "relocated, neither order"); // neither order: back as it was
+    // neither order: its bytes are gone. (Not turned back: port_resource_swap_page would record them as converted, and
+    // the next load of the map would take them as good)
     return true;
 }
 #endif

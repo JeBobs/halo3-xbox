@@ -48,6 +48,10 @@ fails and the game stops that sound. The streamed sounds' tables (bank
 version 2) are in the heap, the AI's combat dialogue's only when the
 kernel's free memory stays above HALO3_XBOX_SOUND_RESERVE_KB with them.
 
+On a console of 128 MB what the reader has read stays in memory (THE BANK KEPT
+IN MEMORY below), as much as the map leaves room for: most of a multiplayer
+map's bank, 4 MB of a campaign level's.
+
 Settings: HALO3_XBOX_AUDIO (1 sound, 0 none: the game then runs without an
 XAudio engine at all), HALO3_XBOX_VOLUME (0 to 200, 100 as the game mixes),
 HALO3_XBOX_SOUND_SET (auto, full, small: on a console of 64 MB the set in
@@ -58,7 +62,9 @@ sound's rings and tables leave when they are in the heap),
 HALO3_XBOX_SOUND_BLOCK_KB (the game's sound cache block on a console of
 128 MB, 1024 to 4096, 1792: the streamed sound's tables and rings go in it,
 in the game's pool, not the kernel's memory; 1024 puts them in the heap as
-before); for tests, HALO3_XBOX_SOUND_AUDIT (1: the
+before), HALO3_XBOX_SOUND_MEMORY_MAPS ("riverworld=16896 ...": KB of the
+bank kept in memory, for each map), HALO3_XBOX_SOUND_MEMORY_KB (for the maps
+not in that list); for tests, HALO3_XBOX_SOUND_AUDIT (1: the
 log names the sound tags the game asked for, played or refused).
 */
 
@@ -742,6 +748,110 @@ static int read_at(HANDLE file, unsigned long offset, void *into, unsigned long 
 	return SetFilePointerEx(file, at, NULL, FILE_BEGIN) && ReadFile(file, into, bytes, &read, NULL) && read == bytes;
 }
 
+/* THE BANK KEPT IN MEMORY (a console of 128 MB: HALO3_XBOX_SOUND_MEMORY_MAPS, a
+map's KB, HALO3_XBOX_SOUND_MEMORY_KB for the others but the menu, 0; taken from the map's own
+memory when it loads). Each 64 KB of the bank the reader has read stays until another needs its place, the one not
+heard for the longest first, so a sound heard again costs the disc nothing. Where half the bank or more fits
+(multiplayer), the reader fills the places still free while no ring wants anything: some seconds into the game little
+or nothing is read any more (of a campaign's bank that would be mostly the other areas' sounds). The reader's alone; reset with the reader idle (xbox_sound_map_loaded waits for it). */
+#define KEPT_BYTES (64UL * 1024)
+#define KEPT_BLOCKS 4096 /* 256 MB of bank: The Covenant's is 134 */
+#define KEPT_PLACES 512  /* 32 MB of memory */
+static struct
+{
+	unsigned char *memory;
+	unsigned long places, filled, bank_bytes, clock, next, drive_reads, drive_bytes;
+	unsigned short place_of[KEPT_BLOCKS]; /* a block's place + 1; 0: not in memory */
+	unsigned short holds[KEPT_PLACES];    /* a place's block + 1; 0: none */
+	unsigned long used[KEPT_PLACES];
+} kept;
+
+unsigned long xbox_sound_kept_bytes(const char *name)
+{
+	unsigned long bytes = xbox_map_memory_kb(port_xbox_getenv("HALO3_XBOX_SOUND_MEMORY_MAPS"), name);
+
+	if (!bytes && !strstr(name, "mainmenu"))
+		bytes = (unsigned long)setting_number("HALO3_XBOX_SOUND_MEMORY_KB", 0, 0, 32768);
+	bytes = xbox_sound_wanted() ? (bytes << 10) & ~(KEPT_BYTES - 1) : 0;
+	return bytes < KEPT_PLACES * KEPT_BYTES ? bytes : KEPT_PLACES * KEPT_BYTES;
+}
+
+/* the next bank's memory (NULL: none); the last map's is the game's again, its bank closed */
+void xbox_sound_kept_given(void *block, unsigned long bytes)
+{
+	kept.memory = block;
+	kept.places = block ? bytes / KEPT_BYTES : 0;
+}
+
+static void kept_reset(HANDLE file)
+{
+	kept.bank_bytes = file != INVALID_HANDLE_VALUE ? GetFileSize(file, NULL) : 0;
+	kept.clock = kept.next = kept.filled = 0;
+	memset(kept.place_of, 0, sizeof(kept.place_of));
+	memset(kept.holds, 0, sizeof(kept.holds));
+	memset(kept.used, 0, sizeof(kept.used));
+}
+
+/* a block of the bank in memory, or NULL (it cannot be read) */
+static const unsigned char *kept_block(HANDLE file, unsigned long block)
+{
+	unsigned long place = kept.place_of[block], from = block * KEPT_BYTES, bytes, i;
+
+	if (!place)
+	{
+		for (i = 1; i < kept.places; i++)
+			if (kept.used[i] < kept.used[place])
+				place = i;
+		if (kept.holds[place])
+			kept.place_of[kept.holds[place] - 1] = 0;
+		else
+			kept.filled++;
+		kept.holds[place] = 0;
+		bytes = kept.bank_bytes - from < KEPT_BYTES ? kept.bank_bytes - from : KEPT_BYTES;
+		kept.drive_reads++;
+		kept.drive_bytes += bytes;
+		if (!read_at(file, from, kept.memory + place * KEPT_BYTES, bytes))
+			return NULL;
+		kept.holds[place] = (unsigned short)(block + 1);
+		kept.place_of[block] = (unsigned short)++place;
+	}
+	kept.used[place - 1] = ++kept.clock;
+	return kept.memory + (place - 1) * KEPT_BYTES;
+}
+
+static int bank_read(HANDLE file, unsigned long offset, unsigned char *into, unsigned long bytes)
+{
+	if (!kept.places || offset + bytes > kept.bank_bytes || kept.bank_bytes > KEPT_BLOCKS * KEPT_BYTES)
+	{
+		kept.drive_reads++;
+		kept.drive_bytes += bytes;
+		return read_at(file, offset, into, bytes);
+	}
+	while (bytes)
+	{
+		const unsigned long at = offset % KEPT_BYTES;
+		const unsigned long part = bytes < KEPT_BYTES - at ? bytes : KEPT_BYTES - at;
+		const unsigned char *block = kept_block(file, offset / KEPT_BYTES);
+
+		if (!block)
+			return 0;
+		memcpy(into, block + at, part);
+		offset += part;
+		into += part;
+		bytes -= part;
+	}
+	return 1;
+}
+
+/* a place is free and block kept.next is the next to fetch ahead */
+static int kept_fill_wanted(void)
+{
+	while (kept.next * KEPT_BYTES < kept.bank_bytes && kept.next < KEPT_BLOCKS && kept.place_of[kept.next])
+		kept.next++;
+	return kept.places * KEPT_BYTES * 2 >= kept.bank_bytes && kept.filled < kept.places &&
+		kept.next * KEPT_BYTES < kept.bank_bytes && kept.next < KEPT_BLOCKS;
+}
+
 static unsigned long __stdcall reader_thread(void *parameter)
 {
 	stack_paint painted;
@@ -829,9 +939,19 @@ static unsigned long __stdcall reader_thread(void *parameter)
 			sound.reading = 1; /* (a map's load waits for this before it frees the rings) */
 		}
 		file = sound.file;
+		if (!slot && file && kept_fill_wanted())
+			sound.reading = 1;
 		LeaveCriticalSection(&sound.lock);
 		if (!slot)
 		{
+			if (sound.reading)
+			{
+				/* (a block that cannot be read is passed over: its sounds read it themselves) */
+				kept_block(file, kept.next++);
+				EnterCriticalSection(&sound.lock);
+				sound.reading = 0;
+				LeaveCriticalSection(&sound.lock);
+			}
 			Sleep(10);
 			continue;
 		}
@@ -839,15 +959,16 @@ static unsigned long __stdcall reader_thread(void *parameter)
 		{
 			DWORD read = 0, took, start = GetTickCount();
 
-			if (read_at(file, offset, into, head) && (head == bytes || read_at(file, offset + head, slot->ring, bytes - head)))
+			if (bank_read(file, offset, into, head) && (head == bytes || bank_read(file, offset + head, slot->ring, bytes - head)))
 				read = bytes;
 			took = GetTickCount() - start;
 			EnterCriticalSection(&sound.lock);
 			if (slot->generation == generation && read == bytes && slot->first + slot->count == from)
 				slot->count += room;
 			sound.reading = 0;
-			sound.reads++;
-			sound.read_bytes += read;
+			sound.reads += kept.drive_reads;
+			sound.read_bytes += kept.drive_bytes;
+			kept.drive_reads = kept.drive_bytes = 0;
 			sound.read_ms += took;
 			if (took > sound.read_ms_max)
 				sound.read_ms_max = took;
@@ -1184,6 +1305,7 @@ void xbox_sound_map_loaded(const char *name)
 		rings_ready(0, 0);
 		return;
 	}
+	kept_reset(file);
 	if (sound.tables && tables_load(file, &header))
 	{
 		const int rings = rings_ready(MAX_SLOTS, 0);
@@ -1199,9 +1321,10 @@ void xbox_sound_map_loaded(const char *name)
 		strncpy(sound.name, name, sizeof(sound.name) - 1);
 		LeaveCriticalSection(&sound.lock);
 		snprintf(text, sizeof(text), "halo3-xbox: sound: bank %s, every sound of it read as it plays: %lu streams, "
-			"%lu+%lu+%lu keys, %lu KB of tables in paged memory; %d rings of %lu KB; the kernel's free memory %lu KB before, "
-			"%lu KB after\n", path, sound.total_streams, sound.key_count, sound.stream_key_count[0],
-			sound.stream_key_count[1], sound.index_bytes / 1024, rings, sound.ring_bytes / 1024, free_before, free_kb());
+			"%lu+%lu+%lu keys, %lu KB of tables in paged memory; %d rings of %lu KB; %lu KB of the bank's %lu kept in "
+			"memory (HALO3_XBOX_SOUND_MEMORY_MAPS); the kernel's free memory %lu KB before, %lu KB after\n", path, sound.total_streams, sound.key_count, sound.stream_key_count[0],
+			sound.stream_key_count[1], sound.index_bytes / 1024, rings, sound.ring_bytes / 1024, kept.places * (KEPT_BYTES / 1024),
+			kept.bank_bytes / 1024, free_before, free_kb());
 		nx_print(text);
 		return;
 	}

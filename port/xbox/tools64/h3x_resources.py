@@ -52,6 +52,8 @@ import h3x_textures  # noqa: E402
 import h3x_tagpack  # noqa: E402
 import h3x_trim
 import h3x_objcut  # 64 MB: objects cut out (fit64)  # noqa: E402
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+import h3x_albedo  # noqa: E402  (the 128 MB maps' baked albedos, port/xbox/tools: --albedo-bake)
 from h3x_map import HEADER_SIZE, MAXIMUM_FILE_SIZE, PAGE, MapError, MapFile  # noqa: E402
 
 DEFLATE_CODEC = bytes.fromhex("7eda2ab480cf49059343a8bda0c7b36c")
@@ -381,25 +383,35 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
     # (build 87, h3x_display.py) linear colour textures to the display's terms, before the bakes read them
     h3x_display.mark(m, textures, options, log)
     h3x_terrain.prepare(m, textures, parts, retail, options, log)
+    h3x_albedo.prepare(m, textures, parts, retail, options, log)
     cuts = h3x_cut.plan(m, textures, options, fixups)
     if h3x_terrain.short_of_hosts(parts, [c for c in cuts if c.resource not in dropped], options, log):
+        cuts = h3x_cut.plan(m, textures, options, fixups)
+    if h3x_albedo.short_of_hosts(parts, [c for c in cuts if c.resource not in dropped], options, log):
         cuts = h3x_cut.plan(m, textures, options, fixups)
     by_segment = {(part.segment, part.tier): part for part in parts}
     gone = set()
     displayed = []
     composites, tag_patches = h3x_terrain.make(m, textures, parts, retail, [c for c in cuts if c.resource not in dropped],
                                                options, log)
+    # the common shaders' baked albedos, in the hosts the terrain left
+    albedos, albedo_patches = h3x_albedo.make(m, textures, parts, retail, [c for c in cuts if c.resource not in dropped],
+                                              options, log, taken=set(composites))
+    composites.update(albedos)
+    tag_patches += albedo_patches
     for cut in cuts:
         if cut.resource in dropped:
             cut.method, cut.reason, cut.new_primary = "none", "", 0
             continue
         if cut.resource in composites:
             # a terrain material's colour texture, held by a tag the console never draws (h3x_terrain.py)
-            data, width, height, levels, word = composites[cut.resource]
+            data, width, height, levels, word = composites[cut.resource][:5]
             shape = h3x_cut.Shape(cut.texture)
             shape.width, shape.height, shape.levels, shape.word, shape.method = width, height, levels, word, "native"
             shape.native = ("DXT1 (a terrain's colours)", "bake")
             cut.shapes, cut.method, cut.new_primary, cut.cls = [shape], "native", len(data), "terrain"
+            if len(composites[cut.resource]) > 5:       # (a common shader's baked albedo)
+                shape.native, cut.cls = composites[cut.resource][5], "albedo"
             cut.authored = cut.uncounted = {cut.texture.data_at}    # the host's bitmap_data stays as it is
             primary = by_segment[(cut.texture.record["segment"], 0)]
             primary.data, primary.length = data, len(data)
@@ -990,6 +1002,8 @@ def main():
                         help="linear colour textures (diffuse and detail maps with the curve 'linear'): as the retail "
                              "map has them (default), or taken to the display's terms and marked xRGB (h3x_display.py)")
     h3x_terrain.add_arguments(parser)
+    h3x_albedo.add_arguments(parser)
+    parser.set_defaults(albedo_bake="off")     # (the 64 MB maps are made without; recipes._LEAN128 turns it on)
     h3x_objcut.add_arguments(parser)
     parser.add_argument("--ui-halve", type=int, default=0, metavar="N",
                         help="interface bitmaps are halved N more times after --ui-side, while their longer side is over 32 "

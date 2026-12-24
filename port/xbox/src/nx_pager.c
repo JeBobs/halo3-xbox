@@ -557,10 +557,11 @@ addresses up (the hole starts the frames' size below them). */
 /* A console of 128 MB with HALO3_XBOX_LARGE_PAGING=1, for a campaign level (Sierra 117: tags of 38 MB and a zone set
 of 62.7 MB of resources against a pool of 86 MB, 30 of it the game's fixed blocks): the same paging over its pool.
 The extra addresses hold the tags and the page cache's processor part; the frames' most is the memory those may
-keep (HALO3_XBOX_TAG_MEMORY_KB, 20 MB by default there). A map whose tags are under HALO3_XBOX_LARGE_PAGING_FROM_KB
+keep (HALO3_XBOX_TAG_MEMORY_MAPS, a size for each level: all that its largest zone set's graphics leave, so that most of what
+it reads stays; HALO3_XBOX_TAG_MEMORY_KB; 20 MB by default there). A map whose tags are under HALO3_XBOX_LARGE_PAGING_FROM_KB
 (24 MB: every multiplayer map) is not paged, as on such a console without the setting. */
 #define PAGER_EXTRA_LARGE 0x05000000UL
-#define PAGER_FRAMES_MAXIMUM_LARGE 0x01C00000UL
+#define PAGER_FRAMES_MAXIMUM_LARGE 0x03000000UL
 #define PAGER_MEMORY_LARGE_DEFAULT_KB 20480UL
 #define PAGER_LARGE_FROM_DEFAULT_KB 24576UL
 #define PAGER_PAGES ((PAGER_BLOCKS + PAGER_FRAMES_MAXIMUM_LARGE + PAGER_EXTRA_LARGE) >> 12)
@@ -1861,7 +1862,7 @@ int xbox_campaign_map(void)
 
 /* a map's own tag memory, KB, from HALO3_XBOX_TAG_MEMORY_MAPS ("snowbound=3456 guardian=6144 ...": what the converter
 (port/xbox/converter/recipes.py) worked out each map's graphics pages leave free); 0: the map is not in the list */
-static unsigned long map_memory_kb(const char *list, const char *path)
+unsigned long xbox_map_memory_kb(const char *list, const char *path)
 {
 	const char *name = path, *at;
 	unsigned long length;
@@ -2019,8 +2020,8 @@ static unsigned long tags_converted(void)
 	setting = port_xbox_getenv("HALO3_XBOX_TAG_MEMORY_KB");
 	memory_bytes = (setting && setting[0] >= '1' && setting[0] <= '9' ? strtoul(setting, NULL, 10) :
 		large_paging ? PAGER_MEMORY_LARGE_DEFAULT_KB : PAGER_MEMORY_DEFAULT_KB) << 10;
-	/* (the list is for a console of 64 MB; one size for every map, given by hand, wins) */
-	map_kb = large_paging || setting ? 0 : map_memory_kb(port_xbox_getenv("HALO3_XBOX_TAG_MEMORY_MAPS"), pager_map);
+	/* (one size for every map, given by hand, wins) */
+	map_kb = setting ? 0 : xbox_map_memory_kb(port_xbox_getenv("HALO3_XBOX_TAG_MEMORY_MAPS"), pager_map);
 	if (map_kb)
 		memory_bytes = map_kb << 10;
 	/* (what the lent pages will add comes off, so it is the page cache's: 6 of some 8 MB, and 1 MB stays, which Snowbound
@@ -2037,7 +2038,8 @@ static unsigned long tags_converted(void)
 	such a console without the setting -- but not a campaign level (BUILD 76): Arrival's tags are 14.75 MB, and its
 	resources, 51.2 MB at once, did not fit a page cache that was all memory. A campaign level whose tags fit the tag
 	memory keeps every tag page there (memory_bytes = frames_bytes: nothing goes out) and is paged for the split
-	alone.) */
+	alone; where HALO3_XBOX_TAG_MEMORY_MAPS gives it more, the frames below the tags', free until the page cache is
+	made, are for the processor's pages.) */
 	if (large_paging)
 	{
 		const char *from = port_xbox_getenv("HALO3_XBOX_LARGE_PAGING_FROM_KB");
@@ -2047,7 +2049,7 @@ static unsigned long tags_converted(void)
 		campaign = xbox_campaign_map();
 		if (tags_bytes < from_bytes && !campaign)
 			return (XBOX_WINDOW_END - tags_bytes) - (pool_window + pool_bytes - frames_bytes);
-		if (campaign && memory_bytes > frames_bytes)
+		if (campaign && memory_bytes > frames_bytes && (!map_kb || memory_bytes >> 12 > frame_maximum))
 			memory_bytes = frames_bytes;
 	}
 	if (pager_mode == 0 || (pager_mode == 1 && strstr(pager_map, "mainmenu")) ||
@@ -2379,8 +2381,20 @@ static void lent_refill(void);
 /* a frame of the game begins (xr_core.c xr_frame_begin) */
 void xbox_pager_frame(void)
 {
-	static unsigned long quiet;
+	static unsigned long quiet, check_ms, checked;
 
+	if (!checked)
+	{
+		const char *setting = port_xbox_getenv("HALO3_XBOX_PAGER_CHECK");
+
+		checked = 1;
+		check_ms = setting ? strtoul(setting, NULL, 10) * 1000 : 0;
+	}
+	if (check_ms && GetTickCount() - checked >= check_ms)
+	{
+		xbox_pager_check("a frame");
+		checked = GetTickCount();
+	}
 	borrowed_join();
 	/* (the reserve full, for a touch where nothing can wait) */
 	if (lent.frames && lent.top - lent.frames < LENT_RESERVE)
@@ -2662,6 +2676,69 @@ static int pager_take(unsigned long id)
 	}
 	RtlLeaveCriticalSection(&pager_lock);
 	return done;
+}
+
+/* Every page against the pager's books and, unless it was written to, the swap file's copy: at an exception, and every
+HALO3_XBOX_PAGER_CHECK seconds (a test). For the console's stop in Sandtrap's load (2026-12-23): a page of the tags held
+another page's bytes, and the dump could not say whether the whole page or a part, nor whose frame it was. */
+void xbox_pager_check(const char *when)
+{
+	unsigned long id, frame, entry, address, word, present = 0, strays = 0, compared = 0, wrong = 0, first = 0, last = 0;
+	unsigned long stray_id = 0, stray_frame = 0, wrong_id = 0, wrong_frame = 0, differ = 0;
+	char text[400];
+
+	/* (another thread inside the pager may never leave it now) */
+	if (!pool_extra || !read_buffer || !pager_paged || pager_lock.OwningThread)
+		return;
+	RtlEnterCriticalSection(&pager_lock);
+	for (id = 1; id <= PAGER_PAGES; id++)
+	{
+		address = page_address(id);
+		if (id <= PAGER_BLOCK_PAGES ? address - block_base >= block_used : address < tags_begin &&
+			!(split_active && address - split_begin < split_end - split_begin))
+			continue;
+		if (address >= XBOX_WINDOW_END)
+			break;
+		entry = *pager_pte(address);
+		if (!(entry & PAGER_PRESENT))
+			continue;
+		present++;
+		frame = frame_of_physical(entry & 0xFFFFF000UL);
+		if (frame >= frame_count || frame_owner[frame] != id)
+		{
+			if (!strays++)
+			{
+				stray_id = id;
+				stray_frame = frame;
+			}
+		}
+		if ((entry & PAGER_DIRTY) || !(page_valid[(id - 1) >> 3] & (1 << ((id - 1) & 7))) ||
+			!swap_io(0, (id - 1) << 12, read_buffer, 4096))
+			continue;
+		compared++;
+		if (!memcmp((const void *)address, read_buffer, 4096))
+			continue;
+		if (!wrong++)
+		{
+			wrong_id = id;
+			wrong_frame = frame;
+			for (word = 0; word < 1024; word++)
+			{
+				if (((const unsigned long *)address)[word] == ((const unsigned long *)read_buffer)[word])
+					continue;
+				if (!differ++)
+					first = word * 4;
+				last = word * 4;
+			}
+		}
+	}
+	RtlLeaveCriticalSection(&pager_lock);
+	snprintf(text, sizeof(text), "halo3-xbox: pager check at %s: %lu pages present, %lu NOT THEIR FRAME'S (the first %08lx, frame "
+		"%lu, whose page is %lu), %lu compared with the swap file, %lu WRONG (the first %08lx, frame %lu of %lu + %lu lent: %lu "
+		"words differ, from byte %lu to %lu)\n", when, present, strays, stray_id ? page_address(stray_id) : 0, stray_frame,
+		stray_id && stray_frame < frame_maximum ? frame_owner[stray_frame] : 0UL, compared, wrong,
+		wrong_id ? page_address(wrong_id) : 0, wrong_frame, lent.pool_frames, lent.frames, differ, first, last);
+	nx_print(text);
 }
 
 /* one line on how the pager holds an address, for a report from the game's code (collision_bsp.cpp's bad edge

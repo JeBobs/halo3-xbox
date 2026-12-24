@@ -687,6 +687,7 @@ static int __cdecl exception_handler(EXCEPTION_RECORD *record, void *frame, CONT
 	print_stack(context->Ebp);
 	print_code_addresses(context->Esp);
 	nx_report_memory("at the exception");
+	xbox_pager_check("the exception");
 	nx_report_sse_fixups();
 	{
 		unsigned long refusals, largest;

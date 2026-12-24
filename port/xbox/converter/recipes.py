@@ -53,13 +53,19 @@ RETAIL_FILES = [
     "maps/info/halo3.campaign",
 ]
 
-_GEOMETRY = ["--geometry-strip", "all", "--geometry-light-words", "0,1"]
+# 128 MB: the memory is for what would else be read from the hard disk in play (the tags, the processor's pages, the
+# sounds: SETTINGS), not for the largest textures. Those that carry no alpha the console draws as DXT1 (half the
+# bytes, the same colours), the baked light at half the retail lightmap's side. After the look's options: the last
+# --lightmap-side counts. Of the light a vertex the drawn word alone, and two in one: it was up to 15 MB of an area.
+# --sharper: Sunder's "Bicubic Sharper" (tools64/h3x_sharper.py)
+_LEAN128 = ["@look/mb64/look68.args", "--lightmap-side=512", "--geometry-strip", "all,light-pairs",
+            "--geometry-light-words", "1", "--sharper=0.5", "--albedo-bake=on"]
 
 _CAMPAIGN = ["--sound=none", "--ui-side=128", "--ui-halve=1", "--policy=bump=none",
              "--side=ui\\halox\\common\\common_bitmaps\\emblems=32",
              "--side=ui\\halox\\start_menu\\panes\\common\\start_menu_emblems_ui=32",
              "--drop-flocks", "--drop=objects\\characters\\dervish\\fp\\*",
-             "@look/tier_a.args"] + _GEOMETRY + ["--half-pairs", "none"]
+             "@look/tier_a.args", "--half-pairs", "none"]
 
 _CAMPAIGN_EXTRA = {
     # Sierra 117: the campaign look, and the 448 physics foliage crates neither placed nor kept (build 72)
@@ -91,7 +97,6 @@ _MB64_OWN = {"chill", "construct", "cyberdyne", "deadlock", "guardian", "isolati
 # options, so that their --side and --weapon-side win as the first match. Build 91 chose them again: on 64 MB the
 # sharper crosshairs and dual wielding took the room first, so only Construct, Guardian and Epitaph have any left.
 _RAISES = {
-    128: {m for m, _ in MULTIPLAYER},
     64: {"construct", "guardian", "salvation"},
 }
 
@@ -131,18 +136,19 @@ def _recipe(console, name):
         if name == "riverworld":
             return (["@look/valhalla_base.args", "@look/drop_elite.args",
                      "--drop=levels\\multi\\riverworld\\sky\\*", "--raise=levels\\multi\\riverworld\\*=128",
-                     "@look/tier_a.args"] + _GEOMETRY)
+                     "@look/tier_a.args"] + _LEAN128)
         if name in dict(MULTIPLAYER):
-            options = ["@look/valhalla_base.args", "@look/drop_elite.args", f"--drop=levels\\multi\\{name}\\sky\\*"]
+            options = ["@look/lean128.args", "@look/valhalla_base.args", "@look/drop_elite.args",
+                       f"--drop=levels\\multi\\{name}\\sky\\*"]
             if name in _LOOK128_OWN:
                 options.append(f"@look/mp128_{name}.args")
             options += ["@look/tier_a.args", "@look/mp128.args"]
             if name in _LOOK128_LATE:
                 options.append(f"@look/mp128_{name}.late.args")
             options += _LOOK128_EXTRA.get(name, [])
-            return options + _GEOMETRY
+            return options + _LEAN128 + ["--terrain-side=256", "--terrain-layer-side=256", "--albedo-texels=65536"]
         if name in dict(CAMPAIGN):
-            return _CAMPAIGN + _CAMPAIGN_EXTRA.get(name, [])
+            return _CAMPAIGN + _CAMPAIGN_EXTRA.get(name, []) + _LEAN128
     elif console == 64:
         if name == "mainmenu":
             return ["@look/mb64/mainmenu64.args"]
@@ -167,6 +173,8 @@ def map_environment(console, name):
     232, a mask this near white everywhere dropped; 0, every mask dropped)."""
     if console == 64 and name != "mainmenu":
         return {"H3X_MASK_FLOOR": "232" if name in _MB64_MASKS else "0"}
+    if console == 128 and name != "mainmenu":
+        return {"H3X_GLOW_NOISE": "1"}      # (the glows' grain, as port/xbox/tools has it)
     return {}
 
 
@@ -177,11 +185,11 @@ def animation_options(console, name):
     return ["--lossy", "2.0"] if name in dict(MULTIPLAYER) or (console == 64 and name != "mainmenu") else []
 
 
-def map_tool(console):
-    """The converter that makes a map: a 64 MB console's maps are made by the tools they were made and tested with
-    (port/xbox/tools64: the 64 MB work's own h3x_resources.py and the modules beside it, which have the options of
-    look/mb64: --cut, --keep, --repoint, --one-permutation, ...); a 128 MB console's by port/xbox/tools."""
-    return "h3x_resources64" if console == 64 else "h3x_resources"
+def map_tool(console, name):
+    """The converter that makes a map: port/xbox/tools64 (the 64 MB work's own h3x_resources.py and the modules beside
+    it, which have the options of look/mb64: --cut, --keep, --repoint, --one-permutation, ..., the light in pairs and
+    --sharper); a 128 MB console's menu is made by port/xbox/tools."""
+    return "h3x_resources" if console == 128 and name == "mainmenu" else "h3x_resources64"
 
 
 def sound_options(name):
@@ -208,7 +216,16 @@ CPU_CHOICES = [
 
 # the console settings each disc carries (halo3-xbox.txt beside default.xbe)
 SETTINGS = {
-    128: ["HALO3_XBOX_LARGE_PAGING=1"],
+    # what each map's graphics leave free keeps its tags and its sounds from the hard disk: tools/h3x_memory128.py works
+    # the lists out from the converted maps (again when a map's size changes)
+    128: ["HALO3_XBOX_LARGE_PAGING=1",
+         "HALO3_XBOX_TAG_MEMORY_MAPS=005_intro=37696 010_jungle=25920 020_base=24704 030_outskirts=16704 "
+         "040_voi=20224 050_floodvoi=18816 070_waste=29888 100_citadel=23552 110_hc=35072 120_halo=29056 "
+         "130_epilogue=32640",
+         "HALO3_XBOX_SOUND_MEMORY_MAPS=mainmenu=7808 riverworld=18304 chill=17536 snowbound=7232 "
+         "isolation=16000 construct=15488 salvation=16320 guardian=15488 cyberdyne=16128 shrine=15232 "
+         "deadlock=8128 zanzibar=6784 005_intro=7616 130_epilogue=12992",
+         "HALO3_XBOX_SOUND_MEMORY_KB=4096"],
     # (build 89) each map's tag memory from the 64 MB program's measured memory, never less than build 88 had but for
     # Last Resort; the decorators off (they halve the 64 MB program's frame rate)
     64: ["HALO3_XBOX_TAG_MEMORY_MAPS=chill=6720 construct=7168 cyberdyne=4928 deadlock=3840 guardian=6144 "

@@ -868,23 +868,19 @@ void swap_codec(s_animation_section *s)
                                                                                  : scale_stride / 4u;
             for (uint32_t n = 0; n < count; n++) {
                 uint8_t *track = s->data + base + n * size;
-                uint32_t bits_at, mask_at;
+                // the two offsets, read before the record is converted: either direction
+                const uint32_t offsets_at = base + n * size + (kind == 1 ? 16u : 8u);
+                const uint32_t bits_at = section_word(s, offsets_at), mask_at = section_word(s, offsets_at + 4u);
                 const uint8_t *width;
                 if (kind == 0) {
                     swap16_n(track, 4);
                     swap32_n(track + 8, 2);
-                    memcpy(&bits_at, track + 8, 4);
-                    memcpy(&mask_at, track + 12, 4);
                     width = track + 16;
                 } else if (kind == 1) {
                     swap32_n(track, 6);
-                    memcpy(&bits_at, track + 16, 4);
-                    memcpy(&mask_at, track + 20, 4);
                     width = track + 24;
                 } else {
                     swap32_n(track, 4);
-                    memcpy(&bits_at, track + 8, 4);
-                    memcpy(&mask_at, track + 12, 4);
                     width = track + 16;
                 }
                 uint32_t key_bits = 0, bad = frames == 0;

@@ -85,7 +85,9 @@ For each map the converter runs the repository's own tools with the options the 
   the 64 MB maps have the 128 MB game's look (lightmap exposure, Guardian's and High Ground's own), and the sheen
   masks only where they fit (Guardian, Epitaph). Since 1.6.0 they have dual wielding again (its animations page
   from the hard disk like the rest) and the crosshairs at the 128 MB game's sizes; Last Resort's decorators, which
-  the 64 MB disc never draws, keep their tags but no data.
+  the 64 MB disc never draws, keep their tags but no data. Since 2026-12-24 `tools64/` makes the 128 MB console's
+  levels too: textures at 256 where they were 512, by the sharper filter, and the memory that frees keeps the map's
+  sounds and tags from the hard disk ([SMALL_CONSOLE.md](../SMALL_CONSOLE.md); `tools/h3x_memory128.py`).
 - Each multiplayer map then raises some textures into the memory its smaller animations leave: the guns players
   start with, the arms and the Spartan first, then the level's own (`look/raises`, chosen for each map and console
   by what was left; on 64 MB only Construct, Guardian and Epitaph have room since the crosshairs and dual wielding).
@@ -108,7 +110,8 @@ so every copy of the converter writes the same files. The converted maps and ban
 the build 91, 93 and 94 discs (128 MB: build 91's multiplayer maps, build 88's campaign and main menu; 64 MB: build
 91's multiplayer maps, build 88's main menu), except the 128 MB main menu, where a newer tool keeps one first-person
 plasma rifle texture a little larger (20 KB). Since then the 64 MB maps' textures are made smaller by a sharper filter
-(`--sharper`, [tools64/README.md](../tools64/README.md)), so those maps differ from the discs'.
+(`--sharper`, [tools64/README.md](../tools64/README.md)), so those maps differ from the discs', and since 2026-12-24
+the 128 MB ones (but the main menu) do too.
 
 ## Building the packages
 

@@ -1821,9 +1821,11 @@ unsigned long xbox_pool_single_pages_back(void)
 	return pool_single_pages_back;
 }
 
-/* the most single pages at the window's start: the first stage, 26,496 KB, less a margin (the emulator's log, every
-map; the game's fixed sizes do not change on a 128 MB console) */
-#define POOL_SINGLE_FRONT (26240UL * 1024UL)
+/* the most single pages at the window's start: what the game holds there when a map's page cache is made, 18,688 KB,
+less a margin (the emulator's log, "the cache's buffer" less the window's start; the game's fixed sizes do not change
+on a 128 MB console). More than that is the page cache's memory in single pages, where no page of the GPU's fits:
+26,240 here, from when the game held 26,496, cost it 7.5 MB, and Sierra 117 stopped at its zone set 11. */
+#define POOL_SINGLE_FRONT (18432UL * 1024UL)
 #define POOL_PIECES 32
 
 static int pool_joined;

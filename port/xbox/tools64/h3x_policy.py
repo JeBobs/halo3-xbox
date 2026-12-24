@@ -66,6 +66,9 @@ def parameter_class(name):
     for word in ("self_illum", "change_color", "alpha_test"):
         if word in n:
             return word
+    # (as tools/h3x_policy.py, for the 128 MB campaign) a plasma glow's noise maps, the first drawn as its grain
+    if "noise" in n and os.environ.get("H3X_GLOW_NOISE"):
+        return "self_illum"
     return "material"
 
 

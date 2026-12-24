@@ -3418,7 +3418,8 @@ static void main_probe_tour_update()
         if (const char *first = getenv("HALO3_PROBE_TOUR_FIRST"))
             stop = atol(first) > 0 ? atol(first) : 0;
     }
-    if (period_ms < 0 || global_scenario == 0 || !game_in_progress())
+    // (from the game's first tick: a revert before it finds no player)
+    if (period_ms < 0 || global_scenario == 0 || !game_in_progress() || (!started && game_time_get() == 0))
         return;
     const unsigned long now = GetTickCount();
     const long stops = global_scenario->zone_sets.count;
@@ -3555,6 +3556,38 @@ static void main_probe_game_won_update()
     game_won();
 }
 
+// map-change probe, port: HALO3_PROBE_CYCLE="<seconds> <map> <map> ..." (with HALO3_PROBE_MAP=<the longest name of them>)
+// starts the next multiplayer map of the list that many seconds into each: a test of what a map leaves behind.
+static void main_probe_cycle_update()
+{
+    static unsigned long next_ms;
+    static const char *at;
+    static long count;
+    const char *setting = getenv("HALO3_PROBE_CYCLE");
+    char *map = const_cast<char *>(getenv("HALO3_PROBE_MAP"));
+    if (setting == 0 || map == 0 || global_scenario == 0 || !game_in_progress() || main_game_globals.game_change_in_progress)
+        return;
+    const unsigned long now = GetTickCount(), period = strtoul(setting, 0, 10) * 1000UL;
+    if (next_ms == 0)
+        next_ms = now + period;
+    if ((long)(now - next_ms) < 0)
+        return;
+    next_ms = 0;
+    if (at == 0 || *at == 0)
+        at = strchr(setting, ' ');
+    if (at == 0)
+        return;
+    while (*at == ' ')
+        at++;
+    while (*at != 0 && *at != ' ')
+        *map++ = *at++;
+    *map = 0;
+    char text[100];
+    csnzprintf(text, sizeof(text), "halo3-xbox: probe: map change %ld\n", ++count);
+    nx_log_quiet(text);
+    main_menu_launch();
+}
+
 // @address 0x1a8a08 ?main_loop_process_global_state_changes@@YAXXZ
 void main_loop_process_global_state_changes()
 {
@@ -3566,6 +3599,7 @@ void main_loop_process_global_state_changes()
     main_probe_face_update();
     main_probe_camera_update(); // port (build 84)
     main_probe_game_won_update(); // port (night camp 01)
+    main_probe_cycle_update();
     if (main_globals.request3 != 0)
         main_globals.request3 = 0;
     main_update_startup_menu_launch();

@@ -358,6 +358,8 @@ static __forceinline void cache_files_dispose_all_tags(s_cache_file_tags_header 
     }
 }
 extern "C" void xbox_sound_map_loaded(const char *name);
+extern "C" unsigned long xbox_sound_kept_bytes(const char *name);
+extern "C" void xbox_sound_kept_given(void *block, unsigned long bytes);
 // @address 0x1a17e8 scenario_tags_unload
 extern "C" void scenario_tags_unload(void)
 {
@@ -974,7 +976,12 @@ bool scenario_tags_load(const char *scenario_path)
     if (success)
         xbox_census_tags(g_cache_file_globals.tag_cache_base_address,
             (unsigned long)cache_file_globals_get_header()->total_tags_size, scenario_path);
-    // the map's sound bank beside it (port/xbox/src/xbox_sound.c)
+    // the map's sound bank beside it (port/xbox/src/xbox_sound.c), and on a console of 128 MB memory to keep it in
+    {
+        const unsigned long kept = success ? xbox_sound_kept_bytes(g_cache_file_globals.header.name) : 0;
+        xbox_sound_kept_given(kept ? _physical_memory_malloc((memory_stage)5, (const char *)0, (long)kept, 0,
+            (const char *)0, -1) : 0, kept);
+    }
     xbox_sound_map_loaded(success ? g_cache_file_globals.header.name : 0);
     // the page census (port/xbox/src/nx_pager.c, HALO3_XBOX_PAGE_CENSUS): which of the tags' pages the game touches
     if (success)

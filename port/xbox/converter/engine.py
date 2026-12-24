@@ -426,8 +426,8 @@ class Converter:
                  "options": options}
         if kind == "bank":
             stamp["sounds"] = 3     # (h3x_sound.py: every sound, a rate for each; banks of before are made again)
-        if kind == "map" and self.job.console == 64:
-            stamp["tool"] = recipes.map_tool(64)    # (1.0.0 made a 64 MB main menu with the wrong tools)
+        if kind == "map" and recipes.map_tool(self.job.console, name) == "h3x_resources64":
+            stamp["tool"] = "h3x_resources64"       # (1.0.0 made a 64 MB main menu with the wrong tools)
         if kind == "map" and self.job.console == 64 and name in dict(recipes.CAMPAIGN):
             stamp["light"] = 2      # (campaign64.args: the light in pairs, no decorators; maps of before are made again)
         if kind == "map":
@@ -462,7 +462,7 @@ class Converter:
         made = os.path.join(temp, f"{name}.map")
         args = [retail, made, "--jobs", str(self.job.jobs), "--maps-dir", self.retail_dir, "--salt-file", salt_path]
         args += options + ["--report", os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.report.txt")]
-        self._run_tool(recipes.map_tool(self.job.console), args,
+        self._run_tool(recipes.map_tool(self.job.console, name), args,
                        os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.log"),
                        recipes.map_environment(self.job.console, name))
         if not os.path.exists(made):

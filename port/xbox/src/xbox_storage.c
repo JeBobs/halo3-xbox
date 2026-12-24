@@ -246,6 +246,19 @@ int xbox_cache_layout_on(void)
 	return setting;
 }
 
+/* A map is read where it is when the game was started from the hard disk: the game's own mode without a map cache
+(cache_files_windows.cpp, CACHE_FILES_OVERRIDE). The cache is for a disc: from a folder it read and wrote the whole of
+every map again, 30 to 130 MB, before the first load of it. HALO3_XBOX_MAPS_IN_PLACE: 1 always, 0 never. */
+int xbox_maps_in_place(void)
+{
+	const char *setting = port_xbox_getenv("HALO3_XBOX_MAPS_IN_PLACE");
+	static const char disk[] = "\\Device\\Harddisk";
+
+	if (setting && (setting[0] == '0' || setting[0] == '1'))
+		return setting[0] == '1';
+	return XeImageFileName->Length >= sizeof(disk) - 1 && !_strnicmp(XeImageFileName->Buffer, disk, sizeof(disk) - 1);
+}
+
 unsigned long xbox_cache_slot_bytes(long index)
 {
 	return index >= 0 && index < 15 ? cache_layout[index] : 0;

@@ -1035,6 +1035,58 @@ Converted only when named (`verify_recipes.py ... --console 64 --maps 005_intro,
 - **One campaign level is cached at a time** (`xbox_storage.c` cache_layout), so the loader's copy of Arrival ahead of
   time waits while another level is loaded (`cache_files_windows_request_map_load`).
 
+## Equal blocks of two types (2026-12-24)
+
+Halo 3's cache builder stores equal blocks once, whatever their types. The load turns each block's bytes round once, as
+the type that reaches it first needs, so a pair of 16-bit numbers that shares its bytes with a 32-bit one came out
+swapped: 5 to 34 blocks of a few bytes in every map. Crow's Nest stopped at its second change of area (an object
+reference "biped 16" read as type 16) and The Storm at its third (a cluster's list of portals), on every console; the
+others are animation events, physics and sound clusters, wrong without a stop. A PC keeps the tags a second time and
+gives the second type a copy from there. Here the copy is made from the first type's bytes turned back
+(`privatize_shared_block`, `port/data/cache_swap.cpp`): 10 to 99 copies a map. `tests/byte_order.py <map>...` runs that
+code on this computer and compares every struct.
+
+## The same map twice in a row (2026-12-24)
+
+A page still in memory when its map is loaded again is turned back to the disc's order, then checked and converted like
+one just read. For the lossy animation codec (10) the way back read two offsets after turning them, found them out of
+range and stopped half way: 38 of Valhalla's 129 pages held broken animations after the second load, and the game
+stopped in `rotation_keys` (128 MB) at the first spawn. `resource_swap.cpp` reads them first now, and
+`tests/byte_order.py` turns every page of a map there and back.
+
+On 64 MB the processor's pages do not outlive a load: they read as zeroes, fail their hash and are read again. The step
+that turned such a page "back as it was" also recorded the zeroes as a converted page, so the *third* load took them as
+good and the game looped in an empty BSP (`bsp3d_test_point`). That step is gone, on the PC as well.
+
+To load maps one after another:
+`HALO3_PROBE_CYCLE="8 riverworld shrine"` with `HALO3_PROBE_MAP=riverworld` (eight seconds in each). With
+`HALO3_XBOX_PAGER_CHECK=4` the pager compares every page it holds with its books and the swap file every four seconds;
+the report of an exception has the same line.
+
+## A console of 128 MB reads the drive as little as it can (2026-12-24)
+
+Until now its maps spent the memory on larger textures, and in play the drive was read all the time: every sound from the
+disc, a campaign level's tags and geometry from the swap file. The memory now goes to those first.
+
+- **A map is read where it is** when the game was started from the hard disk (`xbox_maps_in_place`, `xbox_storage.c`;
+  `HALO3_XBOX_MAPS_IN_PLACE` 1 or 0 forces it). The copy to the cache partition is for a disc. It is the game's own mode
+  without a cache; what it lacked was the header's byte order (`game_state_read_from_file`). The same on 64 MB. Sierra
+  117's load and first 30 seconds: 71 MB read and 17 written, not 201 and 147; the load holds the game 2.9 s, not 10.9.
+- **The sound bank stays in memory** (`THE BANK KEPT IN MEMORY`, `xbox_sound.c`; `HALO3_XBOX_SOUND_MEMORY_MAPS`), as much
+  as the map leaves room for: all or most of it in eight of the eleven multiplayer maps and the main menu, 7 to 8 MB in
+  Snowbound, High Ground and Last Resort, 4 MB in a campaign level (7.4 in Arrival, 12.7 in the Epilogue). Blocks of
+  64 KB, the one not heard for the longest goes first. Sierra 117's tour: 64 reads for sounds, not 1,185.
+- **Each level's tag memory** is what its largest zone set leaves (`HALO3_XBOX_TAG_MEMORY_MAPS`), 16 to 37 MB instead of
+  20 for all; Arrival and the Epilogue keep all their tags and geometry in memory.
+- **The room** comes from the maps (`recipes.py`, `_LEAN128`, `tools/look/lean128.args`): DXT1 where nothing reads the
+  alpha, the levels' textures at 256 made by the sharper filter, the baked light in pairs at half the lightmap's side.
+  Narrows' resources: 37.1 MB before, 28.7 now.
+- `tools/h3x_memory128.py <maps> <banks>` works both lists out from the converted maps: the largest zone set **with every
+  cutscene's resources on top** (the Epilogue starts with three: 33.6 MB, not the 19.3 of its zone set). Run it when a
+  recipe changes a map's size.
+- A test run of a campaign level needs a controller in the emulator: without one the game is paused, and it looks as if
+  the level had loaded and the drive had nothing to do (`port1 = 'keyboard'` in xemu.toml).
+
 ## What objects mirror (2026-12-23)
 
 Weapons, vehicles and characters are shaded on 64 MB too now (`HALO3_XBOX_OBJECT_SHADING=2`), and take from the Xbox

@@ -68,6 +68,7 @@ static void port_xbox_copy_said(const char *what, const char *map, long a, long 
 // only once the scan has made the slot files (port_xbox_cache_layout_done), so a cache cut off in the middle is made
 // again at the next start. No marker and no slot file (a new drive): the marker is written after the scan, nothing said.
 extern "C" int xbox_cache_layout_on(void);                   // xbox_storage.c (h3_campaign.py)
+extern "C" int xbox_maps_in_place(void);                     // xbox_storage.c
 static const char k_port_xbox_layout_marker[] = "cache0:\\h3x_cache_layout.txt";
 static const char k_port_xbox_layout[] = "h3x-cache-layout-1";
 static bool port_xbox_layout_marker_due;
@@ -990,7 +991,10 @@ bool s_cache_files_windows_stream_state::read(c_basic_buffer<void> source, c_bas
 // @address 0x1f33e8 cache_files_windows_initialize
 extern "C" void cache_files_windows_initialize(void)
 {
-    CACHE_FILES_OVERRIDE = !CACHE_FILES_ENABLED || !g_utility_drive_mounted;
+    // (the original Xbox: and from a folder on its hard disk, where a copy saves nothing)
+    CACHE_FILES_OVERRIDE = !CACHE_FILES_ENABLED || !g_utility_drive_mounted || xbox_maps_in_place();
+    if (CACHE_FILES_OVERRIDE)
+        nx_print("halo3-xbox: maps are read where they are, not copied to the cache (HALO3_XBOX_MAPS_IN_PLACE)\n");
     memset(&xenon_game_state_globals, 0, sizeof(xenon_game_state_globals));
     memset(&g_cache_files_windows_pending_load, 0, sizeof(g_cache_files_windows_pending_load));
     xenon_game_state_globals.active_file_index = -1;

@@ -1,4 +1,4 @@
-# tools64: the converter of the 64 MB maps
+# tools64: the converter of the 64 MB maps, and of the 128 MB levels
 
 The maps of the 64 MB disc (build 75: the main menu and the eleven multiplayer maps) were made by a copy of
 `port/xbox/tools` that grew apart from it while the 64 MB console was fitted: it cuts objects out of a map
@@ -11,7 +11,12 @@ This folder is that copy as it made those maps, with two changes. `h3x_hash.py` 
 through zlib 1.3 when `$H3X_DEFLATE_LIB` names the converter's library, so that every computer writes the same
 bytes. And `--sharper N` (below) makes the smaller textures from the largest. Without it the output is the tested disc's,
 byte for byte. The disc converter runs this folder for a 64 MB console (`converter/recipes.py`, `map_tool`), with
-`--sharper=0.5`. The 128 MB maps are made by `tools/`, which does not have the option.
+`--sharper=0.5`.
+
+Since 2026-12-24 it also makes the 128 MB console's levels, multiplayer and campaign, for `--sharper` and the baked light
+in pairs (`--geometry-strip all,light-pairs`), with what only `tools/` had: the baked albedos (`tools/h3x_albedo.py`,
+`--albedo-bake=on`; off here unless asked for, so the 64 MB maps are what they were), the terrain layers' maps at the
+side chosen for them, and the glows' grain (`$H3X_GLOW_NOISE`). `tools/` still makes the 128 MB main menu.
 
 ## `--sharper N`: how a texture is made smaller
 

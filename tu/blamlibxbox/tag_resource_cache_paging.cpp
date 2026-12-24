@@ -3211,7 +3211,8 @@ static bool tag_resource_page_relocated_to_disc_order(c_tag_resource_page_datum 
     cache_file_resource_page_to_big_endian(header, tag_buffer, page);
     if (tag_resource_cache_paging_verify_hash(page->m_page->buffer, size, expected))
         return false;
-    cache_file_resource_page_to_host(header, tag_buffer, page); // neither order: back as it was
+    // neither order: its bytes are gone. (Not turned back: port_resource_swap_page would record them as converted, and
+    // the next load of the map would take them as good)
     return true;
 }
 #endif

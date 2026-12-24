@@ -605,7 +605,11 @@ static uint32_t g_private_count, g_private_capacity;
 static void release_private_copies(const void *tag_buffer) {
     uint32_t kept = 0;
     for (uint32_t i = 0; i < g_private_count; ++i) {
+#if defined(PORT_XBOX)
+        if (1) { /* (one map's tags at a time, each map's at an address of its own) */
+#else
         if (g_private_copies[i].tag_buffer == tag_buffer) {
+#endif
 #if !(defined(__x86_64__) || defined(_M_X64))
             free(g_private_copies[i].data);
 #endif
@@ -691,21 +695,47 @@ static void swap_struct_array(s_swap_ctx *ctx, uint8_t *base, uint32_t struct_id
 static void privatize_shared_block(
     s_swap_ctx *ctx, uint8_t *header, uint32_t off, uint32_t struct_idx, uint32_t count, uint32_t byte_len)
 {
-    /* (h3_v9.py) no snapshot (the original Xbox): the block stays shared, converted once by its first owner */
-    if (!ctx->be_snapshot) return;
     const s_block_owner *owner = owner_slot(ctx, off, 0);
     if (owner && owner->struct_tag != 0 && byte_len <= owner->byte_len &&
         layouts_equivalent(owner->struct_tag - 1u, struct_idx, 0)) {
         return; /* identical layout over >= byte_len at the exact start offset: sharing in place is exact */
     }
+    /* No snapshot (the original Xbox): the big-endian bytes are the owner's converted once more, if it is plain
+     * numbers. That is every case in the retail maps, 5 to 34 blocks of a few bytes in each; left shared, Crow's Nest
+     * and The Storm stopped at a change of zone set (an object reference {0, 16} read as {16, 0}). */
+    uint32_t undo = 0, copy_len = byte_len;
+    if (!ctx->be_snapshot) {
+        uint8_t widths[64];
+        if (!owner || owner->struct_tag == 0 || byte_len > owner->byte_len) return;
+        const uint32_t size = leaf_widths(owner->struct_tag - 1u, widths, sizeof(widths), 0);
+        if (size == 0) return;
+        undo = (byte_len + size - 1u) / size;
+        copy_len = undo * size;
+        /* (most are zeroes, the same bytes as either: those need no memory) */
+        uint8_t trial[64];
+        if (copy_len <= sizeof(trial) && leaf_widths(struct_idx, widths, sizeof(widths), 0) != 0) {
+            memcpy(trial, ctx->tag_base + off, copy_len);
+            swap_struct_array(ctx, trial, owner->struct_tag - 1u, undo);
+            swap_struct_array(ctx, trial, struct_idx, count);
+            if (memcmp(trial, ctx->tag_base + off, byte_len) == 0) return;
+            for (uint32_t i = 0; i < g_private_count; ++i) {
+                const s_private_copy &made = g_private_copies[i];
+                if (made.shared_va == ctx->va_base + off && made.struct_idx == struct_idx && made.count == count) {
+                    store_u32(header + 4, made.va);
+                    return;
+                }
+            }
+        }
+    }
     uint32_t copy_va = 0;
     uint8_t *copy = (uint8_t *)private_copy_alloc(
-        ctx->tag_base, byte_len, ctx->va_base, ctx->va_base + off, struct_idx, count, &copy_va);
+        ctx->tag_base, copy_len, ctx->va_base, ctx->va_base + off, struct_idx, count, &copy_va);
     if (!copy) {
         record_bounds_error(ctx, ctx->va_base + off);
         return;
     }
-    memcpy(copy, ctx->be_snapshot + off, byte_len);
+    memcpy(copy, (ctx->be_snapshot ? ctx->be_snapshot : ctx->tag_base) + off, copy_len);
+    if (undo) swap_struct_array(ctx, copy, owner->struct_tag - 1u, undo);
     /* the block's address in tag space (the host maps tag space at tag_base) */
     store_u32(header + 4, copy_va);
     swap_struct_array(ctx, copy, struct_idx, count);
@@ -1428,7 +1458,7 @@ extern "C" int PORT_MS_ABI port_cache_swap_tags(
     uint8_t *be_snapshot = NULL;
 #if defined(PORT_XBOX)
     /* (h3_v9.py) the original Xbox: no claimed bits and no big-endian snapshot (an eighth of the tag section and
-     * all of it again, which a console does not have while a map loads): shared blocks are converted in place */
+     * all of it again, which a console does not have while a map loads): privatize_shared_block does without */
     if (0) {
 #else
     if (from_big_endian) {

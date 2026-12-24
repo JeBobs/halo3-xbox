@@ -27,9 +27,9 @@ port_config_init loads through setenv.
 
 /* ---------- settings */
 
-#define SETTING_COUNT 128
+#define SETTING_COUNT 112
 #define SETTING_NAME 48
-#define SETTING_VALUE 208
+#define SETTING_VALUE 240
 
 static struct
 {

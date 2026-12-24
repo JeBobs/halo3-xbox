@@ -1,0 +1,9 @@
+# lean128.args: a 128 MB console's multiplayer maps, before the map's own sizes (the first match counts). The memory
+# keeps the map's sounds (recipes.SETTINGS, HALO3_XBOX_SOUND_MEMORY_MAPS), which else come from the hard disk in play:
+# the levels' colour maps at 256 and what lies and drives about at 128 (mp128_<map>.args: 512 and 256), made smaller by
+# --sharper
+--raise=levels\multi\*=256
+--raise=levels\solo\*=256
+--raise=objects\vehicles\*=128
+--raise=objects\weapons\*=128
+--raise=objects\multi\*=128
