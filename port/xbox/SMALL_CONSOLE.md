@@ -1253,10 +1253,14 @@ DOES NOT FIT" there, and fit on the console.
 **The detail settings of split screen** (the `perf` tag, four profiles, for one to four players) are in use: the port always
 plays with the four-player profile, the strongest (`HALO3_XBOX_DETAIL_PLAYERS`, 1 to 4).
 
-**A rare freeze at the start** (about 1 start in 20; open): the console stops while the sound chip is started
-(`nx_sound_start`, `rxdk/rx_audio.cpp`), the network with it. Every DirectSound call waits without an end for room in the
-chip's queue (0xFE820010). `halo3.log` names the last step reached: "sound: starting the chip", "its voices", "the sound is
-up".
+**A rare freeze at the start** (about 1 start in 20; a guard is in, not proven): the console stopped inside
+`DirectSoundCreate` (`nx_sound_start`, `rxdk/rx_audio.cpp`), the network with it. That call lets the chip's front end run
+with its interrupt off and then waits without an end for room in the command queue (0xFE820010); a command the last title
+left there that traps would be answered by nobody. `chip_queue_empties` now runs the queue empty first, for 20 ms at the
+most, answers traps itself, and starts the game without sound if the chip does not answer. `halo3.log` says how the last
+title left the chip ("sound: the chip as the last title left it": free room, traps) and names the last step reached:
+"sound: the chip's queue", "starting the chip", "its voices", "the sound is up". No start with a trap or a full queue has
+been logged yet: until one is, the cause is a guess.
 
 ## The network on the console (2026-12-24)
 

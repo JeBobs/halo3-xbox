@@ -259,6 +259,61 @@ void nx_voice_drop(int voice)
 
 /* ---------- the start */
 
+/*
+ * The chip's command queue, run empty before DirectSound asks anything of it.
+ *
+ * Known: about 1 start in 20 froze the console inside DirectSoundCreate (the log's last marker). That call lets the
+ * chip's front end run with its interrupt still off, and then waits without an end for room in the queue
+ * (SetupVoiceProcessor). Likely, not yet seen in a log: a command the last title left there traps (a voice gone idle
+ * does), nobody answers, and the queue never empties. So the front end runs here first, for 20 ms at the most, and a
+ * trap is answered as DirectSound's own HandleFETrap does: halted, then on. What old commands write goes to `scratch`
+ * (68 KB: voices, notifiers, page tables), not to where the last title had them. Everything set here DirectSound sets
+ * again. The registers' names are xemu's (hw/xbox/mcpx/apu/apu_regs.h). 0: the chip does not answer; better no sound.
+ */
+static int chip_queue_empties(void *scratch)
+{
+    enum { ISTS = 0x1000, IEN = 0x1004, FECTL = 0x1100, FENADDR = 0x115C, FEDECMETH = 0x1300, FEDECPARAM = 0x1304,
+        FETFORCE1 = 0x1504, FEPRIV = 0x1510, SECTL = 0x2000, VPVADDR = 0x202C, VPSGEADDR = 0x2030, PIO_FREE = 0x20010, PIO_SIZE = 0x80 };
+#define APU(at) (*(volatile unsigned long *)(0xFE800000UL + (at)))
+    const unsigned long ists = APU(ISTS), fectl = APU(FECTL), sectl = APU(SECTL), method = APU(FEDECMETH),
+        param = APU(FEDECPARAM), room = APU(PIO_FREE), physical = (unsigned long)MmGetPhysicalAddress(scratch);
+    char line[280];
+    int us, traps = 0, quiet = 0;
+
+    APU(IEN) &= ~1UL;
+    APU(FEPRIV) |= 1;
+    APU(FECTL) = (APU(FECTL) & ~0x60UL) | 0x80;     /* halted */
+    APU(SECTL) &= ~0x18UL;                          /* no voices run */
+    APU(FETFORCE1) = 0;                             /* an idle voice traps no more */
+    APU(VPVADDR) = physical;
+    APU(FENADDR) = physical + 0x8000;
+    APU(VPSGEADDR) = physical + 0xD000;             /* 2048 entries of 8 bytes */
+    APU(FEPRIV) &= ~1UL;
+    APU(FECTL) = (APU(FECTL) & ~0xE0UL) | 0x1007;   /* on */
+    APU(SECTL) |= 7;
+    for (us = 0; us < 20000 && quiet < 10; us += 10)
+    {
+        KeStallExecutionProcessor(10);
+        if (APU(FECTL) & 0xE0)
+        {
+            traps++;
+            quiet = 0;
+            APU(ISTS) = 0xFFFFFFFFUL;
+            APU(FECTL) = (APU(FECTL) & ~0x60UL) | 0x80;
+            APU(FECTL) &= ~0xE0UL;
+        }
+        else
+            quiet = (APU(PIO_FREE) & ~3UL) >= PIO_SIZE ? quiet + 1 : 0;
+    }
+    snprintf(line, sizeof(line), "halo3-xbox: sound: the chip as the last title left it: queue %lu of %d free, front end %08lx, "
+        "interrupts %08lx, setup engine %08lx, last command %05lx (%08lx); %s after %d us, %d traps\n", room & ~3UL, PIO_SIZE,
+        fectl, ists, sectl, method, param, quiet >= 10 ? "empty" : "NOT EMPTY", us, traps);
+    nx_print(line);
+    APU(FECTL) = (APU(FECTL) & ~0x60UL) | 0x80;
+    return quiet >= 10;
+#undef APU
+}
+
 int nx_sound_start(void (*tick)(void), int small)
 {
     /* (the engine has at most 24 and 12 at once; one that ended keeps its chip voice until its last block is played) */
@@ -270,24 +325,32 @@ int nx_sound_start(void (*tick)(void), int small)
     HRESULT hr;
     int i;
 
-    /* (a rare freeze of the console in this function, about 1 start in 20: every DirectSound call waits without an end
-    for room in the chip's queue, 0xFE820010; the markers go to the disk, so that the log names the call) */
+    /* (the voices' rings, here first the scratch; the markers go to the disk: a freeze's log names the call) */
+    memory = (unsigned char *)MmAllocateContiguousMemoryEx(bytes, 0, 0x03FFFFFF, 4096, PAGE_READWRITE);
+    if (!memory)
+        return 0;
+    memset(memory, 0, bytes);
+    nx_log_breadcrumb("sound: the chip's queue");
+    if (!chip_queue_empties(memory))
+    {
+        MmFreeContiguousMemory(memory);
+        return 0;
+    }
+    memset(memory, 0, bytes);
     nx_log_breadcrumb("sound: starting the chip");
     hr = DirectSoundCreate(NULL, &g_dsound, NULL);
     if (FAILED(hr) || !g_dsound)
     {
         snprintf(line, sizeof(line), "halo3-xbox: sound: DirectSoundCreate failed (%08lx)\n", (unsigned long)hr);
         nx_print(line);
+        MmFreeContiguousMemory(memory);
         return 0;
     }
     nx_log_breadcrumb("sound: the chip is up; its voices");
     /* (no 6 dB off each voice in the mix: xaudio_engine.cpp xs_decibels leaves the room) */
     g_dsound->SetMixBinHeadroom(DSMIXBIN_FRONT_LEFT, 0);
     g_dsound->SetMixBinHeadroom(DSMIXBIN_FRONT_RIGHT, 0);
-    memory = (unsigned char *)MmAllocateContiguousMemoryEx(bytes, 0, 0x03FFFFFF, 4096, PAGE_READWRITE);
-    if (memory)
-        memset(memory, 0, bytes);
-    for (i = 0; memory && i < count; i++)
+    for (i = 0; i < count; i++)
     {
         struct chip_voice *v = &g_voices[i];
         DSMIXBINVOLUMEPAIR pairs[2] = { { DSMIXBIN_FRONT_LEFT, DSBVOLUME_MIN }, { DSMIXBIN_FRONT_RIGHT, DSBVOLUME_MIN } };
@@ -319,8 +382,7 @@ int nx_sound_start(void (*tick)(void), int small)
             (unsigned long)hr, bytes / 1024);
         nx_print(line);
         g_dsound->Release();
-        if (memory)
-            MmFreeContiguousMemory(memory);
+        MmFreeContiguousMemory(memory);
         return 0;
     }
     g_voice_count = count;
