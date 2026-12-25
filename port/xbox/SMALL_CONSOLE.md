@@ -1387,3 +1387,23 @@ so the written pages beside it now go in the same write, up to `HALO3_XBOX_TAG_W
 its modified pages. They stay in their frames and are clean: the clock takes them later without a write. On the rig, whose
 disk is fast, for each page fault: Sierra 117 0.89 writes before and 0.19 after, 0.81 ms and 0.54; The Ark 0.78 and 0.18,
 0.78 ms and 0.50; Valhalla, Guardian and Heretic 0.40 and 0.09. Cost: a buffer of 32 KB.
+
+## The code that never runs, lent (2026-12-25)
+
+An Xbox title is in memory whole from its first instruction, and half of this one's 7 MB of code is the Xbox 360's services,
+tools and rare cases. On the 64 MB console the pager now treats it as a system with paging would (`src/nx_pager.c`, "THE
+PROGRAM'S OWN ZEROES, LENT"; `HALO3_XBOX_LEND_CODE=0` turns it off):
+
+- `build/function-order.txt` names the functions seen to run, and the link puts them first. Now 9,959 of them: the ones the
+  sampling profiler saw, the upstream port's list, and every function that ran in the emulator in a tour of all 23 maps at
+  both memory sizes (`tools/function_order.py`, from xemu's list of the code it translated).
+- `tools/lent_range.py` writes into the program which 4 KB pages hold only other functions, of the game's own units and
+  BearSSL's. Not the console layer's or a library's: those run in the disk's path and in interrupts, where a page cannot be read.
+- Those pages' accessed bits are cleared at the start. At a map's load the ones that still have not run go to the end of the
+  swap file, and their memory to the map's pages.
+- The first run of such a page reads it back (a disk read, some 10 ms on the console) and it stays. So a function missing
+  from the list costs one short wait in a session, never a crash. If it matters, trace that place and add it.
+
+In the emulator, two minutes of a level's tour at 64 MB, with and without: 1.8 MB more for the map's pages. Sierra 117:
+8,044 reads since the map against 14,425. The Covenant: 9,979 against 13,796. With the old list of 2,005 functions, 3 MB of
+code were lent and 348 pages of it came back in a tour of three multiplayer maps, the slowest in 8.5 ms.

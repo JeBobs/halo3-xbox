@@ -1,27 +1,58 @@
 #!/usr/bin/env python3
-"""lent_range.py <halo3.exe> <halo3.map>: writes into the program (xbox_lent_range, src/nx_pager.c) which of its zeroed
-data is its own: the longest run of it without a symbol of a library's. The pager lends that memory's zeroes to the
-map's pages, and a library's stays where it is: a device may reach it by its physical address (the USB drivers'). (--test: its own check)"""
+"""lent_range.py <halo3.exe> <halo3.map> <objects.rsp> <function-order.txt>: writes into the program (xbox_lent_range,
+src/nx_pager.c) which of its zeroed data is its own: the longest run of it without a symbol of a library's. The pager lends
+that memory's zeroes to the map's pages, and a library's stays where it is: a device may reach it by its physical address
+(the USB drivers'). And which pages of its code can leave memory until they run (xbox_lent_code): those that hold only the
+game's own functions (the units of halo3_game, the console's overrides of them and BearSSL's) that the order file, the
+functions seen to run, does not name.
+(--test: its own check)"""
+import os
 import re
 import struct
 import sys
 import time
 
+PAGE = 4096
+CODE_PAGES = 2048  # LENT_CODE_PAGES, src/nx_pager.c
 SYMBOL = re.compile(r"\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{8})\s+(?:[fi]\s+)*(\S.*)$")
+
+
+def symbols_in(lines, begin, end):
+    return sorted((int(m[2], 16), m[1], m[3].strip()) for m in map(SYMBOL.match, lines) if m and begin <= int(m[2], 16) < end)
 
 
 def own_run(lines, begin, end):
     """the longest [first, last] of the program's symbols in [begin, end) with no library's ("lib:object") between"""
-    symbols = sorted((int(m[2], 16), ":" in m[3]) for m in map(SYMBOL.match, lines) if m and begin <= int(m[2], 16) < end)
     best, first = (0, 0), None
-    for address, library in symbols:
-        if library:
+    for address, _, owner in symbols_in(lines, begin, end):
+        if ":" in owner:
             first = None
             continue
         first = address if first is None else first
         if address - first > best[1] - best[0]:
             best = (first, address)
     return best
+
+
+def cold_pages(lines, begin, end, base, objects, order):
+    """a bit for each 4 KB from base: in [begin, end), and wholly the game's own functions that the order file does not name"""
+    game, other = set(), set()
+    for line in objects:
+        path = line.strip().strip('"').replace("\\", "/")
+        (game if re.search("/halo3_(game|bearssl)[.]dir/|/xbe/obj/", path) else other).add(os.path.basename(path))
+    # (the order file has a C function's name without the first underscore)
+    seen = {line.strip() for line in order}
+    cold = bytearray(CODE_PAGES // 8)
+    symbols = symbols_in(lines, begin, end)
+    first = None
+    for address, name, owner in symbols + [(end, "", "")]:
+        if owner in game - other and name not in seen and not (name[0] == "_" and name[1:] in seen):
+            first = address if first is None else first
+        elif first is not None:
+            for page in range((first - base + PAGE - 1) // PAGE, min((address - base) // PAGE, CODE_PAGES)):
+                cold[page >> 3] |= 1 << (page & 7)
+            first = None
+    return cold
 
 
 def open_soon(path, mode):
@@ -34,7 +65,7 @@ def open_soon(path, mode):
     return open(path, mode)
 
 
-def patch(exe, map_path):
+def patch(exe, map_path, objects, order):
     with open_soon(exe, "rb") as f:
         data = bytearray(f.read())
     pe, = struct.unpack_from("<I", data, 0x3C)
@@ -42,19 +73,25 @@ def patch(exe, map_path):
     base, = struct.unpack_from("<I", data, pe + 24 + 28)
     sections = [struct.unpack_from("<4I", data, pe + 24 + optional + 40 * i + 8) for i in range(count)]
     lines = open(map_path, errors="replace").read().splitlines()
-    at = next(int(m[2], 16) for m in map(SYMBOL.match, lines) if m and m[1] == "_xbox_lent_range")
+    at = {m[1]: int(m[2], 16) - base for m in map(SYMBOL.match, lines) if m}
     # the section with the most zeroed data (its size in memory past its size in the file)
     size, rva, raw, _ = max(sections, key=lambda s: s[0] - s[2])
     begin, end = own_run(lines, base + rva + raw, base + rva + size)
     if end - begin < 1 << 20:
         raise SystemExit(f"ERROR: no run of the program's own zeroed data in {map_path}: {begin:08x}-{end:08x}")
-    offset = next(at - base - s[1] + s[3] for s in sections if s[1] <= at - base < s[1] + s[2])
-    if struct.unpack_from("<2I", data, offset) != (1, 1):
-        raise SystemExit("ERROR: xbox_lent_range is not where the map says")
-    struct.pack_into("<2I", data, offset, begin, end)
+    # (the first section is the code)
+    size, rva, _, _ = min(sections, key=lambda s: s[1])
+    cold = cold_pages(lines, base + rva, base + rva + size, base, open(objects), open(order))
+    for symbol, empty, value in (("_xbox_lent_range", struct.pack("<2I", 1, 1), struct.pack("<2I", begin, end)),
+                                 ("_xbox_lent_code", b"\1" + bytes(len(cold) - 1), cold)):
+        offset = next(at[symbol] - s[1] + s[3] for s in sections if s[1] <= at[symbol] < s[1] + s[2])
+        if data[offset:offset + len(empty)] != empty:
+            raise SystemExit(f"ERROR: {symbol} is not where the map says")
+        data[offset:offset + len(empty)] = value
     with open_soon(exe, "r+b") as f:
         f.write(data)
-    print(f"[rxdk] the program's own zeroed data: {begin:08x}-{end:08x} ({(end - begin) >> 10} KB)")
+    print(f"[rxdk] the program's own zeroed data: {begin:08x}-{end:08x} ({(end - begin) >> 10} KB); whole pages of "
+          f"the game's code not seen to run: {int.from_bytes(cold, 'little').bit_count() * PAGE >> 10} KB")
 
 
 def test():
@@ -67,8 +104,16 @@ def test():
  0003:00002100       _after      00003100     crt.obj""".splitlines()
     assert own_run(text, 0x2000, 0x4000) == (0x2100, 0x2F00)
     assert own_run(text, 0x3000, 0x4000) == (0x0, 0x0)
+    code = """ 0001:00000000       _seen      00011000 f   game.obj
+ 0001:00000100       _cold      00011100 f   game.obj
+ 0001:00000200       ?colder@@YAXXZ 00012200 f i game.obj
+ 0001:00000300       _layer     00014300 f   nx.obj
+ 0001:00000400       _last      00014400 f   game.obj""".splitlines()
+    objects = ['"a\\halo3_game.dir\\game.obj"', '"a\\halo3_xbox.dir\\nx.obj"']
+    # (0x12000 and 0x13000 are cold's and colder's alone, 0x15000 last's)
+    assert int.from_bytes(cold_pages(code, 0x11000, 0x16000, 0x10000, objects, ["seen"]), "little") == 0b101100
     print("lent_range: ok")
 
 
 if __name__ == "__main__":
-    test() if sys.argv[1:] == ["--test"] else patch(*sys.argv[1:3])
+    test() if sys.argv[1:] == ["--test"] else patch(*sys.argv[1:5])

@@ -746,7 +746,8 @@ def main() -> int:
         final_cmd.append("/force:multiple")
     final_cmd += [f"/map:{map_file}", f"/out:{exe}", f"@{rsp}", str(stubs_obj), *libs]
     run_checked(final_cmd, f"final {Path(linker).name} ({len(all_objs) + 1} objects)")
-    run_checked([sys.executable, str(repo / "port" / "xbox" / "tools" / "lent_range.py"), str(exe), str(map_file)], "lent_range.py")
+    run_checked([sys.executable, str(repo / "port" / "xbox" / "tools" / "lent_range.py"), str(exe), str(map_file), str(rsp), str(order_file)],
+        "lent_range.py")
     finalize_xbe(repo, rxdk, is_lld, exe, map_file, xbe, args.title or "Halo 3", args.title_id)
     if args.deploy:
         deploy_xbe(xbe, map_file, Path(args.deploy))

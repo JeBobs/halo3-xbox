@@ -737,9 +737,18 @@ from the frames. The program cannot tell the difference: what it left was zeroes
 address must not be taken. The libraries' data never is (it holds the USB drivers' own, 20 KB in all), so
 xbox_lent_range is the program's alone, written in at the link (tools/lent_range.py). The drives' transfers all come
 through xbox_pager_io_begin: the last LENT_TRANSFERS into the image are remembered and their pages passed over, and a
-page out is touched before one. HALO3_XBOX_LEND=0: none. */
+page out is touched before one. HALO3_XBOX_LEND=0: none.
+
+And the program's code that never ran. Half of its 7 MB is the Xbox 360's services, tools and rare cases; an Xbox title
+is all in memory from its first instruction, where any system with paging reads a program as it runs. The link puts the
+functions seen to run first (build/function-order.txt) and writes in which pages hold only the game's own others. Their
+accessed bits are cleared at the start; what has not run by a map's load is written to the swap file's end and lent as the
+zeroes are, and a page's first run reads it back, for good. Never the console layer's or a library's code: that runs in
+the disk's own path, and above APC level, where no page can be read. HALO3_XBOX_LEND_CODE=0: none. */
 unsigned long xbox_lent_range[2] = { 1, 1 };
-#define LENT_MAXIMUM 3072UL /* pages */
+#define LENT_CODE_PAGES 2048UL /* of the image, from its first: 8 MB */
+unsigned char xbox_lent_code[LENT_CODE_PAGES / 8] = { 1 }; /* a bit for each (the first is the tool's mark) */
+#define LENT_MAXIMUM 4096UL /* pages */
 #define LENT_RESERVE 32UL
 #define LENT_EXPECTED 0x600000UL /* bytes, of the 8 MB seen */
 #define PAGER_MEMORY_LEAST 0x100000UL
@@ -749,6 +758,8 @@ static struct
 {
 	unsigned long begin, size; /* the image's addresses; begin is never 0, so this structure's own page is never lent */
 	unsigned long flags;       /* its pages' entries' low bits */
+	unsigned long code_flags, code_at; /* the code's pages', and their place in the swap file */
+	unsigned long code_out, code_back, code_longest_us;
 	unsigned long *physical;   /* the memory lent: the frames' [0, frames) (0: given back), the reserve [frames, top) */
 	unsigned long frames, top, lowest, returned;
 	unsigned char *out;        /* a bit for each page of the image: absent, zeroes at its next touch */
@@ -783,6 +794,13 @@ static int lending_wanted(void)
 	const char *setting = port_xbox_getenv("HALO3_XBOX_LEND");
 
 	return !(setting && setting[0] == '0');
+}
+
+static int page_is_lent_code(unsigned long page)
+{
+	const unsigned long index = (page - LENT_IMAGE_BASE) >> 12;
+
+	return index && index < LENT_CODE_PAGES && (xbox_lent_code[index >> 3] & (1 << (index & 7)));
 }
 
 static int frame_is_lent(unsigned long frame)
@@ -1228,7 +1246,8 @@ static int swap_open(void)
 
 	if (swap != INVALID_HANDLE_VALUE)
 		return 1;
-	end.EndOfFile.QuadPart = (LONGLONG)PAGER_BLOCKS + (pool_extra ? XBOX_WINDOW_END - paged_base : PAGER_EXTRA);
+	lent.code_at = PAGER_BLOCKS + (pool_extra ? XBOX_WINDOW_END - paged_base : PAGER_EXTRA);
+	end.EndOfFile.QuadPart = (LONGLONG)lent.code_at + (LENT_CODE_PAGES << 12);
 	/* (the file is about 100 MB: the title's data folder first, T: on E:, since the utility drive's 750 MB hold the
 	console's map cache; a drive that cannot make it that long is passed over) */
 	for (attempt = 0; attempt < 2; attempt++)
@@ -1316,14 +1335,14 @@ static void gate_write(unsigned long low, unsigned long high)
 	__asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(flags) : "memory", "cc");
 }
 
-static void lent_page_in(unsigned long page, unsigned long physical)
+static void lent_page_in(unsigned long page, unsigned long physical, unsigned long fill)
 {
 	unsigned long *at = (unsigned long *)page, count = 1024;
 
 	*pager_pte(page) = physical | lent.flags;
 	pager_flush_page(page);
 	/* (no vector register: the fault may be anywhere) */
-	__asm__ __volatile__("cld\n\trep stosl" : "+D"(at), "+c"(count) : "a"(0) : "memory", "cc");
+	__asm__ __volatile__("cld\n\trep stosl" : "+D"(at), "+c"(count) : "a"(fill) : "memory", "cc");
 	lent.out[(page - lent.begin) >> 15] &= (unsigned char)~(1 << (((page - lent.begin) >> 12) & 7));
 }
 
@@ -1347,7 +1366,9 @@ static void lent_back(void)
 			lent.top--;
 		if (!lent.top)
 			break;
-		lent_page_in(lent.begin + (page << 12), lent.physical[--lent.top]);
+		/* (code: breakpoints, so that a thread that runs it waits as well) */
+		lent_page_in(lent.begin + (page << 12), lent.physical[--lent.top], page_is_lent_code(lent.begin + (page << 12)) ?
+			0xCCCCCCCCUL : 0);
 	}
 	lent.frames = 0;
 }
@@ -1413,6 +1434,7 @@ void xbox_pager_pool(unsigned long window, unsigned long physical, unsigned long
 	unsigned long blocks)
 {
 	const char *setting;
+	unsigned long page;
 	char text[256];
 
 	pool_window = window;
@@ -1455,6 +1477,11 @@ void xbox_pager_pool(unsigned long window, unsigned long physical, unsigned long
 	split_tables = ((setting && setting[0] >= '1' && setting[0] <= '9' ? strtoul(setting, NULL, 10) :
 		PAGER_SPLIT_TABLES_DEFAULT_KB) << 10) & ~0xFFFFUL;
 	RtlInitializeCriticalSection(&pager_lock);
+	/* (whatever read the code before, the loader's check of it: what has run from here on is what counts) */
+	for (page = LENT_IMAGE_BASE; extra && !large_paging && page < LENT_IMAGE_BASE + (LENT_CODE_PAGES << 12); page += 4096)
+		if (page_is_lent_code(page) && (*pager_pde(page) & (PAGER_PRESENT | PAGER_LARGE)) == PAGER_PRESENT)
+			__sync_fetch_and_and(pager_pte(page), ~PAGER_ACCESSED);
+	pager_flush_all();
 	setting = port_xbox_getenv("HALO3_XBOX_TAG_WRITE_KB");
 	if (setting && setting[0] >= '0' && setting[0] <= '9')
 		write_pages = strtoul(setting, NULL, 10) / 4;
@@ -1957,13 +1984,63 @@ static int lent_page_in_transfer(unsigned long page)
 
 extern int xbox_released_take(unsigned long *from, unsigned long *to); /* nx_kernel.c */
 
+/* a page of the image out of its address, its memory lent; interrupts off */
+static void lent_page_out(unsigned long page)
+{
+	volatile unsigned long *entry = pager_pte(page);
+
+	lent.physical[lent.top++] = *entry & 0xFFFFF000UL;
+	*entry = 0;
+	pager_flush_page(page);
+	lent.out[(page - lent.begin) >> 15] |= (unsigned char)(1 << (((page - lent.begin) >> 12) & 7));
+}
+
+static int code_never_ran(unsigned long page)
+{
+	return page_is_lent_code(page) && (*pager_pde(page) & (PAGER_PRESENT | PAGER_LARGE)) == PAGER_PRESENT &&
+		(*pager_pte(page) & (PAGER_PRESENT | PAGER_ACCESSED)) == PAGER_PRESENT;
+}
+
+/* the code that has not run since the start, to the swap file and out of memory; under pager_lock */
+static void lend_code(void)
+{
+	const char *setting = port_xbox_getenv("HALO3_XBOX_LEND_CODE");
+	unsigned long page, run, index;
+
+	if ((setting && setting[0] == '0') || !swap_open())
+		return;
+	for (page = LENT_IMAGE_BASE; page < LENT_IMAGE_BASE + (LENT_CODE_PAGES << 12); page += run << 12)
+	{
+		for (run = 0; run < write_pages && lent.top + run < LENT_MAXIMUM && code_never_ran(page + (run << 12)); run++)
+			;
+		if (!run)
+		{
+			run = 1;
+			continue;
+		}
+		memcpy(write_buffer, (const void *)page, run << 12);
+		if (!swap_io(1, lent.code_at + page - LENT_IMAGE_BASE, write_buffer, run << 12))
+			return;
+		for (index = 0; index < run; index++)
+		{
+			/* (locked for good, as the zeroes' below) */
+			MmLockUnlockBufferPages((PVOID)(page + (index << 12)), 4096, FALSE);
+			lent.code_flags = *pager_pte(page + (index << 12)) & 0xFFFUL & ~PAGER_DIRTY;
+			__asm__ __volatile__("cli" : : : "memory");
+			lent_page_out(page + (index << 12));
+			__asm__ __volatile__("sti" : : : "memory");
+			lent.code_out++;
+		}
+	}
+}
+
 /* a map's tags are in place and its frames are the pool's: the image's pages that are zeroes join them */
 static void lend_zeroes(void)
 {
 	const unsigned char *header = (const unsigned char *)LENT_IMAGE_BASE;
 	const unsigned long before = lent.top;
 	unsigned long index, frame, flags, room, page, end;
-	char text[256];
+	char text[360];
 
 	if (!lending_wanted() || !pool_extra || large_paging || !entry_installed || !read_buffer || lent.frames)
 		return;
@@ -2013,13 +2090,8 @@ static void lend_zeroes(void)
 			;
 		if (word == 1024)
 		{
-			const unsigned long value = *entry;
-
-			*entry = 0;
-			pager_flush_page(page);
-			lent.flags = value & 0xFFFUL;
-			lent.out[(page - lent.begin) >> 15] |= (unsigned char)(1 << (((page - lent.begin) >> 12) & 7));
-			lent.physical[lent.top++] = value & 0xFFFFF000UL;
+			lent.flags = *entry & 0xFFFUL;
+			lent_page_out(page);
 		}
 		__asm__ __volatile__("sti" : : : "memory");
 		if (word < 1024)
@@ -2034,6 +2106,7 @@ static void lend_zeroes(void)
 				lent.out[(page - lent.begin) >> 15] |= (unsigned char)(1 << (((page - lent.begin) >> 12) & 7));
 	for (index = 0; index <= lent.size >> 15; index++)
 		lent.once[index] |= lent.out[index];
+	lend_code();
 	/* all but the reserve are frames, behind the pool's */
 	room = frame_maximum < sizeof(frame_pins) ? frame_maximum : sizeof(frame_pins);
 	room = frame_count < room ? room - frame_count : 0;
@@ -2050,9 +2123,10 @@ static void lend_zeroes(void)
 	frame_count += frame;
 	__asm__ __volatile__("pushl %0\n\tpopfl" : : "r"(flags) : "memory", "cc");
 	RtlLeaveCriticalSection(&pager_lock);
-	snprintf(text, sizeof(text), "halo3-xbox: pager: %lu KB of the program's data are zeroes and lent: %lu KB more for the "
-		"map's pages, %lu KB in all (%lu KB were lent before the load; %lu KB given back so far, the reserve's lowest %lu "
-		"pages) (HALO3_XBOX_LEND)\n", lent.top * 4, frame * 4, frame_count * 4, before * 4, lent.returned * 4, lent.lowest);
+	snprintf(text, sizeof(text), "halo3-xbox: pager: %lu KB of the program are zeroes, or code that never ran (%lu KB), and lent: "
+		"%lu KB more for the map's pages, %lu KB in all (%lu KB were lent before the load; %lu KB given back so far, the "
+		"reserve's lowest %lu pages) (HALO3_XBOX_LEND)\n", lent.top * 4, (lent.code_out - lent.code_back) * 4, frame * 4,
+		frame_count * 4, before * 4, lent.returned * 4, lent.lowest);
 	nx_print(text);
 }
 
@@ -2287,7 +2361,7 @@ static void lend_again(void)
 		volatile unsigned long *entry;
 
 		if (!(lent.once[page >> 3] & (1 << (page & 7))) || (lent.out[page >> 3] & (1 << (page & 7))) ||
-			lent_page_in_transfer(address))
+			lent_page_in_transfer(address) || page_is_lent_code(address))
 			continue;
 		entry = pager_pte(address);
 		if (__sync_fetch_and_and(entry, ~PAGER_ACCESSED) & PAGER_ACCESSED)
@@ -2581,7 +2655,7 @@ static unsigned long __stdcall pager_report_thread(void *parameter)
 		unsigned long faults, block_faults, cache_faults, writes, reading, longest, ahead, reads, written, pages, zeros, seconds;
 		unsigned long hot[4] = { 0, 0, 0, 0 }, hot_count[4] = { 0, 0, 0, 0 }, chunk, rank;
 		unsigned long used, most;
-		char text[560];
+		char text[640];
 
 		Sleep(10000);
 		if (!faults_line && !writes_line)
@@ -2631,9 +2705,10 @@ static unsigned long __stdcall pager_report_thread(void *parameter)
 		snprintf(text, sizeof(text), "halo3-xbox: pager: %lu faults in the last %lu s, %lu of them blocks', %lu the page cache's (%lu ms "
 			"reading, the longest %lu us; %lu pages more read ahead), %lu writes; %lu reads, %lu writes (%lu pages) and %lu pages of "
 			"zeros since the map; the busiest 64 KB: %08lx %lu, %08lx %lu, %08lx %lu, %08lx %lu; a frame uses %lu KB (most %lu) of the "
-			"%lu\n", faults, seconds, block_faults,
+			"%lu; %lu KB of code read back, the longest %lu us\n", faults, seconds, block_faults,
 			cache_faults, reading / 1000, longest, ahead, writes, reads, written, pages, zeros, hot[0], hot_count[0], hot[1], hot_count[1],
-			hot[2], hot_count[2], hot[3], hot_count[3], used * 4, most * 4, (frame_count - lent.given) * 4);
+			hot[2], hot_count[2], hot[3], hot_count[3], used * 4, most * 4, (frame_count - lent.given) * 4,
+			lent.code_back * 4, lent.code_longest_us);
 		nx_log_quiet(text);
 	}
 	return 0;
@@ -2869,6 +2944,44 @@ static __attribute__((noinline)) int pager_fault_work(unsigned long address, uns
 	return done;
 }
 
+/* a page of the lent code there again, filled before any thread can run it; on the faulting thread, interrupts on */
+static int lent_code_in(unsigned long page)
+{
+	const unsigned long index = (page - lent.begin) >> 12;
+	const unsigned long long began = nx_microseconds();
+	unsigned long physical = 0, took;
+	int done;
+
+	RtlEnterCriticalSection(&pager_lock);
+	done = !(lent.out[index >> 3] & (1 << (index & 7))); /* (another thread brought it in) */
+	if (!done && swap_io(0, lent.code_at + page - LENT_IMAGE_BASE, read_buffer, 4096))
+	{
+		lent_refill();
+		__asm__ __volatile__("cli" : : : "memory");
+		if (lent.top > lent.frames)
+			physical = lent.physical[--lent.top];
+		__asm__ __volatile__("sti" : : : "memory");
+		if (physical)
+		{
+			*pager_pte(lent.view) = physical | PAGER_PRESENT | PAGER_WRITABLE | PAGER_ACCESSED | PAGER_DIRTY;
+			pager_flush_page(lent.view);
+			memcpy((void *)lent.view, read_buffer, 4096);
+			__asm__ __volatile__("cli" : : : "memory");
+			*pager_pte(page) = physical | lent.code_flags | PAGER_ACCESSED;
+			pager_flush_page(page);
+			lent.out[index >> 3] &= (unsigned char)~(1 << (index & 7));
+			__asm__ __volatile__("sti" : : : "memory");
+			took = (unsigned long)(nx_microseconds() - began);
+			lent.code_back++;
+			if (took > lent.code_longest_us)
+				lent.code_longest_us = took;
+			done = 1;
+		}
+	}
+	RtlLeaveCriticalSection(&pager_lock);
+	return done;
+}
+
 int __cdecl xbox_pager_fault(unsigned long address, unsigned long *frame)
 {
 	const unsigned long id = page_id(address);
@@ -2885,6 +2998,19 @@ int __cdecl xbox_pager_fault(unsigned long address, unsigned long *frame)
 
 		if ((frame[0] & 1) || !lent.physical || !(lent.out[index >> 3] & (1 << (index & 7))))
 			return 0;
+		if (page_is_lent_code(address & ~4095UL))
+		{
+			if (!(frame[3] & 0x200UL) || KeGetCurrentIrql() > APC_LEVEL)
+				return 0;
+			__asm__ __volatile__("sti" : : : "memory");
+			__asm__ __volatile__("fxsave (%0)" : : "r"(saved) : "memory");
+			done = lent_code_in(address & ~4095UL);
+			__asm__ __volatile__("fxrstor (%0)" : : "r"(saved) : "memory");
+			__asm__ __volatile__("cli" : : : "memory");
+			if (!done)
+				__asm__ __volatile__("movl %0, %%cr2" : : "r"(address) : "memory");
+			return done;
+		}
 		/* (not from inside the pager: its lists are in the middle of a change) */
 		if (lent.frames && lent.top - lent.frames < LENT_RESERVE && (frame[3] & 0x200UL) &&
 			KeGetCurrentIrql() <= APC_LEVEL && pager_lock.OwningThread != (void *)KeGetCurrentThread())
@@ -2900,7 +3026,7 @@ int __cdecl xbox_pager_fault(unsigned long address, unsigned long *frame)
 			return 1;
 		if (lent.top == lent.frames)
 			return 0;
-		lent_page_in(lent.begin + (index << 12), lent.physical[--lent.top]);
+		lent_page_in(lent.begin + (index << 12), lent.physical[--lent.top], 0);
 		lent.returned++;
 		if (lent.top - lent.frames < lent.lowest)
 			lent.lowest = lent.top - lent.frames;
