@@ -559,6 +559,7 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
         out[host.resource] = (data, width, height, levels, h3x_native.format_word("DXT1"),
                               ("DXT1 (a material's albedo)", "bake"))
         entries, constants, at = plan["entries"], plan["constants"], plan["at"]
+        options.host_lists[host.resource] = h3x_terrain.lists_of(m, entries, textures)
         e = entries.offset(plan["carrier"])
         patches.append((e + 12, struct.pack(">I", salts[host.texture.tag] << 16 | host.texture.tag)))
         patches.append((e + 0x10, struct.pack(">H", host.texture.image)))

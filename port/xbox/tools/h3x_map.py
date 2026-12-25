@@ -292,6 +292,17 @@ class MapFile:
                 out.append((label, i, sets[0], sets[1], sets[2]))
         return out
 
+    def require(self, resource, numbers):
+        """Has these zone manifests, by their place in manifests(), require the resource, and no others."""
+        blocks = [self.block(self.zone + field, MANIFEST) for field, _ in MANIFEST_BLOCKS]
+        for number, o in enumerate(block.offset(i) for block in blocks for i in range(block.count)):
+            words = self.block(o, 4)
+            if resource // 32 < words.count:
+                at, bit = words.offset(resource // 32), 1 << resource % 32
+                struct.pack_into(">I", self.tags, at, self.u32(at) & ~bit | (bit if number in numbers else 0))
+            elif number in numbers:
+                raise MapError(f"zone manifest {number} has no room for resource {resource}")
+
     # ---- files ----
 
     def section_range(self, index):

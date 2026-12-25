@@ -1354,3 +1354,13 @@ took in the menu's own memory, and the pictures' bytes were swapped.
 - Still worked out while running: a terrain's layer weights, on 128 MB alone (`render/xr_bitmap.c`: 2 to 21 KB, once a
   terrain; which layers get one is the renderer's decision).
 
+## The grounds' colours on the campaign levels (2026-12-24)
+
+A ground's baked colour map lies in a bitmap tag the console has no use for (a bump map without data), and the game
+loads a texture only where the level's zone manifests require it. The converter took the next free tag and left its
+manifests alone, so on the campaign levels, which have many zone sets, 32 of 76 baked grounds of the 64 MB maps (48 of
+105 of the 128 MB ones) were drawn somewhere without their colours: in their grain alone, white or grey where that is
+a grey detail map (the crater Sierra 117 starts in). A multiplayer map has one zone set and never showed it. Now a
+bake is required exactly where the retail map requires every texture of its material (`h3x_terrain.lists_of`,
+`MapFile.require`), and no longer loaded where nothing draws it: of the 45 zone sets of Sierra 117, The Ark and The
+Covenant 36 need less memory (up to 400 KB) and four more (up to 132 KB).

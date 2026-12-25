@@ -394,6 +394,7 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
     by_segment = {(part.segment, part.tier): part for part in parts}
     gone = set()
     displayed = []
+    options.host_lists = {}     # a bake's host resource -> the zone manifests that are to load it
     composites, tag_patches = h3x_terrain.make(m, textures, parts, retail, [c for c in cuts if c.resource not in dropped],
                                                options, log)
     # the common shaders' baked albedos, in the hosts the terrain left
@@ -418,6 +419,9 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
             cut.authored = cut.uncounted = {cut.texture.data_at}    # the host's bitmap_data stays as it is
             primary = by_segment[(cut.texture.record["segment"], 0)]
             primary.data, primary.length = data, len(data)
+            lists = options.host_lists[cut.resource]
+            m.require(cut.resource, lists)
+            primary.key = (0, "required", primary.type, lists)
             secondary = by_segment.get((cut.texture.record["segment"], 1))
             if secondary is not None:
                 gone.add(id(secondary))
