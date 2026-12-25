@@ -570,6 +570,7 @@ static void port_xbox_additive_glow(xr_game_mesh *draw, const s_render_method_po
 //     drawn as its self-illumination map times colour and intensity. Without a diffuse map these blended surfaces were
 //     left out: the guns' screens were blank.
 extern "C" char *port_xbox_getenv(const char *name);    // (mpvis: h3_selfillum.py)
+static float port_xbox_gamma(float value);
 static void port_xbox_shader_options(xr_game_mesh *draw, const c_render_method *tag,
     const s_render_method_postprocess_definition *postprocess, long tag_index, int mode, bool diffuse_found)
 {
@@ -594,9 +595,13 @@ static void port_xbox_shader_options(xr_game_mesh *draw, const c_render_method *
             {
                 real_vector4d color;
                 render_method_submit_get_extern_constant(_render_method_extern_object_change_color_primary + index, &color);
-                draw->change_colors[index][0] = color.i;
-                draw->change_colors[index][1] = color.j;
-                draw->change_colors[index][2] = color.k;
+                // The engine multiplies in linear light (albedo.fx: DETAIL_MULTIPLIER * base * detail * change_color, the
+                // base through its texture's curve and the object's colour as it is stored); this renderer multiplies
+                // the display's values, so the colour goes through the curve first. (Until 2026-12-25 it did not: armour
+                // was drawn far too dark, a grey of 0.157 as 0.157 where the Xbox 360 showed 0.43.)
+                draw->change_colors[index][0] = port_xbox_gamma(color.i);
+                draw->change_colors[index][1] = port_xbox_gamma(color.j);
+                draw->change_colors[index][2] = port_xbox_gamma(color.k);
             }
         }
     }
