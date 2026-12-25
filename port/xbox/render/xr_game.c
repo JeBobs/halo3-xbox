@@ -187,28 +187,18 @@ its colour does; `half` is that product for a white surface, halved because the 
 light on a surface that faces it, and less the less the light has a direction. REFLECTION_GAIN: 4 ^ 0.8, what
 h3x_cubes.py divided the cube maps by. */
 #define REFLECTION_GAIN 3.03143f
-extern unsigned long xbox_map_generation(void);   /* nx_pager.c */
 
 static void object_specular(const struct xr_game_mesh *source, struct xr_mesh *mesh, const float half[3])
 {
 	const float *sh = source->object_sh[1];   /* (green, the most of the luminance) */
-	static unsigned long masks_map;   /* the last map that showed a base map with a mask */
-	float direction[3] = { -sh[3], -sh[1], sh[2] }, length, faced, masked = 1.0f;
+	float direction[3] = { -sh[3], -sh[1], sh[2] }, length, faced;
 	int channel, view;
 
 	if (!mesh->texture)
 		return;
 	length = xr_sqrtf(direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]);
+	/* (the base map's alpha: one where its texture lost it, the mask's mean then in the colours: render_mesh.cpp) */
 	mesh->specular_mask = source->sheen_mask != 0;
-	/* (a map converted without its masks, Sierra 117: about the masks' mean instead. In the others a base map without
-	one had a mask that is white all over) */
-	if (mesh->specular_mask && mesh->texture->format != XR_FORMAT_DXT1)
-		masks_map = xbox_map_generation();
-	else if (mesh->specular_mask && masks_map != xbox_map_generation())
-	{
-		mesh->specular_mask = 0;
-		masked = 0.35f;
-	}
 	faced = 0.0f;
 	if (length > 1.0e-6f)
 	{
@@ -225,9 +215,9 @@ static void object_specular(const struct xr_game_mesh *source, struct xr_mesh *m
 	mesh->slant = source->slant;
 	for (channel = 0; channel < 3; channel++)
 	{
-		mesh->highlight[channel] = masked * source->highlight[channel] * half[channel] * faced;
+		mesh->highlight[channel] = source->highlight[channel] * half[channel] * faced;
 		for (view = 0; mesh->cube && view < 3; view++)
-			mesh->reflection[view][channel] = masked * source->mirror[view][channel] * half[channel] * REFLECTION_GAIN;
+			mesh->reflection[view][channel] = source->mirror[view][channel] * half[channel] * REFLECTION_GAIN;
 		if (mesh->highlight[channel] > 0.0f || mesh->reflection[2][channel] > 0.0f)
 			mesh->specular = 1;
 	}

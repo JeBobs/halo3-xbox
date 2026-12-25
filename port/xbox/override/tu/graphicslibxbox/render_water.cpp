@@ -1907,22 +1907,27 @@ static void port_xbox_water_collect()
     }
 }
 
-// The string ids of the 'rmw ' parameters the console reads (the retail build's: a material's real constants are in
-// the order of its template's names, a block of string ids at +0x48 of the 'rmt2' tag).
+// The 'rmw ' parameters the console reads (a material's real constants are in the order of its template's names, a
+// block of string ids at +0x48 of the 'rmt2' tag). Their string ids are each map's own (render_mesh.cpp's
+// port_xbox_render_names_load finds them, in this order): Valhalla's were written in here once, and every other level's
+// water was drawn with Valhalla's numbers.
+extern "C" const long *port_xbox_water_name_ids(void);
 enum
 {
-    k_port_xbox_water_time_warp = 0x3b69,
-    k_port_xbox_water_wave_slope_array = 0x3b6d,
-    k_port_xbox_water_diffuse = 0x3b77,
-    k_port_xbox_water_murkiness = 0x3b78,
-    k_port_xbox_water_color_pure = 0x3b81,
-    k_port_xbox_water_bank_depth = 0x3b82,
-    k_port_xbox_water_fresnel = 0x06bb
+    k_port_xbox_water_time_warp,
+    k_port_xbox_water_wave_slope_array,
+    k_port_xbox_water_diffuse,
+    k_port_xbox_water_murkiness,
+    k_port_xbox_water_color_pure,
+    k_port_xbox_water_painting,
+    k_port_xbox_water_bank_depth,
+    k_port_xbox_water_fresnel
 };
 
-static const real_vector4d *port_xbox_water_constant(const s_render_method_postprocess_definition *postprocess, long name)
+static const real_vector4d *port_xbox_water_constant(const s_render_method_postprocess_definition *postprocess, long parameter)
 {
-    if (postprocess->template_reference.index == NONE)
+    const long name = port_xbox_water_name_ids()[parameter];
+    if (postprocess->template_reference.index == NONE || name == NONE)
         return 0;
     const char *shader_template = (const char *)tag_get('rmt2', postprocess->template_reference.index);
     const s_tag_block *names = (const s_tag_block *)(shader_template + 0x48);
@@ -1939,8 +1944,11 @@ static const real_vector4d *port_xbox_water_constant(const s_render_method_postp
 // an entry: the name's string id, ..., a block of animated parameters at +0x30). The rate of one whose kind is `type`
 // (2 a uniform scale, 5 and 6 the texture's shift along x and y): its output's range over its period, a second; or
 // its period alone (rate 0). False when the parameter has no such function.
-static bool port_xbox_water_animation(const c_render_method *method, long name, long type, float *rate, float *period)
+static bool port_xbox_water_animation(const c_render_method *method, long parameter_name, long type, float *rate, float *period)
 {
+    const long name = port_xbox_water_name_ids()[parameter_name];
+    if (name == NONE)
+        return false;
     const s_tag_block *parameters = &method->parameters;
     for (long index = 0; index < parameters->count; index++)
     {
@@ -2051,19 +2059,32 @@ extern "C" void port_xbox_render_water()
         water.sun[2] = sun.k;
         water.sun_set = sun_set;
         water.material = tag_index;
-        // the material: Valhalla's values where it names none
-        const real_vector4d *value = port_xbox_water_constant(postprocess, k_port_xbox_water_diffuse);
+        // the material: Valhalla's values where it names none. Its colour, in linear light: the water's own (one colour,
+        // or a painting's mean, which the converter puts in the painting's scale with a fourth number of 0:
+        // tools/h3x_albedo.py, water_colours), and what its surface scatters of the sun, taken as 0.4 of it
+        const real_vector4d *value = port_xbox_water_constant(postprocess, k_port_xbox_water_color_pure);
         if (!value)
-            value = port_xbox_water_constant(postprocess, k_port_xbox_water_color_pure);
-        water.color[0] = value ? value->i : 0.067f;
-        water.color[1] = value ? value->j : 0.114f;
-        water.color[2] = value ? value->k : 0.137f;
+        {
+            value = port_xbox_water_constant(postprocess, k_port_xbox_water_painting);
+            if (value && value->l != 0.0f)
+                value = 0;
+        }
+        if (value)
+        {
+            water.color[0] = value->i;
+            water.color[1] = value->j;
+            water.color[2] = value->k;
+        }
+        value = port_xbox_water_constant(postprocess, k_port_xbox_water_diffuse);
+        water.color[0] += 0.4f * (value ? value->i : 0.067f);
+        water.color[1] += 0.4f * (value ? value->j : 0.114f);
+        water.color[2] += 0.4f * (value ? value->k : 0.137f);
         value = port_xbox_water_constant(postprocess, k_port_xbox_water_fresnel);
         water.fresnel = value ? value->i : 0.1f;
         value = port_xbox_water_constant(postprocess, k_port_xbox_water_murkiness);
         water.murkiness = value ? value->i : 3.0f;
         value = port_xbox_water_constant(postprocess, k_port_xbox_water_bank_depth);
-        water.bank_depth = value ? value->i : 0.22f;
+        water.bank_depth = value ? value->i : 0.0f;      // (its banks do not fade)
         value = port_xbox_water_constant(postprocess, k_port_xbox_water_wave_slope_array);
         water.tile[0] = value ? value->i : 2.0f;
         water.tile[1] = value ? value->j : 2.0f;

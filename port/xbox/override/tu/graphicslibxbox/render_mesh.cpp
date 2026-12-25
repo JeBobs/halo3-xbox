@@ -1259,7 +1259,8 @@ static void port_xbox_terrain_layers_fill(xr_game_mesh *draw, const c_render_met
 //     are not on the console), as a constant sheen in the display's terms under the same light: the specular
 //     coefficient times the contributions (the cube map's times its tint) times the tint (between the normal and
 //     the glancing tints, blended toward the albedo colour as the material asks), to the power 1 / 2.2, times
-//     HALO3_XBOX_SHEEN hundredths (36); times the base map's alpha where the template takes its specular mask from it.
+//     HALO3_XBOX_SHEEN hundredths (36); times the base map's alpha where the template takes its specular mask from it,
+//     and what the converter says of the rest of that mask (below).
 // HALO3_XBOX_MATERIALS: bit 1 the colours, 2 the detail maps, 4 the specular (7, all; 0 none). HALO3_XBOX_MATERIAL_LOG=n:
 // the first n materials' looks logged.
 // (build 87) two_detail (albedo option 7: High Ground's cliffs and concrete): the base map times both detail maps, each
@@ -1293,19 +1294,24 @@ enum
     k_port_xbox_name_roughness,
     k_port_xbox_name_normal_specular_power,
     k_port_xbox_name_fresnel_steepness,
-    k_port_xbox_name_count
+    // (the water materials', in the order render_water.cpp's hook has them)
+    k_port_xbox_name_water,
+    k_port_xbox_name_count = k_port_xbox_name_water + 8
 };
 static const char *const port_xbox_name_strings[k_port_xbox_name_count] =
 {
     "albedo_color", "detail_map", "detail_map2", "diffuse_coefficient", "specular_coefficient",
     "area_specular_contribution", "analytical_specular_contribution", "environment_map_specular_contribution",
     "normal_specular_tint", "glancing_specular_tint", "albedo_specular_tint_blend", "env_tint_color", "base_map",
-    "fresnel_color", "albedo_blend", "roughness", "normal_specular_power", "fresnel_curve_steepness"
+    "fresnel_color", "albedo_blend", "roughness", "normal_specular_power", "fresnel_curve_steepness",
+    "time_warp", "wave_slope_array", "water_diffuse", "water_murkiness", "water_color_pure", "watercolor_coefficient",
+    "bankalpha_infuence_depth", "fresnel_coefficient"
 };
-static long port_xbox_name_ids[k_port_xbox_name_count] =
+static long port_xbox_name_ids[k_port_xbox_name_count];     // (set as a map loads, below)
+extern "C" const long *port_xbox_water_name_ids(void)
 {
-    NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE, NONE
-};
+    return &port_xbox_name_ids[k_port_xbox_name_water];
+}
 #define PORT_XBOX_ENGINE_STRINGS 1882
 #define PORT_XBOX_NAME_CHUNK 0x4000
 
@@ -1613,6 +1619,11 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
         const float coefficient = specular->i < 0.0f ? 0.0f : specular->i;
         const float direct = (area ? area->i : 0.0f) + (analytical ? analytical->i : 0.0f);
         const float mirror = environment ? environment->i : 0.0f;
+        // (tools/h3x_albedo.py, shine) the mean of what the console has not of the material's specular mask: the detail
+        // maps' alpha, the base map's where its texture lost it, a mask texture. A byte, four times, in 32 bits of the
+        // block that the game does not name; 0: nothing to add
+        const unsigned long mask = *(const unsigned long *)((const char *)postprocess + 0x70) & 0xFF;
+        const float masked = mask ? (float)mask / 255.0f : 1.0f;
         const float mix = blend ? (blend->i < 0.0f ? 0.0f : blend->i > 1.0f ? 1.0f : blend->i) : 0.0f;
         for (long channel = 0; channel < 3; channel++)
         {
@@ -1623,7 +1634,7 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
             const float reflected = env_tint ? env_tint->n[channel] : 1.0f;
             float value = coefficient * tint * (direct + mirror * reflected);
             value = value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
-            look->sheen[channel] = sheen_scale * port_xbox_gamma(value);
+            look->sheen[channel] = masked * sheen_scale * port_xbox_gamma(value);
         }
         look->sheen_mask = specular_mask == 1 ? 1 : 0;
         // An object's: cook_torrance's (model 1) colour is its fresnel_color, so much of it the albedo's (the map's own is
@@ -1649,7 +1660,7 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
             float tint = 0.0f;
             for (long view = 0; view < 3; view++)
             {
-                tint = coefficient * (seen[view] + (own - seen[view]) * share);
+                tint = masked * coefficient * (seen[view] + (own - seen[view]) * share);
                 look->mirror[view][channel] = object_scale * port_xbox_added_light(tint * ((area ? area->i : 0.0f) +
                     (tag->get_selected_option(5) ? mirror * (env_tint ? env_tint->n[channel] : 1.0f) : 0.0f)), albedo);
             }

@@ -1101,8 +1101,8 @@ black in its own albedo.
   seen along the surface (two_lobe_phong). A material with four change colours leaves no combiner stage for that and has
   one colour, as at a slant of 0.4.
 - **The masks** (the base maps' alpha) are kept in every multiplayer map and Arrival (`_MB64_MASKS` in
-  `converter/recipes.py`); on average they let a third through. In a map without any (Sierra 117) everything mirrors
-  0.35 of its material's amount.
+  `converter/recipes.py`). What the console has not of a material's mask is in its colours as a mean: see "Masks and
+  waters" below.
 - `HALO3_XBOX_OBJECT_SPECULAR=N`: per cent of it, 100; 0 draws none.
 - Not done: bump maps, so a surface mirrors by its vertices' normals; the level's own surfaces mirror nothing.
 
@@ -1222,9 +1222,6 @@ was drawn without shading, or not at all past 57. Its bones are put in an order 
 and the renderer loads that run (`render_mesh.cpp`, `node_first`). That draws the officers' uniform of the Epilogue and shades
 marines, elites and the Arbiter. A map made so needs a program that knows it. Left: Truth's robe (68 bones in one part)
 and his hologram (70).
-
-Seen in The Covenant's opening: the sea looks like grey stone. Its material (`sky\shaders\water`) takes its colour from a cube
-map (a contribution of 6, its base map only 0.2), and the renderer draws a sky's base map alone.
 
 The real console's graphics pages have 19,840 KB in these levels, xemu's 896 KB less: The Ark and The Covenant say "THIS MAP
 DOES NOT FIT" there, and fit on the console.
@@ -1364,3 +1361,20 @@ a grey detail map (the crater Sierra 117 starts in). A multiplayer map has one z
 bake is required exactly where the retail map requires every texture of its material (`h3x_terrain.lists_of`,
 `MapFile.require`), and no longer loaded where nothing draws it: of the 45 zone sets of Sierra 117, The Ark and The
 Covenant 36 need less memory (up to 400 KB) and four more (up to 132 KB).
+
+## Masks and waters (2026-12-25)
+
+- **Models that shone like mirrors** (the pale Arbiter of Sierra 117's opening). On the Xbox 360 a common shader's specular is
+  multiplied by a mask, mostly the albedo's alpha: the base map's times the detail maps'. The Arbiter's armour has 0.16 *
+  0.47: 7.5% of its specular shows. The console knew the base map's alpha alone, and the 64 MB campaign maps have dropped
+  most of those (`H3X_MASK_FLOOR=0`); for them the program took 0.35 of the specular instead, but only until it drew one
+  material whose base map had kept its alpha (32 of Sierra 117's: the pelican's inside), and from then on until the next map
+  all of it. Level surfaces always had all of it, and so had materials whose mask is a texture of its own (fences,
+  frigates, a brute's hair: 0.04).
+- Now the converter works out each material's mask (`tools/h3x_albedo.py`, `shine`, `mask_mean`) and writes what the console
+  has not of it as a mean, a byte in 32 unused bits of the material's postprocess block (+0x70); the renderer multiplies the
+  specular by it (`render_mesh.cpp`, `masked`). It costs no memory. Both consoles, every map: the median mask lets a
+  quarter through, and in three of five materials the detail maps' alpha had been missing.
+- A program from before it draws maps made with it as it drew them before; this program draws an older 64 MB campaign map
+  with all of its specular, so the two go together.
+- **Every level's water has its own numbers now**, not Valhalla's: `render/WATER.md`, "From the material".

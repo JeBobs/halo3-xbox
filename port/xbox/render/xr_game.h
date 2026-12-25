@@ -303,7 +303,7 @@ struct xr_game_water
 	float seconds;                 /* the game's clock */
 	/* the material ('rmw ') */
 	long material;                 /* its tag */
-	float color[3];                /* the water's own colour (water_diffuse) */
+	float color[3];                /* the water's own colour, in linear light */
 	float fresnel;                 /* the mirror's share seen straight down (fresnel_coefficient) */
 	float murkiness;               /* how fast the bed fades with depth (water_murkiness) */
 	float bank_depth;              /* the depth at which the banks' fade ends (bankalpha_infuence_depth) */

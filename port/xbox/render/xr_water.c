@@ -880,7 +880,9 @@ static struct water_mesh *mesh_for(const struct xr_game_water *source)
 	{
 		if (water.meshes[index].triangles == source->triangles && water.meshes[index].water_vertices == source->water_vertices &&
 			water.meshes[index].triangle_count == (unsigned long)source->triangle_count &&
-			water.meshes[index].water_vertex_count == (unsigned long)source->water_vertex_count)
+			water.meshes[index].water_vertex_count == (unsigned long)source->water_vertex_count &&
+			/* (a mesh of two waters, The Covenant's pond and pool, has an array for each) */
+			water.meshes[index].murkiness == source->murkiness && water.meshes[index].bank_depth == source->bank_depth)
 		{
 			mesh = &water.meshes[index];
 			break;
@@ -889,14 +891,7 @@ static struct water_mesh *mesh_for(const struct xr_game_water *source)
 	check = data_check(source);
 	if (mesh)
 	{
-		if (mesh->check != check || mesh->murkiness != source->murkiness || mesh->bank_depth != source->bank_depth)
-		{
-			mesh->murkiness = source->murkiness;
-			mesh->bank_depth = source->bank_depth;
-			if (!mesh_fill(mesh, source))
-				return NULL;
-		}
-		return mesh;
+		return mesh->check == check || mesh_fill(mesh, source) ? mesh : NULL;
 	}
 	for (attempt = 0; attempt < 2; attempt++)
 	{
@@ -1004,6 +999,7 @@ static void push_triangles(const unsigned short *indices, unsigned long count)
 	xr_push_end(p);
 }
 
+/* a water's colour, in linear light, as the display's word */
 static unsigned long color_word(const float color[3], float gain)
 {
 	unsigned long word = 0xFF000000UL;
@@ -1011,7 +1007,7 @@ static unsigned long color_word(const float color[3], float gain)
 
 	for (channel = 0; channel < 3; channel++)
 	{
-		float value = color[channel] * gain;
+		float value = color[channel] > 0.0f ? (float)pow((double)color[channel], 1.0 / 2.2) * gain : 0.0f;
 
 		value = value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value;
 		word |= (unsigned long)(value * 255.0f + 0.5f) << (16 - 8 * channel);
@@ -1044,10 +1040,10 @@ void xr_game_draw_water(const struct xr_game_water *source)
 		return;
 	if (gain < 0.0f)
 	{
-		/* how bright the water's own colour is drawn (the tags' is the colour under the Xbox 360's exposure, as
+		/* how bright the water's own colour is drawn (1: as the tags have it, which is under the Xbox 360's exposure, as
 		the level's textures are: xr_game.c's light gain), how steep the waves are, how fast they move, and how
 		many world units a repeat of the waves' texture spans when the material's scale is one */
-		gain = (float)setting_number("HALO3_XBOX_WATER_GAIN", 2.2, 0.0, 16.0);
+		gain = (float)setting_number("HALO3_XBOX_WATER_GAIN", 1.0, 0.0, 16.0);
 		strength = (float)setting_number("HALO3_XBOX_WATER_WAVES", 1.0, 0.0, 4.0);
 		speed = (float)setting_number("HALO3_XBOX_WATER_SPEED", 1.0, 0.0, 8.0);
 		tile_world = (float)setting_number("HALO3_XBOX_WATER_TILE", WAVE_TILE_WORLD, 0.5, 256.0);

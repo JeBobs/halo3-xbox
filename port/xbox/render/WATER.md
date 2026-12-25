@@ -47,21 +47,24 @@ of indices, in one 64 KB block of contiguous memory; up to four such blocks).
 
 ## From the material
 
-Read by the hook from the `rmw ` tag (parameter names are string ids of the retail build; a material's real
-constants are in the order of its template's names):
+Read by the hook from the `rmw ` tag (a material's real constants are in the order of its template's names, which are
+string ids, and those are each map's own: `render_mesh.cpp` finds them in the map's string table as it loads. Until
+2026-12-25 Valhalla's were written in, so every other level's water had Valhalla's colour, murkiness and waves: The
+Covenant's sea, murkiness 40, was drawn with 3 and showed its grey bed):
 
 | Parameter | Use | Valhalla |
 |---|---|---|
-| `water_diffuse` (else `water_color_pure`) | the water's own colour, times `HALO3_XBOX_WATER_GAIN` (2.2) | 0.067, 0.114, 0.137 |
+| `water_color_pure`, or the mean of `watercolor_texture` times `watercolor_coefficient` | the water's own colour, in linear light. The console does not keep the painting: the converter puts its mean in that coefficient, with a fourth number of 0 (`tools/h3x_albedo.py`, `water_colours`) | 0.002, 0.010, 0.012 |
+| `water_diffuse` | what the surface scatters of the sun: 0.4 of it is added, and the sum taken to the display's terms (^ 1 / 2.2, times `HALO3_XBOX_WATER_GAIN`, 1) | 0.067, 0.114, 0.137 |
 | `fresnel_coefficient` | the mirror's share seen straight down | 0.1 |
 | `water_murkiness` | cover = 1 - exp(-murkiness * depth) | 3 |
-| `bankalpha_infuence_depth` | the cover fades to none over this depth at the banks | 0.22 |
+| `bankalpha_infuence_depth` | the cover fades to none over this depth at the banks (a material without it: no such fade) | 0.22 |
 | `wave_slope_array` scale | repeats of the wave texture: every 8 / scale world units (`HALO3_XBOX_WATER_TILE`) | 2, 2 |
 | `wave_slope_array` translation functions | the wind: the waves' texture lies with its x along this drift and moves down it at its speed | -1/30, 1/20 a second |
 | `time_warp` period | the waves' speed: a wave of one cycle a tile turns once in 3.5 periods (`HALO3_XBOX_WATER_SPEED`) | 0.8 s |
 
-Not used: the wave height and choppiness (there is no displacement), the foam, the refraction, the paintings (the
-water colour painting's mean in Valhalla is the constant colour to within a few levels of 255), the environment
+Not used: the wave height and choppiness (there is no displacement), the foam, the refraction, the paintings but for
+the mean colour of one, the environment
 map (the sky below stands in), `reflection_coefficient` (an HDR scale).
 
 ## Full (2)

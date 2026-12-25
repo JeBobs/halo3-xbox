@@ -398,6 +398,8 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
                                               options, log, taken=set(composites))
     composites.update(albedos)
     tag_patches += albedo_patches
+    tag_patches += h3x_albedo.water_colours(m, textures, parts, retail, log)
+    shine = h3x_albedo.shine(m, textures, parts, retail, options, log)
     tag_patches += h3x_tint.patches(m, options, log)    # (build 96)
     for cut in cuts:
         if cut.resource in dropped:
@@ -445,6 +447,7 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
         if cut.method == "native" and getattr(cut.texture, "to_display", False):
             tag_patches.append((cut.texture.data_at + 0x15, b"\x01"))
             displayed.append(cut.texture.tag_name.split(chr(92))[-1])
+    tag_patches += shine(cuts)
     if getattr(options, "first_person_models", None):
         lines = options.first_person_models
         log(f"first-person colour maps at {options.fp_side} a side (--fp-side, --fp-budget {options.fp_budget:g} MB), textures and "
