@@ -3307,6 +3307,13 @@ bool object_try_and_get_marker_point(long object_index, long marker_name, long m
 
 
 
+// Leaf systems (High Ground's trees) are drawn by the Xbox 360's device alone, which draws nothing here: none is made, as
+// when there is no room for one, and the engine then has no leaves to move, test or draw.
+static long port_xbox_leaf_system_none(long, long, real_matrix4x3 *)
+{
+    return -1;
+}
+
 static s_widget_type g_widget_types[] = {
     { 'ant!', 2, antennas_initialize, antennas_initialize_for_new_map,
       antennas_dispose_from_old_map, antennas_dispose, antenna_new, antenna_delete,
@@ -3317,7 +3324,7 @@ static s_widget_type g_widget_types[] = {
       0, cloth_update, cloth_render_debug, cloth_render_opaque,
       cloth_get_is_transparent, cloth_render_transparent, cloth_get_sorting_position, 0 },
     { 'lswd', 4, leaf_system_initialize, leaf_system_initialize_for_new_map,
-      leaf_system_dispose_from_old_map, leaf_system_dispose, leaf_system_new, leaf_system_delete,
+      leaf_system_dispose_from_old_map, leaf_system_dispose, port_xbox_leaf_system_none, leaf_system_delete,
       0, leaf_system_update, leaf_system_render_debug, leaf_system_render_opaque,
       leaf_system_get_is_transparent, 0, leaf_system_get_location, leaf_system_unattached_visible_render },
     { 'mffn', 0, muffins_initialize, muffins_initialize_data_for_new_map,

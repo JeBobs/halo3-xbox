@@ -765,6 +765,10 @@ static void port_xbox_chud_count(int which, const s_widget_geometry *geometry)
 extern "C" int chud_projection_begin(c_curved_hud_test *curve);
 extern "C" void chud_projection_held(float first, float second, real_point2d *point);
 extern "C" void chud_projection_end(void);
+// The curve the HUD is bent by, as the engine gave it to the Xbox 360's vertex shader: once for a view, before its widgets
+// (chud_initialize_draw_state; c_curved_hud_test::set_constants). Bytes: a curve object works itself out when it is made.
+static __declspec(align(16)) unsigned char port_xbox_curve[sizeof(c_curved_hud_test)];
+
 static __forceinline void port_xbox_chud_point(c_curved_hud_test *curve, int held, float first, float second,
     real_point2d *point)
 {
@@ -1058,7 +1062,7 @@ static void port_xbox_chud_draw(s_widget_geometry *geometry, const real_matrix4x
     float origin_y = (float)(g_chud_draw_globals.pixel_bounds.y0 - window->y0);
     float half_x = (float)(g_chud_draw_globals.pixel_bounds.x1 - g_chud_draw_globals.pixel_bounds.x0) * 0.5f;
     float half_y = (float)(g_chud_draw_globals.pixel_bounds.y1 - g_chud_draw_globals.pixel_bounds.y0) * 0.5f;
-    c_curved_hud_test curve;
+    c_curved_hud_test &curve = *(c_curved_hud_test *)port_xbox_curve;
     static rasterizer_vertex_screen vertices[96 * 4];
     // (the view's window at its place on the screen: window_offset, xr_game.h)
     const point2d *offset = &view->rasterizer_camera.window_offset;
@@ -1183,6 +1187,8 @@ bool chud_apply_render_data(s_chud_render_data *render_data, bool fancy)
 #ifdef PORT_XBOX_RENDER
     port_xbox_chud_render = *render_data;
     port_xbox_chud_render_set = render_data->pixel_shader_tag_index != NONE && render_data->vertex_shader_tag_index != NONE;
+    // (the renderer draws from that copy: the shaders and constants below are for the Xbox 360's device, not here)
+    return port_xbox_chud_render_set && render_data->chud_scalar_output_ef.l > 0.0f;
 #endif
     if (render_data->pixel_shader_tag_index != NONE && render_data->vertex_shader_tag_index != NONE)
     {
@@ -1672,6 +1678,10 @@ static __forceinline real_vector4d *chud_draw_set_real_vector4d(real_vector4d *v
 
 void c_curved_hud_test::set_constants(long)
 {
+#ifdef PORT_XBOX_RENDER
+    memcpy(port_xbox_curve, this, sizeof(port_xbox_curve));
+    return;
+#endif
     g_rasterizer_device->SetVertexShaderConstantF(24, (const float *)&m_shader_constants[0], 1);
     g_rasterizer_device->SetVertexShaderConstantF(25, (const float *)&m_shader_constants[1], 1);
     g_rasterizer_device->SetVertexShaderConstantF(26, (const float *)&m_shader_constants[2], 1);
