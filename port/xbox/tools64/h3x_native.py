@@ -104,7 +104,7 @@ def target(d3d_format, width, height):
     "dxn" (DXN to DXT5), "decode"; None when the console cannot draw it."""
     code = SAME.get(d3d_format & 63, d3d_format & 63)
     c = channels(d3d_format)
-    if c is None or code in (3, 4):
+    if c is None:
         return None
     both = power_of_two(width) and power_of_two(height)
     if code in DXT_NAMES and c == (X, Y, Z, W) and both:
@@ -115,6 +115,10 @@ def target(d3d_format, width, height):
         return ("A8R8G8B8" if c[3] == W else "X8R8G8B8"), "same", None
     if code == 15 and c == (Z, Y, X, W):
         return "A4R4G4B4", "same", None
+    if code == 4 and c == (Z, Y, X, ONE):
+        return "R5G6B5", "same", None
+    if code == 3 and c == (Z, Y, X, W):
+        return "A1R5G5B5", "same", None
     if code == 2:
         if c == (X, X, X, ONE):
             return "L8", "same", None

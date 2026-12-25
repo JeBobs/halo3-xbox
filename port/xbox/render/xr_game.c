@@ -84,23 +84,6 @@ void xr_game_set_view_projection(const float *matrix)
 	game.view_projection_set = 1;
 }
 
-/* the largest side of a 3D surface's texture: HALO3_XBOX_TEXTURE_SIDE (the
-console's default is small: xbox_runtime.c) */
-static unsigned long mesh_texture_side(void)
-{
-	static unsigned long side;
-
-	if (!side)
-	{
-		const char *setting = port_xbox_getenv("HALO3_XBOX_TEXTURE_SIDE");
-
-		side = setting ? strtoul(setting, NULL, 10) : 0;
-		if (side < 8 || side > 1024)
-			side = 64;
-	}
-	return side;
-}
-
 static void log_untextured(void);
 /* (mpvis: h3_objlight.py) objects under the level's light where they stand (HALO3_XBOX_OBJECT_LIGHT: 1 unless set; 0:
 every object under one light, 0.8, as before) */
@@ -1395,7 +1378,7 @@ static void terrain_work_out(struct terrain_setup *setup, const struct xr_game_m
 			if (!header || header == (const void *)-1 || (across_u > across_v ? across_u : across_v) <= 1.5f ||
 				transform[2] != 0.0f || transform[3] != 0.0f)
 				continue;
-			texture = xr_bitmap_texture_capped(header, mesh_texture_side());
+			texture = xr_bitmap_texture(header);
 			if (!texture)
 			{
 				/* (a map without data now: the converter's empty ones stay so, a page may yet come) */
@@ -1549,7 +1532,7 @@ static void terrain_layers(const struct xr_game_mesh *source, struct xr_mesh *me
 	memcpy(mesh->terrain_grain_mean, setup->grain_mean, sizeof(mesh->terrain_grain_mean));
 	for (index = 0; index < setup->count; index++)
 	{
-		struct xr_texture *texture = xr_bitmap_texture_capped(setup->headers[index], mesh_texture_side());
+		struct xr_texture *texture = xr_bitmap_texture(setup->headers[index]);
 
 		if (!texture)
 		{
@@ -1719,7 +1702,7 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 	if (mesh.blend == XR_BLEND_MOTION_BLUR_STATIC || mesh.blend == XR_BLEND_MOTION_BLUR_INHIBIT)
 		mesh.blend = XR_BLEND_OPAQUE;
 	if (source->texture_header && source->texture_header != (const void *)-1)
-		mesh.texture = xr_bitmap_texture_capped(source->texture_header, xr_game_sky_layer_now() >= 0.0f ? 512 : mesh_texture_side());
+		mesh.texture = xr_bitmap_texture(source->texture_header);
 	/* a glow's own map times its alpha (a screen's "simple with alpha mask" self-illumination): its alpha weighs
 	what is added */
 	if (source->illum_kind == 2 && mesh.blend == XR_BLEND_ADDITIVE)
@@ -1728,7 +1711,7 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 	if (source->change_texture_header && source->change_texture_header != (const void *)-1 && mesh.texture &&
 		(source->change_count == 2 || source->change_count == 4) && mesh.kind != XR_MESH_WORLD)
 	{
-		mesh.change_texture = xr_bitmap_texture_capped(source->change_texture_header, mesh_texture_side());
+		mesh.change_texture = xr_bitmap_texture(source->change_texture_header);
 		mesh.change_count = (int)source->change_count;
 		memcpy(mesh.change_colors, source->change_colors, sizeof(mesh.change_colors));
 		mesh.change_scale[0] = source->change_transform[0];
@@ -2253,7 +2236,7 @@ void xr_game_draw_decorators(const struct xr_game_decorators *group)
 	mesh.nodes = &node[0][0];
 	mesh.node_count = 1;
 	if (group->texture_header && group->texture_header != (const void *)-1)
-		mesh.texture = xr_bitmap_texture_capped(group->texture_header, mesh_texture_side());
+		mesh.texture = xr_bitmap_texture(group->texture_header);
 	if (!mesh.texture)
 		return;
 	mesh.filter = XR_FILTER_LINEAR;

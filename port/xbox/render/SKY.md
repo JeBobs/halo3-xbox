@@ -30,8 +30,7 @@ detail map (the matte painting). The dome and the clouds are left out. `render_o
 object through and notes its model's materials, by which the mesh hook knows a part of the sky.
 
 Such a part is drawn (`xr_game_draw_mesh`): its texture as it stands, times the material's colour, with none of the
-level's light; reading the depth and writing none; from a copy of its texture of up to 512 a side (a surface of
-the level gets `HALO3_XBOX_TEXTURE_SIDE`, 64); an opaque layer at 68% over the gradient, which stands in for the
+level's light; reading the depth and writing none; an opaque layer at 68% over the gradient, which stands in for the
 haze; an additive layer added by its texture's alpha, without the Xbox 360's factor of 50.
 
 What the map must keep for it (the delivered maps drop `levels\multi\riverworld\sky\*` whole): the sky's model

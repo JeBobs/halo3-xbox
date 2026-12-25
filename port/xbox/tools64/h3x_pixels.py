@@ -23,10 +23,14 @@ from array import array
 # what a format decodes to: (kind, channels, bits a channel)
 FORMATS = {
     2: ("raw", 1, 8), 10: ("raw", 2, 8), 6: ("raw", 4, 8), 50: ("raw", 4, 8),
-    15: ("4444", 4, 4), 26: ("raw", 4, 16), 29: ("raw", 4, 16), 24: ("raw", 1, 16), 25: ("raw", 2, 16),
+    15: ("4444", 4, 4), 4: ("565", 3, 8), 3: ("1555", 4, 8), 26: ("raw", 4, 16), 29: ("raw", 4, 16), 24: ("raw", 1, 16), 25: ("raw", 2, 16),
     18: ("dxt1", 4, 8), 51: ("dxt1", 4, 8), 19: ("dxt3", 4, 8), 52: ("dxt3", 4, 8), 20: ("dxt5", 4, 8), 53: ("dxt5", 4, 8),
     49: ("dxn", 2, 8), 59: ("dxt5a", 1, 8), 58: ("dxt3a", 1, 8), 60: ("ctx1", 2, 8),
 }
+
+
+# 16-bit texels of unlike channels: (shift, bits) of each stored channel; decoded to 8 bits each
+PACKED = {"565": ((0, 5), (5, 6), (11, 5)), "1555": ((0, 5), (5, 5), (10, 5), (15, 1))}
 
 
 def supported(texture_format):
@@ -122,6 +126,10 @@ def decode(texture_format, width, height, linear, signs=(0, 0, 0, 0)):
     if kind == "4444":
         words = array("H", bytes(linear[:width * height * 2]))
         return Image(width, height, [[(w >> (4 * c)) & 15 for w in words] for c in range(4)], 4)
+    if kind in PACKED:
+        words = array("H", bytes(linear[:width * height * 2]))
+        return Image(width, height, [[((w >> at & (1 << n) - 1) * 255 + ((1 << n) - 1 >> 1)) // ((1 << n) - 1) for w in words]
+                                     for at, n in PACKED[kind]])
     bw = (width + 3) // 4
     size = 16 if kind in ("dxt3", "dxt5", "dxn") else 8
 
@@ -353,6 +361,9 @@ def encode(texture_format, image):
         return words.tobytes()
     if kind == "4444":
         return array("H", [a | b << 4 | c << 8 | d << 12 for a, b, c, d in zip(*planes)]).tobytes()
+    if kind in PACKED:
+        return array("H", [sum((v * ((1 << n) - 1) + 127) // 255 << at for v, (at, n) in zip(texel, PACKED[kind]))
+                           for texel in zip(*planes)]).tobytes()
     bw, bh = (w + 3) // 4, (h + 3) // 4
     out = bytearray()
     for by in range(bh):
@@ -396,3 +407,10 @@ def difference(a, b):
             if d > worst:
                 worst = d
     return (total / count if count else 0.0), worst
+
+
+if __name__ == "__main__":
+    every = array("H", range(65536)).tobytes()
+    for packed in (3, 4):       # each 16-bit texel, decoded and encoded, is itself again
+        assert encode(packed, decode(packed, 256, 256, every)) == every
+    print("ok")

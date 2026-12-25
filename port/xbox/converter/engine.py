@@ -452,7 +452,7 @@ class Converter:
         if kind == "map":
             stamp["environment"] = recipes.map_environment(self.job.console, name)
             stamp["animations"] = recipes.animation_options(self.job.console, name)
-            stamp["order"] = bool(self.order_lib)
+            stamp["order"] = 2 if self.order_lib else 0     # (1: the header still in the Xbox 360's order)
         return stamp
 
     def _is_done(self, path, stamp):
@@ -631,6 +631,13 @@ class Converter:
                     picture = self._picture(f.read())
                 if picture:
                     files.append((path, len(picture), lambda data=picture: io.BytesIO(data)))
+                continue
+            if path.lower().endswith((".mapinfo", ".campaign")):
+                # the menus' map list, in the console's byte order
+                import h3x_mapinfo
+                with disc.open(path) as f:
+                    info = h3x_mapinfo.convert(f.read())
+                files.append((path, len(info), lambda data=info: io.BytesIO(data)))
                 continue
             files.append((path, disc.size(path), lambda p=path: disc.open(p)))
         for m in maps:

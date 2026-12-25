@@ -100,7 +100,7 @@ For each map the converter runs the repository's own tools with the options the 
   and 10 mm of the original at every frame, first-person animations within a quarter of that (0.5 degree, 2.5 mm)
   (codec 10), the campaign and the main menu without loss (codec 9). Its arithmetic is plain Python, float32 step by
   step, so every computer writes the same bytes.
-- [h3x_order.py](../tools/h3x_order.py), the last step of a map, puts its tags, pages and string tables in the console's
+- [h3x_order.py](../tools/h3x_order.py), the last step of a map, puts its header, tags, pages and string tables in the console's
   byte order (the Xbox 360's is the other way round), so the console converts nothing while it loads. It runs the
   console's own code for it (`port/data`), which needs a C++ compiler or the package's library; without either the maps
   stay as they were and the console turns them round itself, some seconds of a campaign level's load. The programs of
@@ -109,6 +109,7 @@ For each map the converter runs the repository's own tools with the options the 
 - [h3x_cubes.py](../tools/h3x_cubes.py) makes the level's cube maps small, for what objects mirror (`.h3c`).
 - [h3x_pictures.py](../tools/h3x_pictures.py) makes the menus' map pictures (`maps/images/*.blf`, JPEG and PNG files on
   the disc) textures the console draws as they are.
+- [h3x_mapinfo.py](../tools/h3x_mapinfo.py) puts the menus' map list (`maps/info`) in the console's byte order.
 - The checksum salt the converted maps need is read from your disc's `default.xex`
   ([xex_salt.py](xex_salt.py)).
 

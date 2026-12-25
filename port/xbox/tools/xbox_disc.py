@@ -20,6 +20,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import h3x_mapinfo  # noqa: E402
 import h3x_pictures  # noqa: E402
 import iso_get  # noqa: E402
 
@@ -164,6 +165,11 @@ def main():
                 else:
                     print(f"          {path}: left out (H3X_TEXELS_LIB names no library)")
                     os.remove(dest)
+            elif path.lower().endswith((".mapinfo", ".campaign")):
+                with open(dest, "rb") as o:         # the menus' map list, in the console's byte order
+                    info = h3x_mapinfo.convert(o.read())
+                with open(dest, "wb") as o:
+                    o.write(info)
             total += length
             if length >= 1 << 20:
                 print(f"{length / 2**20:8.1f} MB  {path}")

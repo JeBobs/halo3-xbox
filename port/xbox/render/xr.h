@@ -104,11 +104,6 @@ struct xr_texture *xr_texture_wrap(const void *texels, unsigned long width, unsi
 	int format);
 unsigned long xr_texture_width(const struct xr_texture *texture);
 unsigned long xr_texture_height(const struct xr_texture *texture);
-/* The game's bitmaps (xr_bitmap.c): the longest side a texture made from
-one may have (256 unless set: larger ones start at a smaller mip level of
-their own, or are averaged down), and up to how many texels a texture that
-had to be decoded keeps 32 bits (128x128 unless set; larger ones get 16). */
-void xr_set_texture_limits(unsigned long maximum_side, unsigned long deep_pixels);
 
 /* ---------- screen geometry (xr_2d.c): the menus, the HUD, text */
 

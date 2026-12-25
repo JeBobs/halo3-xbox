@@ -31,6 +31,12 @@ EXPORT int h3o_tags(void *header, unsigned char *tags, unsigned int free_at, str
     return g_private_arenas->next ? -1 : (int)g_private_arenas->used;   // (a second arena would lie on the first)
 }
 
+// The header alone, for the one the file gets.
+EXPORT void h3o_header(void *header)
+{
+    port_cache_swap_header(header);
+}
+
 // A page, by the header and tags h3o_tags converted (from_big_endian 0: back, for the check). 0: it did not convert.
 EXPORT int h3o_page(const void *header, const void *tags, unsigned int index, void *page, unsigned int size,
     int from_big_endian, struct s_port_resource_swap_stats *stats)

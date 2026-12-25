@@ -7,33 +7,17 @@ A texture reaches the renderer as the address of the game's texture header:
 an Xbox 360 D3DBaseTexture, which a map's bitmap resources carry and the
 game's texture references point at. Upstream's XGraphics layer describes
 such a header in plain terms (port/sdk/d3d/d3d_port_texture.h: the Xbox 360
-format, the size, where the base level and the mip levels are), and
-upstream's converter knows where each level's blocks lie in that memory
-(port/data/texture_convert.h: the Xbox 360 stores textures "tiled", in
-32x32-block tiles of a scrambled order, big-endian, with the small mip
-levels packed into one tile). The PC port converts a whole texture into a
-scratch block with it; a 64 MB console has no such block to spare, so this
-unit takes only the level layout from there and moves the texels itself,
-straight into the texture cache, a block or a band of four rows at a time.
+format, the size, where the base level and the mip levels are).
 
-Two ways, by what the texture is:
-
-- direct: a format the NV2A has too, at a size it can keep (DXT1/3/5 with
-  sides that are powers of two; the plain 8-, 16- and 32-bit formats): each
-  block or texel is byte-swapped and stored, swizzled where the NV2A wants
-  that, with the mip levels the map gives;
-- decoded: anything else that has an answer (a block compressed texture
-  whose sides are not powers of two, which the NV2A cannot address; a
-  texture larger than the size limit that has no smaller level to start
-  from; the Xbox 360's one-channel block formats): decoded to colours,
-  averaged down to the limit, and stored in a plain 16- or 32-bit format.
-
-The size limit (256 texels a side unless set otherwise) is the texture
-policy of port/xbox/analysis/TAGS_AND_TEXTURES.md at its simplest: a texture
-starts at the first of its own levels that fits, and what is still larger is
-averaged down. The offline converter will do all of this ahead of time, and
-better (it can recompress); this is the path that works on the retail maps
-as they are.
+Nothing is converted here. The map converter (port/xbox/tools64:
+h3x_native.py, h3x_cut.py) writes a map's textures as the NV2A reads them,
+at the sizes the console has memory for, and the GPU reads them where they
+lie in the map's pages (wrap_console). A map's texture still in the Xbox
+360's layout ("tiled", in 32x32-block tiles of a scrambled order,
+big-endian) is one the converter missed: it is not drawn, and the log has
+an error with its format and size. Only the terrain's blend maps stay in
+that layout, because the renderer works its layers' weights out of them
+(xr_bitmap_terrain_weights).
 
 Colours are left in the Xbox 360's gamma encoding (its piecewise curve is
 close to a television's), since the renderer does no lighting in linear
@@ -107,9 +91,6 @@ D3DCOMMON_D3DCREATED): unless the game told us it fills it itself, it is a
 render target, and there is nothing in it to draw. */
 #define HEADER_CREATED_AT_RUN_TIME 0x00100000UL
 
-/* the widest level the decoder takes (its band buffers are static) */
-#define BAND_WIDTH 2048
-
 #define ENTRY_COUNT 4096
 #define HOST_TEXTURE_COUNT 16
 #define STREAMED_RANGE_COUNT 64
@@ -131,22 +112,18 @@ struct source
 struct entry
 {
 	const void *header;          /* the key; NULL: free */
-	const void *base, *mip;      /* what the texture was converted from: a change converts it again */
+	const void *base, *mip;      /* the texels the texture was made for: a change makes it again */
 	unsigned long d3d_format, width, height, levels;
 	struct xr_texture *texture;  /* (the cache clears it when it evicts the texture) */
 	unsigned char unsupported;   /* nothing to draw from this header as it is */
 	unsigned char host;          /* the game fills it: host byte order */
-	unsigned char changed;       /* the game wrote into it since it was converted */
-	unsigned short side;         /* the largest side it was converted for */
+	unsigned char changed;       /* the game wrote into it since */
 };
 
 static struct
 {
 	struct entry entries[ENTRY_COUNT];
 	unsigned long count;
-	unsigned long maximum_side;
-	unsigned long request_side;  /* the cap of the texture being converted, when its user gave one */
-	unsigned long deep_pixels;   /* decoded textures up to this many texels keep 32 bits */
 	/* headers the game fills itself */
 	const void *host[HOST_TEXTURE_COUNT];
 	/* what the pager rewrote, until the renderer's thread looks */
@@ -156,34 +133,11 @@ static struct
 		unsigned long from, to;
 	} streamed[STREAMED_RANGE_COUNT];
 	int streamed_count, streamed_overflow;
-	unsigned long converted, converted_bytes, failed;
+	unsigned long failed;
 	/* the memory the resource pager has streamed into for this map, as one
 	span: what is in it is in the Xbox 360's byte order */
 	unsigned long streamed_low, streamed_high, streamed_map;
 } bitmaps; /* (no initializer: it would put the whole table in the executable) */
-
-#define DEFAULT_MAXIMUM_SIDE 256
-#define DEFAULT_DEEP_PIXELS (128 * 128)
-
-void xr_set_texture_limits(unsigned long maximum_side, unsigned long deep_pixels)
-{
-	/* (a side of 0 would never be reached: at least one texel) */
-	bitmaps.maximum_side = maximum_side ? maximum_side : 1;
-	bitmaps.deep_pixels = deep_pixels;
-}
-
-/* (maximum_side is 0 until the limits are set: the defaults) */
-static unsigned long maximum_side(void)
-{
-	if (bitmaps.request_side)
-		return bitmaps.request_side;
-	return bitmaps.maximum_side ? bitmaps.maximum_side : DEFAULT_MAXIMUM_SIDE;
-}
-
-static unsigned long deep_pixels(void)
-{
-	return bitmaps.maximum_side ? bitmaps.deep_pixels : DEFAULT_DEEP_PIXELS;
-}
 
 /* ---------- the source: an Xbox 360 texture's blocks */
 
@@ -531,275 +485,9 @@ static int direct_format(const struct source *source)
 	}
 }
 
-/* the plain format a decoded texture of this many texels is stored in */
-static int decoded_format(const struct source *source, unsigned long texels)
-{
-	const unsigned char *channel = source->channel;
-	int deep = texels <= deep_pixels();
-
-	if (channel[0] == channel[1] && channel[1] == channel[2] && channel[0] <= CHANNEL_W)
-	{
-		if (channel[3] == CHANNEL_ONE)
-			return XR_FORMAT_L8;
-		return channel[3] == channel[0] ? XR_FORMAT_AL8 : XR_FORMAT_A8L8;
-	}
-	if (channel[0] >= CHANNEL_ZERO && channel[1] >= CHANNEL_ZERO && channel[2] >= CHANNEL_ZERO && channel[3] <= CHANNEL_W)
-		return XR_FORMAT_A8;
-	if (channel[3] == CHANNEL_ONE)
-		return deep ? XR_FORMAT_X8R8G8B8 : XR_FORMAT_R5G6B5;
-	if (deep)
-		return XR_FORMAT_A8R8G8B8;
-	/* (DXT1's alpha is one bit) */
-	return source->format == XENOS_DXT1 ? XR_FORMAT_A1R5G5B5 : XR_FORMAT_A4R4G4B4;
-}
-
-/* ---------- direct: blocks and texels as they are */
-
-static struct xr_texture *convert_direct(const struct source *source, int format, unsigned long first_level,
-	unsigned long level_count, struct xr_texture **owner)
-{
-	unsigned long width = level_side(source->desc.width, first_level), height = level_side(source->desc.height, first_level);
-	struct xr_texture *texture = xr_texture_create_evictable(width, height, level_count, format, owner);
-	unsigned long level;
-
-	if (!texture)
-		return NULL;
-	for (level = 0; level < texture->levels; level++)
-	{
-		unsigned long level_width = level_side(width, level), level_height = level_side(height, level);
-		unsigned long blocks_x = (level_width + source->block - 1) / source->block;
-		unsigned long blocks_y = (level_height + source->block - 1) / source->block;
-		unsigned char *destination = xr_texture_level(texture, level, NULL);
-		unsigned long x, y;
-
-		if (source->block == 4 || texture->linear)
-		{
-			/* rows of blocks, or of texels */
-			unsigned long row_bytes = texture->linear ? texture->pitch : blocks_x * source->bytes;
-
-			for (y = 0; y < blocks_y; y++)
-			{
-				for (x = 0; x < blocks_x; x++)
-					read_block(source, first_level + level, x, y, destination + y * row_bytes + x * source->bytes);
-			}
-		}
-		else
-		{
-			unsigned long mask_x, mask_y, offset_x, offset_y = 0;
-
-			xr_swizzle_masks(level_width, level_height, &mask_x, &mask_y);
-			for (y = 0; y < blocks_y; y++)
-			{
-				offset_x = 0;
-				for (x = 0; x < blocks_x; x++)
-				{
-					read_block(source, first_level + level, x, y, destination + (offset_x | offset_y) * source->bytes);
-					offset_x = (offset_x - mask_x) & mask_x;
-				}
-				offset_y = (offset_y - mask_y) & mask_y;
-			}
-		}
-	}
-	return texture;
-}
-
-/* ---------- decoded: colours, averaged down, in a plain format */
-
-static void store_texel(unsigned char *out, int format, const unsigned long *sum, unsigned long count)
-{
-	unsigned long red = sum[0] / count, green = sum[1] / count, blue = sum[2] / count, alpha = sum[3] / count;
-
-	switch (format)
-	{
-	case XR_FORMAT_A8R8G8B8:
-		*(unsigned long *)out = (alpha << 24) | (red << 16) | (green << 8) | blue;
-		break;
-	case XR_FORMAT_X8R8G8B8:
-		*(unsigned long *)out = 0xff000000UL | (red << 16) | (green << 8) | blue;
-		break;
-	case XR_FORMAT_R5G6B5:
-		*(unsigned short *)out = (unsigned short)(((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3));
-		break;
-	case XR_FORMAT_A1R5G5B5:
-		*(unsigned short *)out = (unsigned short)((alpha >= 128 ? 0x8000 : 0) | ((red >> 3) << 10) | ((green >> 3) << 5) |
-			(blue >> 3));
-		break;
-	case XR_FORMAT_A4R4G4B4:
-		*(unsigned short *)out = (unsigned short)(((alpha >> 4) << 12) | ((red >> 4) << 8) | ((green >> 4) << 4) | (blue >> 4));
-		break;
-	case XR_FORMAT_A8:
-		*out = (unsigned char)alpha;
-		break;
-	case XR_FORMAT_A8L8:
-		*(unsigned short *)out = (unsigned short)((alpha << 8) | red);
-		break;
-	default: /* L8, AL8 */
-		*out = (unsigned char)red;
-		break;
-	}
-}
-
-static struct xr_texture *convert_decoded(const struct source *source, unsigned long level, unsigned long shift,
-	struct xr_texture **owner, int *supported)
-{
-	/* four rows of the source level's colours, the sums of the output row
-	being gathered, and that row in the texture's format */
-	static unsigned char band[4][BAND_WIDTH][4];
-	static unsigned long sums[BAND_WIDTH][4];
-	static unsigned long counts[BAND_WIDTH];
-	static unsigned char row[BAND_WIDTH * 4];
-	unsigned long source_width = level_side(source->desc.width, level), source_height = level_side(source->desc.height, level);
-	unsigned long width = level_side(source_width, shift), height = level_side(source_height, shift);
-	unsigned long bytes, band_y, x, y, channel;
-	struct xr_texture *texture;
-	int format;
-
-	if (source_width > BAND_WIDTH)
-	{
-		*supported = 0;
-		return NULL;
-	}
-	format = decoded_format(source, width * height);
-	texture = xr_texture_create_evictable(width, height, 1, format, owner);
-	if (!texture)
-		return NULL;
-	bytes = xr_format_bytes(format);
-	memset(sums, 0, sizeof(sums[0]) * width);
-	memset(counts, 0, sizeof(counts[0]) * width);
-	for (band_y = 0; band_y < source_height; band_y += 4)
-	{
-		unsigned char texels[16][4];
-		unsigned char block[16];
-
-		/* the band's colours: the stored channels, then each of red,
-		green, blue and alpha from the channel or constant the format names */
-		memset(texels, 0, sizeof(texels));
-		if (source->block == 4)
-		{
-			for (x = 0; x < source_width; x += 4)
-			{
-				read_block(source, level, x / 4, band_y / 4, block);
-				decode_stored(source, block, texels);
-				/* (four texels a row of the block; the level's width is
-				within the band, which is a whole number of blocks wide) */
-				for (y = 0; y < 4; y++)
-					memcpy(band[y][x], texels[y * 4], 16);
-			}
-		}
-		else
-		{
-			for (y = 0; y < 4 && band_y + y < source_height; y++)
-			{
-				for (x = 0; x < source_width; x++)
-				{
-					read_block(source, level, x, band_y + y, block);
-					decode_stored(source, block, texels);
-					memcpy(band[y][x], texels[0], 4);
-				}
-			}
-		}
-		for (y = 0; y < 4 && band_y + y < source_height; y++)
-		{
-			unsigned long source_y = band_y + y, out_y = source_y >> shift;
-
-			if (out_y >= height)
-				out_y = height - 1;
-			for (x = 0; x < source_width; x++)
-			{
-				const unsigned char *stored = band[y][x];
-				unsigned long out_x = x >> shift;
-
-				if (out_x >= width)
-					out_x = width - 1;
-				for (channel = 0; channel < 4; channel++)
-				{
-					unsigned long from = source->channel[channel];
-
-					sums[out_x][channel] += from <= CHANNEL_W ? stored[from] : from == CHANNEL_ONE ? 255UL : 0UL;
-				}
-				counts[out_x]++;
-			}
-			/* the output row's last source row (the next one belongs to
-			another row, or there is none): its texels out */
-			{
-				unsigned long next_out_y = (source_y + 1) >> shift;
-
-				if (next_out_y >= height)
-					next_out_y = height - 1;
-				if (source_y + 1 == source_height || next_out_y != out_y)
-				{
-					for (x = 0; x < width; x++)
-						store_texel(row + x * bytes, format, sums[x], counts[x] ? counts[x] : 1);
-					xr_texture_write_row(texture, 0, out_y, row);
-					memset(sums, 0, sizeof(sums[0]) * width);
-					memset(counts, 0, sizeof(counts[0]) * width);
-				}
-			}
-		}
-	}
-	return texture;
-}
-
-/* ---------- a header to a texture */
-
-/* *supported is cleared when the header is of a kind there is no texture
-for; a NULL with it still set is the cache without room, worth another try */
-static struct xr_texture *convert(const struct s_port_d3d_texture_source *described, int host_order,
-	struct xr_texture **owner, int *supported)
-{
-	struct source source;
-	unsigned long level = 0, levels, shift = 0, width, height, largest;
-	int format;
-
-	memset(&source, 0, sizeof(source));
-	source.desc = described->desc;
-	source.base = described->base;
-	source.mip = described->mip;
-	if (!describe_source(&source, host_order))
-	{
-		*supported = 0;
-		return NULL;
-	}
-	/* the levels there is memory for: without the base level (its page is
-	not loaded: the game samples from level 1) the texture starts at level 1 */
-	levels = source.mip ? source.desc.levels : 1;
-	if (!source.base)
-	{
-		if (!source.mip || levels < 2)
-		{
-			*supported = 0;
-			return NULL;
-		}
-		level = 1;
-	}
-	/* the first level that fits the size limit; what is still larger is
-	averaged down */
-	while (level + 1 < levels && (level_side(source.desc.width, level) > maximum_side() ||
-		level_side(source.desc.height, level) > maximum_side()))
-		level++;
-	width = level_side(source.desc.width, level);
-	height = level_side(source.desc.height, level);
-	largest = width > height ? width : height;
-	while ((largest >> shift) > maximum_side())
-		shift++;
-	format = direct_format(&source);
-	if (format >= 0 && !shift)
-	{
-		int powers_of_two = !(width & (width - 1)) && !(height & (height - 1));
-
-		/* a linear texture (sides not powers of two) has one level and
-		cannot be block compressed */
-		if (powers_of_two)
-			return convert_direct(&source, format, level, levels - level, owner);
-		if (!xr_format_is_blocks(format))
-			return convert_direct(&source, format, level, 1, owner);
-	}
-	return convert_decoded(&source, level, shift, owner, supported);
-}
-
 /* a texture the game fills, read where it is: its rows must be plain (not
 tiled) and its format one the NV2A reads as it is */
-static struct xr_texture *wrap_in_place(const struct s_port_d3d_texture_source *described)
+static struct xr_texture *wrap_in_place(const struct s_port_d3d_texture_source *described, int *readable)
 {
 	struct source source;
 	int format;
@@ -812,6 +500,7 @@ static struct xr_texture *wrap_in_place(const struct s_port_d3d_texture_source *
 	format = direct_format(&source);
 	if (format < 0)
 		return NULL;
+	*readable = 1;
 	return xr_texture_wrap(source.base, source.desc.width, source.desc.height, source.layout.levels[0].row_pitch_bytes,
 		format);
 }
@@ -864,7 +553,7 @@ static struct xr_texture *note_copy(struct xr_texture *texture, const void *data
 	return texture;
 }
 
-static struct xr_texture *wrap_console(const struct s_port_d3d_texture_source *described, int *is_console,
+static struct xr_texture *wrap_console(const struct s_port_d3d_texture_source *described, int *readable,
 	struct xr_texture **owner)
 {
 	struct source source;
@@ -872,14 +561,14 @@ static struct xr_texture *wrap_console(const struct s_port_d3d_texture_source *d
 	unsigned long width, height;
 	int format;
 
-	*is_console = 0;
+	*readable = 0;
 	memset(&source, 0, sizeof(source));
 	source.desc = described->desc;
 	source.base = described->base;
 	source.mip = described->mip;
 	if (!data || !describe_source(&source, 0) || !console_layout(&source))
 		return NULL;
-	*is_console = 1;
+	*readable = 1;
 	format = direct_format(&source);
 	if (format < 0)
 		return NULL;
@@ -959,14 +648,6 @@ static int is_host_texture(const void *header)
 
 struct xr_texture *xr_bitmap_texture(const void *header)
 {
-	return xr_bitmap_texture_capped(header, 0);
-}
-
-/* The same, for a user that wants the texture no larger than a side of its
-own (a 3D surface's, far below the menu art's). A texture already made for a
-smaller side is made again when a user asks for a larger one. */
-struct xr_texture *xr_bitmap_texture_capped(const void *header, unsigned long side)
-{
 	struct s_port_d3d_texture_source described;
 	struct entry *entry;
 	int host;
@@ -1026,72 +707,41 @@ struct xr_texture *xr_bitmap_texture_capped(const void *header, unsigned long si
 		if (!entry->texture->wrapped)
 			forget_entry_texture(entry);
 	}
-	{
-		const unsigned long want = side ? side : (bitmaps.maximum_side ? bitmaps.maximum_side : DEFAULT_MAXIMUM_SIDE);
-
-		if (entry->texture && !entry->texture->wrapped && entry->side && entry->side < want)
-			forget_entry_texture(entry);
-		bitmaps.request_side = want;
-		if (!entry->texture)
-			entry->side = (unsigned short)want;
-	}
 	if (!entry->texture && !entry->unsupported)
 	{
 		if (!described.base && !described.mip)
 			return NULL; /* no data yet: asked again at the next draw */
-		int supported = 1;
-
-		int is_console;
+		int readable;
 
 		/* already in the console's own layout (a map's texture, a menu's
-		map picture): where it lies, or not at all (its bytes are not an
-		Xbox 360 texture to convert) */
-		entry->texture = wrap_console(&described, &is_console, &entry->texture);
-		if (is_console && !entry->texture)
-		{
-			/* (no slot, or memory the GPU does not reach: worth
-			another try at the next draw) */
-			return NULL;
-		}
-		if (host && !entry->texture)
+		map picture): where it lies */
+		entry->texture = wrap_console(&described, &readable, &entry->texture);
+		if (host && !entry->texture && !readable)
 		{
 			/* a render target of the Xbox 360's renderer, which nothing here
 			draws into: those live on the console layer's scratch window */
 			if ((described.base && xbox_scratch_contains(described.base)) ||
 				(described.mip && xbox_scratch_contains(described.mip)))
-				supported = 0;
-			else
-				entry->texture = wrap_in_place(&described);
+			{
+				entry->unsupported = 1;
+				return NULL;
+			}
+			entry->texture = wrap_in_place(&described, &readable);
 		}
-		/* (a texture the game fills that cannot be read in place is
-		converted, and again when the game unlocks it:
-		xr_game_host_texture_changed) */
-		if (!entry->texture && supported)
+		if (!entry->texture)
 		{
-			static unsigned long made;
-
-			entry->texture = convert(&described, host, &entry->texture, &supported);
-			/* (work the map converter should have done) */
-			if (entry->texture && made++ < 24)
-				xr_log("bitmap %p: converted while running (Xbox 360 format %08lx, %lux%lu, %s)", header,
-					(unsigned long)described.desc.d3d_format, (unsigned long)described.desc.width,
-					(unsigned long)described.desc.height, host ? "the game's own" : "a map's");
-		}
-		if (entry->texture)
-		{
-			bitmaps.converted++;
-			bitmaps.converted_bytes += entry->texture->bytes;
-		}
-		else if (!supported)
-		{
-			/* (the cache without room is worth another try at the next
-			draw; a header there is no texture for is not) */
+			if (readable)
+				return NULL; /* (no slot, or memory the GPU does not reach: worth another try at the next draw) */
+			/* nothing is converted here: a map's texture still in the
+			Xbox 360's layout is one the map converter missed
+			(tools64/h3x_native.py), and is not drawn */
 			entry->unsupported = 1;
 			if (bitmaps.failed++ < 24)
-				xr_log("bitmap %p: no texture (Xbox 360 format %08lx, %lux%lu, %lu levels, dimension %lu)", header,
-					(unsigned long)described.desc.d3d_format, (unsigned long)described.desc.width,
-					(unsigned long)described.desc.height, (unsigned long)described.desc.levels,
-					(unsigned long)described.desc.dimension);
+				xr_log("ERROR: bitmap %p is not drawn: %s (Xbox 360 format %08lx, %lux%lu, %lu levels, dimension %lu)",
+					header, host ? "the game's own, of a kind the GPU does not read in place" :
+					"the map converter left it in the Xbox 360's layout", (unsigned long)described.desc.d3d_format,
+					(unsigned long)described.desc.width, (unsigned long)described.desc.height,
+					(unsigned long)described.desc.levels, (unsigned long)described.desc.dimension);
 		}
 	}
 	/* an alpha-only bitmap whose colour the header makes the constant 0 (swizzle 4 for red, green and blue: the

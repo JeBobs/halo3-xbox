@@ -1326,9 +1326,11 @@ took in the menu's own memory, and the pictures' bytes were swapped.
 - D3DX's JPEG and PNG coders are out of the program: 60 KB. What is lost with them: pictures of saved films and screenshots,
   which the console never had (nothing draws into the surfaces they are taken from).
 - The span starts anew at each map (`xr_game_memory_streamed`).
-- The renderer logs any texture it still converts ("converted while running"). In the maps those were the pairs, two small
-  textures in one resource (the battle rifle's digits, its and the assault rifle's compass, some icons and decals):
-  `tools64/h3x_cut.py` `_native_pair` writes them in the console's layout too, in 8 KB instead of 16 KB a pair.
+- **The renderer converts no texture any more**: the code for it (330 lines) and its 80 KB of buffers are gone. A map's
+  texture the converter missed is not drawn, and the log has `ERROR: bitmap ... is not drawn` with its format and size. In the
+  maps those had been the pairs, two small textures in one resource (the battle rifle's digits, its and the assault rifle's compass, some icons and decals):
+  `tools64/h3x_cut.py` `_native_pair` writes them in the console's layout too, in 8 KB instead of 16 KB a pair. Then a pair
+  with one texture left (the scorpion's icon: `_other_half`), and the covenant carbine's 16-bit one (5_6_5).
 - **Models' normals** are the original's own now, in every map: two bytes in the place of the position's fourth 16-bit number,
   which is 0 in every rigid and skinned vertex of the retail maps (`tools/h3x_normals.py`: octahedral, at most 0.9 degrees
   off; the shaded vertex programs unfold them in 7 more instructions). Before, they took 4 bytes a vertex in the 64 MB
@@ -1338,7 +1340,7 @@ took in the menu's own memory, and the pictures' bytes were swapped.
   a mesh uses 42 of them. The converter now says in each mesh how many it uses (`_order_nodes`; the mesh's byte 0x31).
 - Program and maps go together here too: this program draws an older map's models unshaded.
 - **The byte order** is the console's in the files now: `tools/h3x_order.py`, the last step of a map's conversion (1 to 5 s),
-  turns the tags, every page and the languages' string tables round with the console's own code (`port/data`, as
+  turns the header, the tags, every page and the languages' string tables round with the console's own code (`port/data`, as
   `h3x_order.cpp`'s library) and writes "H3XO" at 0x2fb8 of the header. The console converts nothing of such a map
   (`port_cache_map_host_order`); one without the mark it still turns round itself. Over eight maps every page and every
   tag word is what a 32-bit build of the console's code makes, but for the page table, the languages' digests and the
@@ -1347,6 +1349,8 @@ took in the menu's own memory, and the pictures' bytes were swapped.
   pages after; while the tags load 6,192 pages are written to the swap file instead of 11,080, and 31 read back instead of
   646. `h3x_order.py ... --check` turns a made map's pages back and compares them. The other tools read maps from before
   this step and say so. **A program from before it cannot read the maps made with it.**
+- The menus' map list too (`tools/h3x_mapinfo.py`: `maps/info/*.mapinfo`, `halo3.campaign`; the game reads either order by
+  the file's first chunk). The fonts are little-endian on the retail disc already.
 - Still worked out while running: a terrain's layer weights, on 128 MB alone (`render/xr_bitmap.c`: 2 to 21 KB, once a
-  terrain; which layers get one is the renderer's decision), and the 12 KB header of a map.
+  terrain; which layers get one is the renderer's decision).
 

@@ -589,7 +589,7 @@ static void draw_look(int look_index, int first, const short *next, const float 
 	if (!count)
 		return;
 	texture = look->texture_header && look->texture_header != (const void *)-1 ?
-		xr_bitmap_texture_capped(look->texture_header, 128) : NULL;
+		xr_bitmap_texture(look->texture_header) : NULL;
 	if (!texture)
 	{
 		particles.untextured += count;
@@ -614,10 +614,10 @@ static void draw_look(int look_index, int first, const short *next, const float 
 	if (look->alpha_header && look->base_header && alpha_maps() &&
 		(!look->alpha_billboard || frames_on_grid(look, alpha_grid)))
 	{
-		struct xr_texture *base = xr_bitmap_texture_capped(look->base_header, 128);
-		struct xr_texture *alpha = base ? xr_bitmap_texture_capped(look->alpha_header, 128) : NULL;
+		struct xr_texture *base = xr_bitmap_texture(look->base_header);
+		struct xr_texture *alpha = base ? xr_bitmap_texture(look->alpha_header) : NULL;
 
-		base = alpha ? xr_bitmap_texture_capped(look->base_header, 128) : NULL;
+		base = alpha ? xr_bitmap_texture(look->base_header) : NULL;
 		if (base && alpha && !(alpha_grid[0] > 0.0f && (base->linear || alpha->linear)))
 		{
 			texture = base;

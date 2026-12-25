@@ -129,9 +129,10 @@ int port_resource_swap_animation_data(const void *member, void *data, uint32_t s
 int PORT_MS_ABI port_resource_paged_data_is_host_order(void);
 
 /*
- * Nonzero for a map whose tags, pages and string tables the converter put in host order already (the original Xbox:
- * port/xbox/tools/h3x_order.py's mark in the header's padding, the same bytes in a header of either order). There is
- * nothing to convert then: port_cache_swap_tags only makes its page index, and port_resource_swap_page must not be called.
+ * Nonzero for a map whose header, tags, pages and string tables the converter put in host order already (the original
+ * Xbox: port/xbox/tools/h3x_order.py's mark in the header's padding). There is nothing to convert then:
+ * port_cache_swap_header leaves the header alone, both ways, port_cache_swap_tags only makes its page index, and
+ * port_resource_swap_page must not be called.
  */
 int PORT_MS_ABI port_cache_map_host_order(const void *header_0x3000);
 

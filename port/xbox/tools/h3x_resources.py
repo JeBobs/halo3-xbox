@@ -51,7 +51,7 @@ import h3x_display  # noqa: E402
 import h3x_tint  # noqa: E402
 import h3x_albedo  # noqa: E402  (mpvis: h3_albedo.py)
 import h3x_textures  # noqa: E402
-from h3x_map import HEADER_SIZE, MAXIMUM_FILE_SIZE, ORDER_MARK_AT, PAGE, MapError, MapFile  # noqa: E402
+from h3x_map import HEADER_SIZE, MAXIMUM_FILE_SIZE, PAGE, MapError, MapFile  # noqa: E402
 
 DEFLATE_CODEC = bytes.fromhex("7eda2ab480cf49059343a8bda0c7b36c")
 FILE_ALIGNMENT = 0x1000   # retail pages start on 4 KB of their file
@@ -777,9 +777,9 @@ def write_map(m, parts, pages, options, log, tag_patches=()):
     return write_file(m, {0: m.read_section(0), 1: bytes(section), 2: bytes(tags), 3: m.read_section(3)}, options.output)
 
 
-def write_file(m, contents, output, mark=b""):
-    """The file: the input's header (mark: the four bytes at ORDER_MARK_AT) and its sections in their order, with these
-    contents. Returns the file's size and the resource section's."""
+def write_file(m, contents, output, finish=None):
+    """The file: the input's header and its sections in their order, with these contents (finish: the last change to the
+    header, h3x_order.py's). Returns the file's size and the resource section's."""
     header = bytearray(m.header)
     order = sorted(range(4), key=lambda i: m.section_range(i)[0])
     position = HEADER_SIZE
@@ -808,7 +808,6 @@ def write_file(m, contents, output, mark=b""):
     kept_digest = retail_digest(m.header)
     header[0x49C:0x2FFC] = bytes(0x2FFC - 0x49C)        # trailing_fields and the tag resource file header
     header[RETAIL_DIGEST_AT:RETAIL_DIGEST_AT + 64] = RETAIL_DIGEST_MAGIC + kept_digest
-    header[ORDER_MARK_AT:ORDER_MARK_AT + len(mark)] = mark
     # a new identity: the hard disk's cached copy of the retail map must not pass for this file
     resource_hash = hashlib.sha1(contents[1]).digest()
     tags_hash = hashlib.sha1(contents[2]).digest()
@@ -823,6 +822,8 @@ def write_file(m, contents, output, mark=b""):
             checksum = h3x_hash.xor_words(contents[i], checksum)
     struct.pack_into(">I", header, 0x2C4, checksum)
 
+    if finish:
+        header = finish(header)
     temporary = output + ".part"
     with open(temporary, "wb") as out:
         out.write(header)

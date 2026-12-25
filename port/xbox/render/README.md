@@ -338,18 +338,17 @@ What it rests on in the game, from a research pass over the compiled units
 - **Other views that submit the scene**: a texture camera's view (`render_texture_camera_view.cpp`, flagged by
   `g_texture_camera_render_active`): not drawn. The lightmap shadows' views use `shadow_generate`: not drawn.
 
-## Textures: what `xr_bitmap.c` does with each Xbox 360 format
+## Textures
 
-| Xbox 360 format | Direct (sides powers of two, within the size limit) | Otherwise |
-|---|---|---|
-| DXT1, DXT2/3, DXT4/5 | The same blocks, byte-swapped, with the map's mip levels from the first that fits the limit | Decoded, averaged down, stored as 16 bits (A1R5G5B5 for DXT1, A4R4G4B4 for the others) or 32 bits when small |
-| 8_8_8_8, 4_4_4_4, 1_5_5_5, 5_6_5, 8, 8_8 | The same texels, byte-swapped, swizzled (or linear when the sides are not powers of two) | Averaged down, same kind of format |
-| DXT5A, DXT3A (one channel) | none | Decoded to an 8-bit texture |
-| DXN, CTX1 (normal maps), floating point, 16-bit-a-channel, cube maps, arrays, volumes | Not drawn (logged once each, the draw skipped) | |
+`xr_bitmap.c` converts nothing. The map converter (`tools64/h3x_native.py`, `h3x_cut.py`) writes a map's textures in the
+NV2A's own formats and order, at the sizes that fit, and the GPU reads them in the map's pages. A map's texture still in
+the Xbox 360's layout is not drawn, and the log has `ERROR: bitmap ... is not drawn` with its format and size; only the
+terrain's blend maps stay so (`xr_bitmap_terrain_weights` works the layers' weights out of them). Normal maps, floating
+point, cube maps, arrays and volumes are not drawn through it.
 
-The size limit is 256 texels a side (`xr_set_texture_limits`). A texture the game made at run time and fills itself
-(the glyph cache) is read by the GPU where it is, if its rows are plain and its format one the NV2A has; any other
-run-time texture is one of the Xbox 360 renderer's targets and is not drawn.
+A texture the game made at run time and fills itself (the glyph cache) is read by the GPU where it is, if its rows are
+plain and its format one the NV2A has; any other run-time texture is one of the Xbox 360 renderer's targets and is not
+drawn.
 
 ## Unverified
 

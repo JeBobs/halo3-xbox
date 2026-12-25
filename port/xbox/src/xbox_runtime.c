@@ -124,9 +124,6 @@ static const char *const console_defaults[][2] =
 	{ "HALO3_UTILITY", "auto" },
 	/* the sampling profiler (nx_profile.c): seconds a report; 0 is off */
 	{ "HALO3_XBOX_PROFILE", "0" },
-	/* the largest side of a texture drawn on a 3D surface (the renderer
-	makes its own reduced copy: xr_bitmap.c); menu and HUD art keeps 256 */
-	{ "HALO3_XBOX_TEXTURE_SIDE", "64" },
 	/* the game state's copy for the render thread: 1 = only the pages that changed (nx_kernel.c's
 	xbox_mirror_copy), 0 = the whole region every time, as the game did. By pages a copy moves about a tenth of
 	what a whole one does, in the menu and in a game; whole copies were a fifth to a third of the main thread's

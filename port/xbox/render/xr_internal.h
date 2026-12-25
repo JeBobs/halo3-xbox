@@ -492,11 +492,10 @@ void xr_texture_write_row(struct xr_texture *texture, unsigned long level, unsig
 /* ---------- the game's bitmaps (xr_bitmap.c) */
 
 /* The NV2A texture for one of the game's texture headers (an Xbox 360
-D3DBaseTexture, as the game's texture references point at), converted at
-its first use and kept in the texture cache; NULL when it has no data yet,
-is of a kind the renderer does not draw, or the cache has no room. */
+D3DBaseTexture, as the game's texture references point at), read where it
+lies; NULL when it has no data yet or is of a kind the renderer does not
+draw (a map's texture the converter missed: an error in the log). */
 struct xr_texture *xr_bitmap_texture(const void *header);
-struct xr_texture *xr_bitmap_texture_capped(const void *header, unsigned long side);
 /* why a header has no texture: 0 it has one, 1 the header describes none, 2 its data is not in memory, 3 a format or
 kind this renderer does not read, 4 anything else (the cache without room); *format is its Xbox 360 format */
 int xr_bitmap_texture_missing(const void *header, unsigned long *format);

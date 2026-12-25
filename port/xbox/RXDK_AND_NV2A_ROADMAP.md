@@ -88,7 +88,6 @@ in [xbox_diag.h](include/xbox_diag.h).
 - **256×256 `D3DFMT_D16` hardware shadow maps (128 KB):** Port Sunder's
   `FlashlightShadowReceiver*` / `GPUSkinFlashlightShadow*` for dynamic/actor
   shadows.
-- **Texture budget upgrades:** Raise default `HALO3_XBOX_TEXTURE_SIDE` on
-  128 MB consoles (up to 256×256), add `P8` palettized texture support for
+- **Texture budget upgrades:** Add `P8` palettized texture support for
   UI/HUD/emblems/masks, and use real D3D8 offscreen render targets where needed
   (HUD text widgets, emblems, scopes/model widgets).

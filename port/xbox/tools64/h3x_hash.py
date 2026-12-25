@@ -149,14 +149,16 @@ def _deflate_lib():
     """The library $H3X_DEFLATE_LIB names (h3x_deflate.c with zlib 1.3: the converter's packages), else None."""
     global _DEFLATE_LIB
     if _DEFLATE_LIB is None:
-        _DEFLATE_LIB = False
+        # (set once it is known: a page compressed by another thread meanwhile must not take Python's own zlib)
+        found = False
         path = os.environ.get("H3X_DEFLATE_LIB")
         if path:
             import ctypes
             lib = ctypes.CDLL(path)
             lib.h3x_deflate.restype = ctypes.c_long
             lib.h3x_deflate.argtypes = [ctypes.c_char_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_char_p, ctypes.c_ulong]
-            _DEFLATE_LIB = lib
+            found = lib
+        _DEFLATE_LIB = found
     return _DEFLATE_LIB or None
 
 

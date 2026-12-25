@@ -1373,7 +1373,7 @@ const s_tag_resource_swap_type *find_resource_type(const void *identifier) {
 
 extern "C" void PORT_MS_ABI port_cache_swap_header(void *header_0x3000) {
     uint8_t *h = (uint8_t *)header_0x3000;
-    if (!h) return;
+    if (!h || port_cache_map_host_order(h)) return;     /* (such a map's header is in host order on disc too) */
 
     swap32_n(h + 0x000, 7);   /* header_signature .. total_tags_size */
     swap16_n(h + 0x13c, 2);   /* scenario_type, flags */

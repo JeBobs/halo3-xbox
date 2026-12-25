@@ -4,11 +4,11 @@
     h3x_order.py <map> <new map> --salt-file salt.bin [--jobs N]
     h3x_order.py <map> <new map> --salt-file salt.bin --check       (every page of a made one, turned back, is <map>'s)
 
-The tags, every resource page and the languages' string tables, turned round here instead of on the console each time
+The header, the tags, every resource page and the languages' string tables, turned round here instead of on the console each time
 they are read (a campaign level: seconds of its load, and on 64 MB every page of the tags read, changed and written
 again). The console's own code does it (port/data, as h3x_order.cpp's library), so the bytes are the ones it would
-make. The header stays as it is but for ORDER_MARK, by which the console knows such a map
-(port_cache_map_host_order); it still takes a map without the mark and turns that round itself.
+make. ORDER_MARK in the header's padding tells the console of it (port_cache_map_host_order); it still takes a map
+without the mark and turns that round itself. (The tags' names, section 0, stay: the game never reads that index.)
 
 The few blocks the console's code gives a copy of their own (cache_swap.cpp privatize_shared_block: 0.3 to 3 KB a map)
 go into zeros of the tag section: behind the page table, which the conversion made shorter, or, where the section was
@@ -29,7 +29,7 @@ TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
 import h3x_hash  # noqa: E402
 import h3x_resources as R  # noqa: E402
-from h3x_map import ORDER_MARK, PAGE, MapError, MapFile  # noqa: E402
+from h3x_map import ORDER_MARK, ORDER_MARK_AT, PAGE, MapError, MapFile  # noqa: E402
 
 DATA = os.path.join(TOOLS, "..", "..", "data")
 SOURCES = [os.path.join(TOOLS, "h3x_order.cpp"), os.path.join(DATA, "resource_swap.cpp"), os.path.join(DATA, "geometry_swap.cpp")]
@@ -51,6 +51,7 @@ def build_library(out):
 def load_library(path):
     lib = ctypes.CDLL(os.path.abspath(path))
     lib.h3o_tags.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+    lib.h3o_header.argtypes = [ctypes.c_void_p]
     lib.h3o_page.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32,
                              ctypes.c_int, ctypes.c_void_p]
     return lib
@@ -69,9 +70,9 @@ def check(m, path, lib, salt):
     with open(path, "rb") as f:
         made = f.read()
     header = made[:len(m.header)]
-    deltas, sections = struct.unpack_from(">4i", header, 0x46C), [struct.unpack_from(">II", header, 0x47C + i * 8) for i in range(4)]
+    deltas, sections = struct.unpack_from("<4i", header, 0x46C), [struct.unpack_from("<II", header, 0x47C + i * 8) for i in range(4)]
     resources, tags = (made[sections[i][0] + deltas[i]:][:sections[i][1]] for i in (1, 2))
-    if struct.unpack_from(">i", header, 8)[0] != len(made) or h3x_hash.xor_words(made[len(header):]) != struct.unpack_from(">I", header, 0x2C4)[0]:
+    if struct.unpack_from("<i", header, 8)[0] != len(made) or h3x_hash.xor_words(made[len(header):]) != struct.unpack_from("<I", header, 0x2C4)[0]:
         raise MapError("the header's size or checksum is not the file's")
     turned, tags = ctypes.create_string_buffer(header, len(header)), ctypes.create_string_buffer(tags, len(tags))
     if lib.h3o_tags(turned, tags, 0, (ctypes.c_uint32 * 64)()) != 0:        # (marked: nothing but the page index)
@@ -184,8 +185,15 @@ def main():
     for index, (size, _, _) in enumerate(stored):
         if size == 0:                       # (a page of no bytes: at the section's end, as write_map)
             struct.pack_into("<i", out, m.pages.at + index * PAGE + 8, len(section))
+    def finish(big):
+        turned = ctypes.create_string_buffer(bytes(big), len(big))
+        lib.h3o_header(turned)
+        little = bytearray(turned.raw)
+        little[ORDER_MARK_AT:ORDER_MARK_AT + 4] = ORDER_MARK
+        return little
+
     file_size, _ = R.write_file(m, {0: m.read_section(0), 1: bytes(section), 2: bytes(out), 3: bytes(strings)},
-                                options.output, ORDER_MARK)
+                                options.output, finish)
     print(f"{os.path.basename(options.input)}: tags, {len(stored)} pages and {languages} languages' string tables in the "
           f"console's byte order; {copies} bytes of copies at {free:#x}; file {m.size} -> {file_size} bytes; "
           f"{time.time() - started:.0f} s", flush=True)

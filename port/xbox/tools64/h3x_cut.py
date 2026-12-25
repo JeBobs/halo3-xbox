@@ -23,6 +23,7 @@ A texture that already fits is left exactly as the retail map has it (its option
 too). Volume textures and anything this cannot lay out are left whole and listed.
 """
 
+import copy
 import fnmatch
 import struct
 from collections import Counter, defaultdict
@@ -417,6 +418,10 @@ def plan(m, textures, options, fixups):
             continue
         try:
             if cut.pair:
+                if len(group) == 1 and t.record["control_size"] == 0x4C and getattr(options, "half_pairs", "keep") != "none":
+                    other = _other_half(m, t)
+                    group.append(other)
+                    allow[id(other)] = allow[id(t)]
                 group.sort(key=lambda x: x.pair_index)
                 if [x.pair_index for x in group] != [0, 1] or t.record["control_size"] != 0x4C:
                     some = [shape_of(x, options, False, classes, sizes, allow) for x in group]
@@ -556,6 +561,16 @@ def _fill(shape, source_layout, source_of, target_layout, target_of, parts, out)
     return worst
 
 
+def _other_half(m, t):
+    """The texture of a pair that no bitmap of the map names (the scorpion's icon): the pair's control data still says
+    what it is, and where the other one lies depends on it."""
+    other = copy.copy(t)
+    other.pair_index, other.data_at, other.format_at = 1 - t.pair_index, None, t.control_at + 0x28 + (1 - t.pair_index) * 12
+    (other.width, other.height, other.depth, other.levels, other.type, other.split,
+     other.d3d_format) = struct.unpack_from(">hhbbbBI", m.tags, other.format_at)
+    return other
+
+
 def _native_pair(cut, parts):
     """The two textures of a pair in the console's layout, each from the place the pair's header names (whose second
     may be a page further on: the console reads each from there, all its levels one after another)."""
@@ -660,6 +675,8 @@ def patches(m, cut, fixups):
         if shape.word != shape.texture.d3d_format:
             out.append((at + 8, struct.pack(">I", shape.word)))
         for x in (cut.textures if not cut.pair else [shape.texture]):
+            if x.data_at is None:       # (_other_half)
+                continue
             if x.data_at not in cut.authored:
                 out.append((x.data_at + 4, struct.pack(">hh", shape.width, shape.height)))
             if x.data_at not in cut.uncounted:
