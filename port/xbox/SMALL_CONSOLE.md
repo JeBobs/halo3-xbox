@@ -1105,8 +1105,6 @@ black in its own albedo.
   0.35 of its material's amount.
 - `HALO3_XBOX_OBJECT_SPECULAR=N`: per cent of it, 100; 0 draws none.
 - Not done: bump maps, so a surface mirrors by its vertices' normals; the level's own surfaces mirror nothing.
-  Sierra 117's map has no normals (they do not fit): the console works out what it has room for, under half of
-  what is on the screen, and the rest is unshaded, as before.
 
 ## Sound (2026-12-23)
 
@@ -1204,7 +1202,7 @@ What made room for The Ark, The Covenant and Halo, all in the models (`tools64/h
 has next to nothing to gain):
 
 - **`twins`**: the vertices the console cannot tell apart become one. Retail splits a vertex where its normal, tangent or
-  a dropped word differs, and most of those words are gone here. The console makes its normals from the triangles, so two
+  a dropped word differs, and most of those words are gone here. Two
   are joined only where the retail normals are within 8 degrees. No triangle changes. 1.4 MB over The Ark, 1 MB over Halo.
 - **`--geometry-reduce=SHARE`** (`tools64/h3x_reduce.py`; The Ark 0.005, The Covenant 0.008, nothing else): fewer triangles.
   An edge is taken out where the surface moves by less than that share of the model's diagonal, half of it on a character;
@@ -1294,3 +1292,61 @@ What kept System Link and SlopBox Live from working, for whoever changes `rx_net
 With widescreen off in the dashboard the game is told what it is: a 640x480 display that is neither wide nor high
 definition (`XGetVideoMode`, `port/sdk/xam/xconfig.c`). It then uses its own 4:3 menus, HUD, split screens and safe area; it
 had been told "wide" at every size, and drew the 16:9 layout in the middle of the picture.
+
+## The HUD's meters (2026-12-24)
+
+The shield bar, heat, battery, scores and ammunition follow the original's own pixel shaders, read from the retail maps'
+microcode (until now: a straight cut at a guess, the empty part at a guessed opacity).
+
+- Those that fill along their texture (`chud_meter_shield`, `_gradient`, `_single_color`) are cut into a few pieces on the
+  processor, each drawn with chud_simple's three colours (`render/xr_meter.c`; `render/check/run.sh` compares it with the
+  original's rules).
+- The ammunition (`chud_meter`) has each bullet's number, 1 to 60, in the blue of its picture; the combiners compare it with
+  the rounds left (`XR_COMBINE_CHUD_METER`). The converter had stored that picture as DXT5, whose blue goes in steps of 8, so
+  the wrong bullets lit: it is A8L8 now, the blue exact, one level (64 KB).
+- On 64 MB the HUD's meters and outlines (`ui\chud\*meter*`, `*border*`) are halved once, not twice: at a quarter the
+  ammunition had a texel a bullet and the shield bar no outline. About 0.1 MB a map.
+- Approximate: a ramp (the shield just lost) is three steps; the scores' colour is a straight line where the original bends.
+  Not done: the saved films' bar.
+- `xbox_remote.py <console> shot --full <file>` takes a picture at full size (in strips, so of a still view): the usual one is
+  half the size, too small for bullets under three pixels wide.
+
+## The menus' map pictures, and nothing converted while running (2026-12-24)
+
+After a game the menus showed no map pictures, and at times another map's from the start. They were the disc's files as they
+are: JPEG and PNG, decoded on the console into an Xbox 360 texture, which the renderer converted once more for the NV2A. Two
+faults lay there. The decoder never told the renderer that it had written a new picture where the last one was, so the old copy
+was drawn; and the renderer knew the console-order memory from the map's by one span that only ever grew, so after a game it
+took in the menu's own memory, and the pictures' bytes were swapped.
+
+- `tools/h3x_pictures.py` makes each `maps/images/*.blf` one DXT1 or DXT5 texture (`H3P1`, 8 or 16 KB, 256x128 for the usual
+  one), sized for what a menu shows of it at 640x480. 4.0 MB of files are 1.5 MB. **The program and the pictures go together**:
+  this program shows no picture of the old files (the log says which), an older one none of the new.
+- `override/tu/interfacelibxbox/gui_custom_bitmap_widget.cpp` reads one into its place, where the GPU draws it.
+- D3DX's JPEG and PNG coders are out of the program: 60 KB. What is lost with them: pictures of saved films and screenshots,
+  which the console never had (nothing draws into the surfaces they are taken from).
+- The span starts anew at each map (`xr_game_memory_streamed`).
+- The renderer logs any texture it still converts ("converted while running"). In the maps those were the pairs, two small
+  textures in one resource (the battle rifle's digits, its and the assault rifle's compass, some icons and decals):
+  `tools64/h3x_cut.py` `_native_pair` writes them in the console's layout too, in 8 KB instead of 16 KB a pair.
+- **Models' normals** are the original's own now, in every map: two bytes in the place of the position's fourth 16-bit number,
+  which is 0 in every rigid and skinned vertex of the retail maps (`tools/h3x_normals.py`: octahedral, at most 0.9 degrees
+  off; the shaded vertex programs unfold them in 7 more instructions). Before, they took 4 bytes a vertex in the 64 MB
+  multiplayer maps and Arrival, and everywhere else the console added them up from the triangles while playing, into a pool of
+  256 KB (1 MB of a 128 MB console) that The Ark and Sierra 117 overran. That code (600 lines) and its memory are gone.
+- **Marines, elites and the Arbiter** have 55 bones, two more than the shaded program holds, and were drawn unshaded even where
+  a mesh uses 42 of them. The converter now says in each mesh how many it uses (`_order_nodes`; the mesh's byte 0x31).
+- Program and maps go together here too: this program draws an older map's models unshaded.
+- **The byte order** is the console's in the files now: `tools/h3x_order.py`, the last step of a map's conversion (1 to 5 s),
+  turns the tags, every page and the languages' string tables round with the console's own code (`port/data`, as
+  `h3x_order.cpp`'s library) and writes "H3XO" at 0x2fb8 of the header. The console converts nothing of such a map
+  (`port_cache_map_host_order`); one without the mark it still turns round itself. Over eight maps every page and every
+  tag word is what a 32-bit build of the console's code makes, but for the page table, the languages' digests and the
+  blocks that get a copy of their own (0.3 to 2.7 KB a map, now in zeros of the tag section instead of the heap).
+  In the emulator, Sierra 117 on 64 MB: 9.5 s for the tags and 2.3 s for the first 256 pages before, 0.1 s to list the
+  pages after; while the tags load 6,192 pages are written to the swap file instead of 11,080, and 31 read back instead of
+  646. `h3x_order.py ... --check` turns a made map's pages back and compares them. The other tools read maps from before
+  this step and say so. **A program from before it cannot read the maps made with it.**
+- Still worked out while running: a terrain's layer weights, on 128 MB alone (`render/xr_bitmap.c`: 2 to 21 KB, once a
+  terrain; which layers get one is the renderer's decision), and the 12 KB header of a map.
+

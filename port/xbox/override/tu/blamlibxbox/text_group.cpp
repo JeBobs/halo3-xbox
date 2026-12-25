@@ -18,6 +18,7 @@
 #include "memory/static_arrays.h"
 #include "text/unicode.h"
 #include "cache/cache_files.h"
+#include "cache/cache_file_globals.h"
 #include "cache/security_functions.h"
 class c_language_pack;
 struct s_string_definition;
@@ -88,6 +89,9 @@ static __forceinline long text_group_round_up_read_size(long size)
 }
 
 // @address 0x19f058 ?security_calculate_hash@@YA_NPBDK_NPAUs_network_http_request_hash@@@Z
+
+// (port/data/resource_swap.h) a map the converter put in this processor's byte order already (tools/h3x_order.py)
+extern "C" int port_cache_map_host_order(const void *header);
 
 // @address 0x141d58 text_group_verify_digest
 extern "C" bool text_group_verify_digest(const void *data, long size, bool salted,
@@ -215,8 +219,9 @@ bool c_language_pack::load_data()
     if (digests_valid) {
 #if !defined(_XBOX) || defined(__clang__)
         // The string references are big-endian {string_id, offset} pairs on disc and the digest covers those
-        // bytes, so a little-endian host converts them after the check.
-        for (long index = 0; index < count; index++) {
+        // bytes, so a little-endian host converts them after the check. (h3x_order.py: a map with its mark has them in
+        // this order, and the digest is of that)
+        for (long index = 0; index < count && !port_cache_map_host_order(&g_cache_file_globals.header); index++) {
 #if defined(__clang__) || defined(__GNUC__)
             strings[index].string_id = (long)__builtin_bswap32((unsigned long)strings[index].string_id);
             strings[index].offset = (long)__builtin_bswap32((unsigned long)strings[index].offset);

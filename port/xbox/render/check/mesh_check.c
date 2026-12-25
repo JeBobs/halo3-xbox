@@ -450,8 +450,6 @@ void xr_state_combiners(unsigned long id, unsigned long count, const unsigned lo
 	unsigned long final1) { (void)id; (void)count; (void)stages; (void)final0; (void)final1; }
 int xr_texture_cache_is_wc(void) { return 0; }
 void xr_texture_cache_usage(unsigned long *bytes, unsigned long *count, unsigned long *evictions) { *bytes = *count = *evictions = 0; }
-int xr_texture_cache_normal_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes)
-	{ (void)memory; (void)physical; (void)bytes; return 0; }
 int xr_texture_cache_vertex_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes)
 	{ (void)memory; (void)physical; (void)bytes; return 0; }
 
@@ -704,9 +702,9 @@ static void check_specular(void)
 	static const float node[3][4] = { { 0, -1, 0, 7 }, { 1, 0, 0, 1 }, { 0, 0, 1, 4 } };   /* a quarter turn, and moved */
 	static const float eye[3] = { 3, -2, 5 }, light[3] = { -0.6f, 0, 0.8f }, color[3] = { 0.9f, 0.5f, 0.25f };
 	static const float skinning[4] = { 765.0f, -31.5f, 1.0f, 0.0f };
-	static const float normals[6][3] = { { 0, 0, 1 }, { 0.6f, 0, 0.8f }, { -0.48f, 0.6f, 0.64f }, { 0, -0.8f, 0.6f },
-		{ 0, 0.8f, 0.6f }, { -0.6f, 0, -0.8f } };
-	/* a position, a normal as 0 to 1, a skinned vertex's weights and nodes: the first node alone */
+	static const float normals[8][3] = { { 0, 0, 1 }, { 0.6f, 0, 0.8f }, { -0.48f, 0.6f, 0.64f }, { 0, -0.8f, 0.6f },
+		{ 0, 0.8f, 0.6f }, { -0.6f, 0, -0.8f }, { 0.48f, -0.6f, -0.64f }, { -0.36f, 0.48f, -0.8f } };
+	/* a position, a normal's two numbers (tools/h3x_normals.py) as 0 to 1, a skinned vertex's weights and nodes: the first node alone */
 	float *vertex = (float *)(arena + sizeof(arena) - 64), found[3], out[16][4];
 	const unsigned long at = PHYSICAL_BASE + sizeof(arena) - 64;
 	int which, k, turn, lit_ones = 0;
@@ -721,17 +719,17 @@ static void check_specular(void)
 		float (*const constant)[4] = table + XR_CONSTANT_BASE;
 		float (*const eye_light)[4] = constant + (which ? XR_MESH_CONSTANT_NODE : XR_MESH_CONSTANT_SKINNING);
 
-		for (turn = 0; turn < 6; turn++)
+		for (turn = 0; turn < 8; turn++)
 		{
 			double normal[3], way[3], length = 0, facing = 0, toward = 0, lit = 0, error = 0, wanted;
 
 			memset(table, 0, sizeof(table));
 			memset(formats, 0, sizeof(formats));
 			memset(vertex, 0, 64);
-			formats[XR_SLOT_POSITION] = formats[XR_SLOT_TEXCOORD2] = 2 | 3 << 4;
-			formats[XR_SLOT_WEIGHT] = formats[XR_SLOT_NORMAL] = 2 | 4 << 4;
+			formats[XR_SLOT_POSITION] = 2 | 3 << 4;
+			formats[XR_SLOT_TEXCOORD2] = formats[XR_SLOT_WEIGHT] = formats[XR_SLOT_NORMAL] = 2 | 4 << 4;
 			offsets[XR_SLOT_POSITION] = at;
-			offsets[XR_SLOT_TEXCOORD2] = at + 12;
+			offsets[XR_SLOT_TEXCOORD2] = at + 4;   /* (its last two) */
 			offsets[XR_SLOT_WEIGHT] = at + 24;
 			offsets[XR_SLOT_NORMAL] = at + 40;
 			vertex[6] = 1.0f;
@@ -750,11 +748,16 @@ static void check_specular(void)
 			for (k = 0; k < 3; k++)
 			{
 				vertex[k] = (float)(turn * (k + 1)) * 0.25f - 1.0f;
-				vertex[3 + k] = normals[turn][k] * 0.5f + 0.5f;
 				constant[XR_MESH_CONSTANT_POSITION_SCALE][k] = 1.0f;
 				constant[XR_MESH_CONSTANT_SHADE][1 + k] = color[k];
 				eye_light[0][k] = eye[k];
 				eye_light[1][k] = light[k];
+			}
+			for (k = 0; k < 2; k++)
+			{
+				const float *n = normals[turn], sum = (float)fabs(n[0]) + (float)fabs(n[1]) + (float)fabs(n[2]);
+
+				vertex[3 + k] = 0.5f + 0.5f * (n[2] >= 0 ? n[k] / sum : (n[k] >= 0 ? 1.0f : -1.0f) * (1.0f - (float)fabs(n[1 - k]) / sum));
 			}
 			run_program(which ? words_skinned_shaded : words_mesh_shaded, 0, out);
 			for (k = 0; k < 3; k++)
@@ -784,8 +787,8 @@ static void check_specular(void)
 			}
 		}
 	}
-	printf("specular: 12 vertices, %d of them with a highlight\n", lit_ones);
-	if (!lit_ones || lit_ones == 12)
+	printf("specular: 16 vertices, %d of them with a highlight\n", lit_ones);
+	if (!lit_ones || lit_ones == 16)
 		specular_failures++;
 }
 

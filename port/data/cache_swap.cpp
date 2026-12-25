@@ -1,6 +1,7 @@
 #include "cache_swap.h"
 
 #include "cache_swap_internal.h"
+#include "resource_swap.h"
 
 #include "data_crt.h"
 
@@ -1445,6 +1446,10 @@ extern "C" int PORT_MS_ABI port_cache_swap_tags(
     if (total_tags_size == 0) return 1;
     /* the copies the last conversion of this buffer made belong to the tags it held */
     if (from_big_endian) release_private_copies(tag_buffer);
+    if (from_big_endian && port_cache_map_host_order(hdr)) {
+        port_resource_register_page_index(hdr, tag_buffer);
+        return 1;
+    }
 
 #if defined(PORT_XBOX)
     size_t visited_bytes = ((size_t)total_tags_size + 31u) >> 5; /* (test_and_mark_visited) */

@@ -183,8 +183,11 @@ enum xr_combine
 	XR_COMBINE_ALPHA_MAP_PRODUCT_ADD,
 	/* (build 93) the HUD's chud_simple (Bungie's chud_simple.hlsl): primary * green + secondary * (1 - green) +
 	highlight * blue, the three colours the stages' own constants (xr_state_combine_chud_colors); alpha the texture's
-	times the colour's */
+	times the colour's, times (1 - fade * blue) */
 	XR_COMBINE_CHUD_SIMPLE,
+	/* the HUD's chud_meter: one colour and opacity where the texture's blue is at most a level, another where it is
+	more (xr_state_combine_chud_meter); alpha the opacity times the texture's */
+	XR_COMBINE_CHUD_METER,
 	XR_COMBINE_COUNT
 };
 

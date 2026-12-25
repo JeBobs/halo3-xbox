@@ -20,6 +20,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import h3x_pictures  # noqa: E402
 import iso_get  # noqa: E402
 
 # default.xex: the game does not run it. Two of its resource sections are data the game needs at every map load
@@ -153,6 +154,16 @@ def main():
                         sys.exit(f"{path}: the image ends early")
                     o.write(chunk)
                     left -= len(chunk)
+            if path.lower().endswith(".blf"):
+                # a menu's map picture, as the console's own texture; none without the library ($H3X_TEXELS_LIB)
+                with open(dest, "rb") as o:
+                    picture = h3x_pictures.convert(o.read())
+                if picture:
+                    with open(dest, "wb") as o:
+                        o.write(picture)
+                else:
+                    print(f"          {path}: left out (H3X_TEXELS_LIB names no library)")
+                    os.remove(dest)
             total += length
             if length >= 1 << 20:
                 print(f"{length / 2**20:8.1f} MB  {path}")

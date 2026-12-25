@@ -31,9 +31,6 @@
 # (h3_campaign.py parts 1-2 and 9, in the camp tree and so in fit64's; disc 63's small maps are converted so)
 --geometry-strip=all
 --geometry-light-words=1
-# characters and weapons keep their normals (1.6 MB a map, about what the light's second word was): they are lit by the
-# way their surfaces face (HALO3_XBOX_OBJECT_SHADING)
---geometry-packed-normals
 # no Elite (8.4 MB of Valhalla at tier a's sizes): a player who picks it is drawn as a Spartan (--drop-alias)
 --drop=objects\characters\elite\*
 --drop=objects\characters\dervish\*

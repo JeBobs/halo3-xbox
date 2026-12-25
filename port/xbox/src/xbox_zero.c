@@ -81,8 +81,10 @@ __asm__(
 	"\txorl %eax, %eax\n"
 	"\tret\n"
 	".p2align 4\n"
-	/* HRESULT E_FAIL: no voice chat engine */
+	/* HRESULT E_FAIL: no voice chat engine, and no JPEG or PNG files (the menus' map pictures are the console's own
+	textures: override/tu/interfacelibxbox/gui_custom_bitmap_widget.cpp) */
 	ZERO(XHVCreateEngine)
+	ZERO(D3DXGetImageInfoFromFileInMemory) ZERO(D3DXLoadSurfaceFromFileInMemory) ZERO(D3DXSaveSurfaceToFileInMemory)
 	"\tmovl $0x80004005, %eax\n"
 	"\tret\n"
 	".p2align 4\n"

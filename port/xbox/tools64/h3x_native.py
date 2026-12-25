@@ -347,15 +347,19 @@ def sharper_levels(d3d_format, full_width, full_height, source_levels, read, wid
 
 
 def build(d3d_format, full_width, full_height, drop, source_levels, read, dxt1=None, display=False, sharper=0.0,
-          fade=False):
+          fade=False, levels_in_blue=False):
     """The texture in the console's layout. full_width, full_height: the retail texture's; its level `drop` is the
     new level 0; source_levels: how many levels the retail texture has; read(level) -> that retail level's blocks in
-    row order, as stored. sharper: sharper_levels(). Returns (bytes, format name, level count, the new format word)."""
+    row order, as stored. sharper: sharper_levels(). levels_in_blue: the blue as it is, in A8L8. Returns
+    (bytes, format name, level count, the new format word)."""
     width, height = max(full_width >> drop, 1), max(full_height >> drop, 1)
     name, how, constants = target(d3d_format, width, height)
     code = SAME.get(d3d_format & 63, d3d_format & 63)
     endian = xenos.endian(d3d_format)
     c = channels(d3d_format)
+    if levels_in_blue:
+        name, how, constants, c = "A8L8", "decode", None, (c[2], c[2], c[2], c[3])
+        display = False
     linear = not (power_of_two(width) and power_of_two(height))
     count = level_count(width, height)
     sharp = sharper_levels(d3d_format, full_width, full_height, source_levels, read, width, height, name,

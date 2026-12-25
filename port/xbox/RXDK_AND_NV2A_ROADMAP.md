@@ -64,11 +64,9 @@ in [xbox_diag.h](include/xbox_diag.h).
 - **Write-combined GPU memory:** Allocate texture cache, dynamic buffers, and
   water/particle staging as `PAGE_WRITECOMBINE`; upload via `XGSwizzleRect` +
   `sfence`. Zero `wbinvd` calls.
-- **Native `D3DVSDT_NORMPACKED3` normals offline:** Update
-  `port/xbox/tools/h3x_geometry.py` to convert Halo 3's `10:11:11` (`DHenN3`)
-  normals/tangents offline into NV2A's native 4-byte `11:11:10` signed
-  `D3DVSDT_NORMPACKED3`. Delete runtime CPU `normals_build` in `xr_mesh.c` and
-  reclaim **1 MB of low contiguous RAM**.
+- **Normals offline (done, another way):** two bytes in the position's unused
+  fourth number (`tools/h3x_normals.py`), no memory at all; the runtime
+  `normals_build` and its pool (256 KB, 1 MB on 128 MB) are deleted.
 - **24-bit floating-point depth (`D3DFMT_F24S8`):** Matches Halo 3's reversed-Z
   projection (`near=1, far=0`) directly and fixes distant z-fighting.
 - **State-sorted submission & single-walk scene pass:** Sort draws by

@@ -89,6 +89,7 @@ struct s_xbox_page_swap_record
 };
 static s_xbox_page_swap_record g_xbox_page_swaps[4096];
 static long g_xbox_page_swap_lines;
+extern "C" unsigned long long nx_microseconds(void);
 
 // (fixcheck.py) every resource's fix-up list in tag memory: in its control data, of a known type, ascending
 extern "C" void xbox_pager_describe(unsigned long address, char *text, unsigned long size);
@@ -172,11 +173,21 @@ extern "C" void xbox_fixup_check(const char *when)
     nx_log_quiet(text);
 }
 
+// (port/data/resource_swap.h) a map the converter put in this order already (tools/h3x_order.py)
+extern "C" int port_cache_map_host_order(const void *header);
+
 static void xbox_page_swap(c_tag_resource_page_datum *page, int from_big_endian, const char *why)
 {
+    const unsigned long long started = nx_microseconds();
     s_port_resource_zone_view view;
     void *data = (void *)page->m_page->buffer.m_address;
     unsigned long size = page->m_datum_handler->get_page_size(page->m_handle);
+    if (port_cache_map_host_order(&g_cache_file_globals.header))
+    {
+        if (from_big_endian)
+            port_vk_memory_streamed(data, size);
+        return;
+    }
     long index = page->m_handle & 0xffff;
     if (port_resource_zone_view_init(&g_cache_file_globals.header, g_cache_file_globals.tag_cache_base_address, &view))
     {
@@ -231,6 +242,20 @@ static void xbox_page_swap(c_tag_resource_page_datum *page, int from_big_endian,
     }
     if (from_big_endian)
         port_vk_memory_streamed(data, size);
+    {
+        // (what the maps' Xbox 360 byte order costs while pages are read)
+        static unsigned long pages, bytes;
+        static unsigned long long taken;
+        bytes += size;
+        taken += nx_microseconds() - started;
+        if (!(++pages & 63))
+        {
+            char text[128];
+            csnzprintf(text, sizeof(text), "halo3-xbox: byte order: %lu pages (%lu KB) turned round in %lu ms so far\n", pages,
+                bytes >> 10, (unsigned long)(taken / 1000));
+            nx_log_quiet(text);
+        }
+    }
 }
 
 extern "C" void xbox_page_swap_describe(unsigned long address, char *text, unsigned long size)
@@ -4167,6 +4192,8 @@ static bool tag_resource_page_relocated_to_disc_order(c_tag_resource_page_datum 
     const s_cache_file_header *header = &g_cache_file_globals.header;
     const void *tag_buffer = g_cache_file_globals.tag_cache_base_address;
     unsigned long size = page->m_datum_handler->get_page_size(page->m_handle);
+    if (port_cache_map_host_order(header))
+        return true;    // (one order, and its hash is of that)
     if (port_resource_page_is_host_order(page->m_page->buffer.m_address, size))
     {
         xbox_page_swap(page, 0, "relocated, host order by its bytes");

@@ -203,6 +203,19 @@ def deflate_library(folder):
     return built_library(folder, "h3x_deflate", "zlib", ("adler32", "crc32", "deflate", "trees", "zutil"))
 
 
+def order_library(folder):
+    """The console's byte-order code (h3x_order.cpp with port/data): the package's, else built into folder with the C++
+    compiler. None if neither."""
+    path = prebuilt_library("h3x_order")
+    if path:
+        return path
+    import h3x_order
+    try:
+        return h3x_order.build_library(os.path.join(folder, "h3x_order" + LIBRARY_SUFFIX))
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
 def format_seconds(seconds):
     seconds = int(max(0, seconds))
     if seconds >= 3600:
@@ -234,6 +247,7 @@ class Converter:
         self.step_weight = 0.0
         self.deflate_lib = None
         self.texels_lib = None
+        self.order_lib = None
 
     # --- control ------------------------------------------------------------------------------------------
 
@@ -408,7 +422,12 @@ class Converter:
         self.texels_lib = built_library(self.work, "h3x_texels", "stb")
         if not self.texels_lib:
             self.log("note: no C compiler for the texture filter: a 64 MB console's textures are the discs' own smaller "
-                     "levels (softer)")
+                     "levels (softer), and the menus show no map pictures")
+        self.order_lib = order_library(self.work)
+        if not self.order_lib:
+            self.log("note: no C++ compiler for the byte-order step: the maps stay in the Xbox 360's byte order and the "
+                     "console turns them round while it loads them (the maps are as good; a campaign level takes some "
+                     "seconds longer)")
         if not self.deflate_lib:
             self.log("note: no C compiler for the page compressor: Python's own zlib compresses the pages (the maps "
                      "are as good, but their bytes may differ from other copies of the converter)")
@@ -433,6 +452,7 @@ class Converter:
         if kind == "map":
             stamp["environment"] = recipes.map_environment(self.job.console, name)
             stamp["animations"] = recipes.animation_options(self.job.console, name)
+            stamp["order"] = bool(self.order_lib)
         return stamp
 
     def _is_done(self, path, stamp):
@@ -474,6 +494,14 @@ class Converter:
         self._run_tool("h3x_animpack", args, os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.animations.log"))
         if not os.path.exists(packed):
             raise ConvertError(f"{recipes.NAMES.get(name, name)}: the animation packer made no map (see the log)")
+        # the last step: the console's byte order, so that it converts nothing while it loads
+        if self.order_lib:
+            ordered = os.path.join(temp, f"{name}.ordered.map")
+            self._run_tool("h3x_order", [packed, ordered, "--jobs", str(self.job.jobs), "--salt-file", salt_path],
+                           os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.order.log"))
+            if not os.path.exists(ordered):
+                raise ConvertError(f"{recipes.NAMES.get(name, name)}: the byte-order step made no map (see the log)")
+            packed = ordered
         os.replace(packed, out)
         shutil.rmtree(temp, ignore_errors=True)
         self._mark_done(out, stamp)
@@ -532,6 +560,8 @@ class Converter:
             env["H3X_DEFLATE_LIB"] = self.deflate_lib
         if self.texels_lib:
             env["H3X_TEXELS_LIB"] = self.texels_lib
+        if self.order_lib:
+            env["H3X_ORDER_LIB"] = self.order_lib
         command = worker_command(tool, args)
         kwargs = {}
         if sys.platform == "win32":
@@ -570,6 +600,14 @@ class Converter:
             o.seek(RETAIL_DIGEST_AT)
             o.write(RETAIL_DIGEST_MAGIC + retail[0x330:0x36C])
 
+    def _picture(self, blf):
+        """h3x_pictures.py's texture of a picture file, or None (no library: the menus show no pictures)."""
+        if not self.texels_lib:
+            return None
+        os.environ["H3X_TEXELS_LIB"] = self.texels_lib
+        import h3x_pictures
+        return h3x_pictures.convert(blf)
+
     def _disc_files(self, disc, program, maps):
         """(disc path, size, source) of everything on the disc."""
         xbe = program_with_title_id(program)
@@ -587,6 +625,13 @@ class Converter:
             if disc.has(info):
                 retail.append(disc.name(info))
         for path in sorted(set(retail), key=str.lower):
+            if path.lower().endswith(".blf"):
+                # a menu's map picture, as the console's own texture (the console decodes no JPEG or PNG)
+                with disc.open(path) as f:
+                    picture = self._picture(f.read())
+                if picture:
+                    files.append((path, len(picture), lambda data=picture: io.BytesIO(data)))
+                continue
             files.append((path, disc.size(path), lambda p=path: disc.open(p)))
         for m in maps:
             for path in (os.path.join(self.maps_dir, f"{m}.map"), os.path.join(self.banks_dir, f"{m}.h3s"),

@@ -1,8 +1,9 @@
 """What the converter makes: the maps, the options each is converted with (those of the discs the port was tested
 with), the console programs and the settings of each kind of disc.
 
-Options are h3x_resources.py's (port/xbox/tools, or tools64 for a 64 MB console: map_tool), run in port/xbox/tools
-(option files are read from look/ there); then h3x_animpack.py packs the map's animations (animation_options). A
+Options are h3x_resources.py's (port/xbox/tools64: map_tool), run in port/xbox/tools
+(option files are read from look/ there); then h3x_animpack.py packs the map's animations (animation_options) and
+h3x_order.py puts it in the console's byte order. A
 map's stamp in the work folder holds its options, environment and animation options, so a work folder from an
 earlier version makes again only what changed; RECIPE_VERSION is for a change none of those show (it is in the
 banks' stamps too: raising it makes every bank again)."""
@@ -47,7 +48,8 @@ NAMES = dict(MULTIPLAYER + CAMPAIGN + [("mainmenu", "Main menu")])
 SHARED_MAPS = ["shared", "campaign", "mainmenu"]
 
 # the retail files every disc carries as they are (xbox_disc.py DEFAULT_FILES): the executable the console's
-# program reads its resources from, the fonts, the menus' pictures, the map list and the campaign's file
+# program reads its resources from, the fonts, the map list and the campaign's file; the menus' map pictures (*.blf)
+# are made textures (tools/h3x_pictures.py)
 RETAIL_FILES = [
     "default.xex",
     "maps/shared.map",
@@ -79,9 +81,8 @@ _CAMPAIGN_EXTRA = {
 }
 
 # the foliage alone, without the 128 MB level's look
-# (and Sierra 117 has no room for the normals of characters and weapons: 1.6 MB)
 # (The Ark and The Covenant were 0.1 and 0.8 MB over with every triangle: tools64/h3x_reduce.py)
-_CAMPAIGN64_EXTRA = {"005_intro": ["--geometry-packed-normals"], "010_jungle": _CAMPAIGN_EXTRA["010_jungle"][1:],
+_CAMPAIGN64_EXTRA = {"010_jungle": _CAMPAIGN_EXTRA["010_jungle"][1:],
                      "070_waste": ["--geometry-reduce=0.005"], "100_citadel": ["--geometry-reduce=0.008"]}
 
 _LOOK128_OWN = {"chill", "construct", "cyberdyne", "deadlock", "guardian", "isolation", "salvation", "shrine",
@@ -193,8 +194,8 @@ def animation_options(console, name):
 def map_tool(console, name):
     """The converter that makes a map: port/xbox/tools64 (the 64 MB work's own h3x_resources.py and the modules beside
     it, which have the options of look/mb64: --cut, --keep, --repoint, --one-permutation, ..., the light in pairs and
-    --sharper); a 128 MB console's menu is made by port/xbox/tools."""
-    return "h3x_resources" if console == 128 and name == "mainmenu" else "h3x_resources64"
+    --sharper), for every map of both consoles."""
+    return "h3x_resources64"
 
 
 def sound_options(name):

@@ -194,35 +194,8 @@ int xr_texture_cache_vertex_space(unsigned char **memory, unsigned long *physica
 	return vertex_space.bytes != 0;
 }
 
-/* (main session, 2026-12-03) on a console whose title has 128 MB, 512 KB more after the cache for xr_mesh.c's
-normals pool, taken with the cache at the renderer's start. The pool was asked of the kernel at the first shaded draw
-(256 KB on disc 66, 512 KB since every object is shaded), and a kernel with little left by then is how disc 60's vertex
-copies stopped the main menu's map from opening. */
-/* (build 81) 1 MB: The Covenant's scenes need more than 512 KB of normals (xr_mesh.c). And the test of a 128 MB
-title is also the pool's: since the pool moved into memory the kernel does not manage, nx_physical_top says 64 MB on
-those consoles and they had none of this space (the normals were the kernel's 256 KB, asked at the first shaded draw). */
-#define NORMAL_SPACE_BYTES (1024UL * 1024UL)
-unsigned long nx_physical_top(void);
-static int large_memory_title(void)
-{
-	return nx_physical_top() > 0x4000000UL || xbox_pool_leaves_low_memory();
-}
-static struct
-{
-	unsigned char *memory;
-	unsigned long physical, bytes;
-} normal_space;
-
-int xr_texture_cache_normal_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes)
-{
-	*memory = normal_space.memory;
-	*physical = normal_space.physical;
-	*bytes = normal_space.bytes;
-	return normal_space.bytes != 0;
-}
-
-/* Every level's reflections (xr_cubes.c; tools/h3x_cubes.py keeps a level's within this), taken with the cache for the
-same reason: 384 KB of the 1.5 MB a 64 MB console's kernel has left in a level. */
+/* Every level's reflections (xr_cubes.c; tools/h3x_cubes.py keeps a level's within this), taken with the cache at
+the renderer's start: 384 KB of the 1.5 MB a 64 MB console's kernel has left in a level. */
 #define CUBE_SPACE_BYTES (384UL * 1024UL)
 static struct
 {
@@ -246,7 +219,7 @@ unsigned long xr_texture_cube_word(unsigned long side, unsigned long levels)
 
 int xr_texture_cache_start(unsigned long bytes)
 {
-	unsigned long extra, normals;
+	unsigned long extra = CUBE_SPACE_BYTES;
 
 	if (cache.base)
 		return 1;
@@ -256,8 +229,6 @@ int xr_texture_cache_start(unsigned long bytes)
 	this bus a device's reads see what the processor's cache still holds
 	(the same holds for the game's own memory under xr_texture_wrap). If a
 	console ever shows stale texels, this flag is the first thing to try. */
-	normals = large_memory_title() ? NORMAL_SPACE_BYTES : 0;
-	extra = normals + CUBE_SPACE_BYTES;
 	{
 		const char *wc_setting = port_xbox_getenv("HALO3_XBOX_WC_CACHE");
 		int want_wc = !wc_setting || wc_setting[0] != '0';
@@ -284,17 +255,10 @@ int xr_texture_cache_start(unsigned long bytes)
 		cache.write_combined ? "write-combined" : "cached");
 	if (extra)
 	{
-		cube_space.memory = cache.base + bytes + normals;
-		cube_space.physical = cache.physical + bytes + normals;
+		cube_space.memory = cache.base + bytes;
+		cube_space.physical = cache.physical + bytes;
 		cube_space.bytes = CUBE_SPACE_BYTES;
 		xr_log("texture cache: %lu KB more after it for the level's cube maps (xr_cubes.c)", CUBE_SPACE_BYTES / 1024);
-	}
-	if (extra && normals)
-	{
-		normal_space.memory = cache.base + bytes;
-		normal_space.physical = cache.physical + bytes;
-		normal_space.bytes = normals;
-		xr_log("texture cache: %lu KB more after it for the objects' normals (xr_mesh.c)", normals / 1024);
 	}
 	/* (h3_vbcopy.py) its last 512 KB for the vertex copies */
 	if (bytes >= 1536UL * 1024UL)

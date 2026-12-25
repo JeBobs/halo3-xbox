@@ -4,9 +4,9 @@
 # xr_mesh.vp's rigid meshes, shaded by the way their surfaces face (h3_fpshade:
 # the first person's weapon and arms by default, HALO3_XBOX_OBJECT_SHADING).
 #
-# The converted maps carry no normals: xr_mesh.c works them out from the
-# part's triangles (normals_for) and hands them over as four bytes a vertex
-# in v[TEX2] (0 to 1, turned to -1 to 1 here). The light is the game's own
+# The normal is two bytes in the place of the position's fourth number, which
+# the converter put there (tools/h3x_normals.py: octahedral): v[TEX2].zw, 0 to
+# 1, unfolded here. The light is the game's own
 # for the object: its spherical harmonics, as xr_game.c's shade_constants
 # turns them into the ratio of a surface's light to the constant term's,
 # which the part's colour (c[88]) already holds. The colour is multiplied by
@@ -43,8 +43,15 @@ MUL R2, R0, c[94];
 ADD o[TEX1], R2, c[95];
 MUL R0, R0, c[86];
 ADD o[TEX0], R0, c[87];
-# the normal, to world space by the node's rows
-MAD R4, v[TEX2], c[66].x, c[66].y;
+# the normal, unfolded (c[80].w: 0), to world space by the node's rows
+MAD R4.xy, v[TEX2].zwww, c[66].x, c[66].y;
+MAX R6.xy, R4, -R4;
+ADD R4.z, c[66].z, -R6.x;
+ADD R4.z, R4.z, -R6.y;
+MIN R6.z, R4.z, c[80].w;
+SGE R6.xy, R4, c[80].w;
+MAD R6.xy, R6, c[66].x, c[66].y;
+MAD R4.xy, R6, R6.z, R4;
 DP3 R5.x, R4, c[89];
 DP3 R5.y, R4, c[90];
 DP3 R5.z, R4, c[91];

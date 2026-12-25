@@ -67,6 +67,10 @@ import isofile  # noqa: E402
 
 HEADER_SIZE = 0x3000
 PAGE = 0x58
+# (h3x_order.py) in the header's padding: this file's tags, pages and strings are in the console's byte order
+# (port/data/resource_swap.cpp port_cache_map_host_order)
+ORDER_MARK_AT = 0x2FB8
+ORDER_MARK = b"H3XO"
 SEGMENT = 0x10
 SIZE = 0x10
 SHARED = 0x108
@@ -114,6 +118,9 @@ class MapFile:
         h = self.header
         if len(h) != HEADER_SIZE or h[:4] != b"head" or h[0x2FFC:0x3000] != b"foot":
             raise MapError(f"{path}: not a Halo 3 cache file (big-endian 'head' ... 'foot')")
+        if h[ORDER_MARK_AT:ORDER_MARK_AT + 4] == ORDER_MARK:
+            raise MapError(f"{path}: in the console's byte order (h3x_order.py's result); this reads a map from before that "
+                           "step")
         if struct.unpack_from(">i", h, 4)[0] != 11:
             raise MapError(f"{path}: cache file version {struct.unpack_from('>i', h, 4)[0]}, not 11")
         self.tags_header_va, self.tags_offset, self.tags_size = struct.unpack_from(">III", h, 0x10)

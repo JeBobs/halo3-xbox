@@ -54,6 +54,7 @@ from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import h3x_geometry  # noqa: E402
+import h3x_normals  # noqa: E402
 from h3x_map import HEADER_SIZE, MapFile  # noqa: E402
 
 GEOMETRY_TYPE = bytes.fromhex("8aeb8021f60a4164970c709123365545")
@@ -64,13 +65,9 @@ NAMES = {1: "world", 2: "rigid", 3: "skinned", 4: "lightmap coordinates", 6: "pe
 # as (name, offset in the retail vertex, offset in the stripped vertex, bytes, bytes of a unit the console swaps)
 FIELDS = {
     (1, 32, 20): [("position", 0, 0, 12, 4), ("texture coordinates", 12, 12, 8, 4)],
-    (2, 24, 12): [("position", 0, 0, 8, 2), ("texture coordinates", 8, 8, 4, 2)],
-    (3, 32, 20): [("position", 0, 0, 8, 2), ("texture coordinates", 8, 8, 4, 2), ("node numbers", 24, 12, 4, 4),
+    (2, 24, 12): [("position", 0, 0, 6, 2), ("normal", 6, 6, 2, 2), ("texture coordinates", 8, 8, 4, 2)],
+    (3, 32, 20): [("position", 0, 0, 6, 2), ("normal", 6, 6, 2, 2), ("texture coordinates", 8, 8, 4, 2), ("node numbers", 24, 12, 4, 4),
                   ("weights", 28, 16, 4, 4)],
-    # --geometry-packed-normals (the normal is converted: compared after the same conversion of the retail one)
-    (2, 24, 16): [("position", 0, 0, 8, 2), ("texture coordinates", 8, 8, 4, 2), ("normal", 12, 12, 4, 4)],
-    (3, 32, 24): [("position", 0, 0, 8, 2), ("texture coordinates", 8, 8, 4, 2), ("normal", 12, 12, 4, 4),
-                  ("node numbers", 24, 16, 4, 4), ("weights", 28, 20, 4, 4)],
 }
 EMPTIED = {9: 4, 10: 4, 11: 12}
 PORT_SOURCES = ("cache_swap.cpp", "resource_swap.cpp", "geometry_swap.cpp")
@@ -227,22 +224,6 @@ extern "C" void port_low4g_release(void *memory) { VirtualFree(memory, 0, MEM_RE
     return lib
 
 
-def with_converted_normals(data, stride):
-    """The retail vertices with the big-endian DHenN3 at +12 as a NORMPACKED3, worked out here in floats."""
-    out = bytearray(data)
-    for at in range(12, len(data), stride):
-        word = int.from_bytes(data[at:at + 4], "big")
-        packed = 0
-        for shift, bits, to_shift, to_bits in ((0, 10, 0, 11), (10, 11, 11, 11), (21, 11, 22, 10)):
-            value = (word >> shift) & ((1 << bits) - 1)
-            value -= (value >> (bits - 1)) << bits
-            top = (1 << (to_bits - 1)) - 1
-            scaled = max(-top - 1, min(top, round(value / ((1 << (bits - 1)) - 1) * top)))
-            packed |= (scaled & ((1 << to_bits) - 1)) << to_shift
-        out[at:at + 4] = packed.to_bytes(4, "big")
-    return bytes(out)
-
-
 def drawn(tags, part_at, indices):
     """The triangles (sets of three vertices) a part of a strip draws."""
     start, count = struct.unpack_from(">HH", tags, part_at + 4)
@@ -334,6 +315,12 @@ def node_orders(tags, m, structures, new, part, allowed, counts):
                 continue
             allowed.add(o + 0x31)
             v, i = new[m.s16(o + 0x18)], new[vertex_count + m.s16(o + 0x28)]
+            if tags[o + 0x31] > 1:      # how many of the model's nodes the mesh uses
+                at = v["offset"] + v["stride"] - 8
+                most = max(max(part[at + n:v["offset"] + v["size"]:v["stride"]]) for n in range(4))
+                counts["meshes that say how many nodes they use" if most < tags[o + 0x31] <= 53 else
+                       "A MESH USES MORE NODES THAN IT SAYS"] += 1
+                continue
             end = v["offset"] + v["size"]
             orders[m.s16(o + 0x18)] = part[end:end + 128] + bytes(128)
             indices = struct.unpack_from(f">{i['size'] // 2}H", part, i["offset"])
@@ -372,8 +359,8 @@ class Checks:
 
 def run(m, pages, options, lib, checks):
     check = checks.check
-    classes, light_words, packed_normals = h3x_geometry.settings(options)
-    label = (",".join(sorted(classes)) or "none") + (" --geometry-packed-normals" if packed_normals else "")
+    classes, light_words = h3x_geometry.settings(options)
+    label = (",".join(sorted(classes)) or "none")
     print(f"\n== {os.path.basename(m.path)}, --geometry-strip {label}"
           + (f" --geometry-light-words {','.join(map(str, light_words))}" if "light" in classes else ""), flush=True)
     started = time.time()
@@ -469,6 +456,9 @@ def run(m, pages, options, lib, checks):
                 host[(index, number)] = swap_units(after, 2)
             else:
                 d = a["declaration"]
+                if strip.method == "strip" and strip.geometry.group not in h3x_geometry.LEVEL_GROUPS and \
+                        h3x_normals.VERTEX_BYTES.get(d) == a["stride"]:
+                    before = h3x_normals.into_positions(before, a["stride"])
                 shape = (d, a["stride"], b["stride"])
                 key = (f"{d:2d} {NAMES.get(d, '?')}", a["stride"], "" if (a["stride"], a["size"]) == (b["stride"], b["size"]) else
                        b["stride"] if b["size"] else 0)
@@ -487,7 +477,8 @@ def run(m, pages, options, lib, checks):
                         if any(before[v * step + x:v * step + x + size] != after[n * b["stride"] + y:n * b["stride"] + y + size]
                                for x, y, size in kept):
                             counts["A TWIN IS ANOTHER VERTEX"] += 1
-                        stays[n] = v
+                        if moved[number].get(stays.get(n)) != n:    # (the twin the plan keeps, if the triangles name it)
+                            stays[n] = v
                     counts["vertices that became one with a twin"] += a["count"] - b["count"]
                     before = b"".join(before[stays[n] * step:stays[n] * step + step] for n in range(b["count"]))
                     a = dict(a, count=b["count"], size=len(before))
@@ -508,8 +499,6 @@ def run(m, pages, options, lib, checks):
                     if fields is None or sum(f[3] for f in fields) != b["stride"]:
                         counts[f"A STRIDE THIS FILE DOES NOT KNOW {shape}"] += 1
                     else:
-                        if any(name == "normal" for name, *_ in fields):
-                            before = with_converted_normals(before, a["stride"])
                         same = True
                         for name, at_old, at_new, length, unit in fields:
                             ok = columns_equal(before, at_old, a["stride"], after, at_new, b["stride"], length)
@@ -657,7 +646,6 @@ def main():
     parser.add_argument("maps", nargs="+")
     parser.add_argument("--geometry-strip", default=None)
     parser.add_argument("--geometry-light-words", default=None)
-    parser.add_argument("--geometry-packed-normals", action="store_true")
     parser.add_argument("--geometry-reduce", type=float)
     parser.add_argument("--maps-dir", help="where the shared maps are (default: beside each map)")
     parser.add_argument("--no-port-code", action="store_true", help="do not compile and run port/data's loader code")
@@ -681,7 +669,6 @@ def main():
             pages = Pages(m, args.maps_dir or os.path.dirname(os.path.abspath(path)))
             for classes in sets:
                 options = argparse.Namespace(geometry_strip=classes, geometry_light_words=args.geometry_light_words,
-                                             geometry_packed_normals=args.geometry_packed_normals,
                                              geometry_reduce=args.geometry_reduce, jobs=8)
                 run(m, pages, options, lib, checks)
             m.close()

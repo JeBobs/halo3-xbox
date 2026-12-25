@@ -131,14 +131,11 @@ message(STATUS "halo3: Xbox runtime: ${halo3_runtime_count} files")
 # into, with resources backed by real allocations; its calls into the PC's Vulkan frontend (port_vk_*) are the
 # console's no-ops (port/xbox/src/vk_null.c) and our renderer draws from the seams (port/xbox/RENDERER.md). The
 # XAudio engine stays too (a software mixer; its host output is port/sdk/audio/audio_xbox.c).
-# D3DX's image file calls stay as well (d3dx_image.cpp and its JPEG and PNG coders): the lobbies decode each map's
-# preview picture (maps/images/*.blf) with D3DXLoadSurfaceFromFileInMemory, and without it Custom Games stopped at
-# "not implemented" as soon as a map with a picture was on the disc.
-# Left out: the PC renderer, Bink, voice chat, the Guide and
-# keyboard screens.
+# Left out: the PC renderer, Bink, voice chat, the Guide and keyboard screens, and D3DX's JPEG and PNG coders (60 KB:
+# the menus' map pictures are converted before, tools/h3x_pictures.py; src/xbox_zero.c refuses the calls).
 file(GLOB halo3_sdk_sources CONFIGURE_DEPENDS "${HALO3_PORT}/sdk/*/*.cpp")
 list(FILTER halo3_sdk_sources EXCLUDE REGEX
-     "/sdk/(d3d/(vulkan|gpu|xenos|d3d12)[^/]*|bink/[^/]*|xhv/[^/]*|online/(guide_ui|keyboard_ui))\\.cpp$")
+     "/sdk/(d3d/(vulkan|gpu|xenos|d3d12|d3dx_(decode|encode|image))[^/]*|bink/[^/]*|xhv/[^/]*|online/(guide_ui|keyboard_ui))\\.cpp$")
 add_library(halo3_sdk OBJECT ${halo3_sdk_sources})
 target_compile_definitions(halo3_sdk PRIVATE ${halo3_defines} PORT_XBOX=1 HALO3_VMX_INLINE=1 ${halo3_xbox_renames} _In_=)
 target_compile_options(halo3_sdk PRIVATE ${halo3_flags} -include "${HALO3_PORT}/sdk/runtime/port_abi.h")

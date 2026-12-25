@@ -92,6 +92,8 @@ from array import array
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+import h3x_normals  # noqa: E402  (port/xbox/tools)
 import h3x_reduce  # noqa: E402
 from h3x_map import MapError, MapFile  # noqa: E402
 
@@ -115,12 +117,8 @@ DECLARATION_NAMES = {1: "world", 2: "rigid", 3: "skinned", 4: "lightmap coordina
                      26: "water (a)", 27: "water (b)"}
 # declaration: (retail stride, the 32-bit words of a vertex that stay, the vertex type of the meshes that use it)
 VECTORLESS = {1: (32, (0, 1, 2, 3, 4), 0), 2: (24, (0, 1, 2), 1), 3: (32, (0, 1, 2, 6, 7), 2)}
-# With --geometry-packed-normals: keep word 3 (normal at +12) converted from Xbox 360 DHenN3 (10:11:11 signed)
-# to NV2A D3DVSDT_NORMPACKED3 (11:11:10 signed), stripping tangent/binormal words 4 and 5. Models only (the classes
-# rigid and skinned): the renderer lights a level from its lightmap and never reads its normals, and the game's
-# geometry sampler would take a converted one for a DHenN3.
-VECTOR_NORMAL_WORDS = {2: (24, (0, 1, 2, 3), 1), 3: (32, (0, 1, 2, 3, 6, 7), 2)}
-NORMAL_WORD = 3
+# The models' (rigid, skinned) normals go into the positions they keep (h3x_normals.py, build). Not the level's: its light
+# is its lightmap's.
 PRT_STRIDES = {9: 4, 10: 4, 11: 12}
 LIGHT_DECLARATION, LIGHT_STRIDE = 6, 20
 DECORATOR_DECLARATION, DECORATOR_STRIDE = 20, 16
@@ -161,35 +159,12 @@ def parse_words(text):
     return words
 
 
-def dhenn3_to_normpacked3(word):
-    """Convert Xbox 360 DHenN3 (10:11:11 signed, X in [0..9], Y in [10..20], Z in [21..31])
-    to NV2A D3DVSDT_NORMPACKED3 (11:11:10 signed, X in [0..10], Y in [11..21], Z in [22..31])."""
-    sx = word & 0x3FF
-    if sx & 0x200:
-        sx -= 0x400
-    sy = (word >> 10) & 0x7FF
-    if sy & 0x400:
-        sy -= 0x800
-    sz = (word >> 21) & 0x7FF
-    if sz & 0x400:
-        sz -= 0x800
-    x = sx / 511.0
-    y = sy / 1023.0
-    z = sz / 1023.0
-    nx = max(-1024, min(1023, int(round(x * 1023.0))))
-    ny = max(-1024, min(1023, int(round(y * 1023.0))))
-    nz = max(-512, min(511, int(round(z * 511.0))))
-    return (nx & 0x7FF) | ((ny & 0x7FF) << 11) | ((nz & 0x3FF) << 22)
-
-
 def settings(options):
-    """(classes to strip, the per-vertex lighting words kept, keep packed normals) from any options object."""
+    """(classes to strip, the per-vertex lighting words kept) from any options object."""
     text = getattr(options, "geometry_strip", None)
     words = getattr(options, "geometry_light_words", None)
-    packed_normals = bool(getattr(options, "geometry_packed_normals", False))
     return (parse_classes(DEFAULT_CLASSES if text is None else text),
-            parse_words(DEFAULT_LIGHT_WORDS if words is None else words),
-            packed_normals)
+            parse_words(DEFAULT_LIGHT_WORDS if words is None else words))
 
 
 def add_arguments(parser):
@@ -201,9 +176,6 @@ def add_arguments(parser):
     parser.add_argument("--geometry-light-words", default=",".join(str(w) for w in DEFAULT_LIGHT_WORDS), metavar="N[,N]",
                         help="with the class light: which of the five words of a per-vertex lighting vertex stay "
                              "(default 1, the constant term; 0,1 keeps the first two in their places)")
-    parser.add_argument("--geometry-packed-normals", action="store_true",
-                        help="keep the models' vertex normals converted offline from Xbox 360 DHenN3 (10:11:11) to native NV2A "
-                             "D3DVSDT_NORMPACKED3 (11:11:10) so xr_mesh.c skips runtime CPU normal generation")
     parser.add_argument("--geometry-reduce", type=float, metavar="SHARE",
                         help="fewer triangles for the models: the surface moves at most this share of the model's "
                              "diagonal, half of that on a character (0.005: 8 mm on a person, 6 cm on a Hornet; "
@@ -407,13 +379,13 @@ class Shape:
     its partner's words); terms: the retail word 1 of each of its vertices then (build). twins: a vertex buffer
     keeps only these of its vertices; indices: an index buffer's new bytes (_merge_twins, _reduce).
     order: the nodes' order that follows a vertex buffer; tag_patches: what says so in the tags (_order_nodes)."""
-    __slots__ = ("buffer", "action", "klass", "words", "count", "stride", "size", "offset", "why", "convert_normal_word",
+    __slots__ = ("buffer", "action", "klass", "words", "count", "stride", "size", "offset", "why",
                  "partner", "terms", "twins", "indices", "order", "tag_patches")
 
     def __init__(self, buffer):
         self.buffer, self.action, self.klass, self.words, self.why = buffer, "whole", None, None, ""
         self.count, self.stride, self.size, self.offset = buffer.count, buffer.stride, buffer.size, buffer.offset
-        self.convert_normal_word = self.partner = self.terms = self.twins = self.indices = None
+        self.partner = self.terms = self.twins = self.indices = None
         self.order, self.tag_patches = b"", []
 
     @property
@@ -457,18 +429,15 @@ def _empty_unnamed(strips, empty):
                     shape.count = 0
 
 
-def _decide(geometry, shape, classes, light_words, packed_normals=False):
+def _decide(geometry, shape, classes, light_words):
     b = shape.buffer
     if b.kind != "vertex":
         return
     if b.declaration in VECTORLESS:
         shape.klass = "world" if b.declaration == 1 else "skinned" if b.declaration == 3 else \
             "instances" if geometry.group in LEVEL_GROUPS else "rigid"
-        packed_normals = packed_normals and shape.klass in ("rigid", "skinned")
-        stride, words, vertex_type = (VECTOR_NORMAL_WORDS if packed_normals else VECTORLESS)[b.declaration]
+        stride, words, vertex_type = VECTORLESS[b.declaration]
         wanted = (0, vertex_type)
-        if packed_normals:
-            shape.convert_normal_word = NORMAL_WORD
     elif b.declaration in PRT_STRIDES:
         stride, words, shape.klass, wanted = PRT_STRIDES[b.declaration], (), "prt", None
     elif b.declaration == LIGHT_DECLARATION:
@@ -500,9 +469,8 @@ def _decide(geometry, shape, classes, light_words, packed_normals=False):
 
 
 def _normal(word):
-    """The direction of a retail DHenN3 (a big-endian word: dhenn3_to_normpacked3 has its layout), of length 1."""
-    x, y, z = word & 0x3FF, word >> 10 & 0x7FF, word >> 21
-    x, y, z = (x - (x >> 9 << 10)) / 511, (y - (y >> 10 << 11)) / 1023, (z - (z >> 10 << 11)) / 1023
+    """The direction of a retail DHenN3 (a big-endian word), of length 1."""
+    x, y, z = h3x_normals.dhenn3(word)
     length = math.sqrt(x * x + y * y + z * z) or 1.0
     return x / length, y / length, z / length
 
@@ -512,7 +480,7 @@ def _twins(data, stride, words):
     keep, numbers, seen = [], array("H"), {}
     for v in range(len(data) // stride):
         vertex = data[v * stride:(v + 1) * stride]
-        x, y, z = _normal(int.from_bytes(vertex[4 * NORMAL_WORD:4 * NORMAL_WORD + 4], "big"))
+        x, y, z = _normal(int.from_bytes(vertex[12:16], "big"))
         alike = seen.setdefault(b"".join([vertex[4 * w:4 * w + 4] for w in words]), [])
         for number, (a, b, c) in alike:
             if a * x + b * y + c * z >= TWIN_NORMAL:
@@ -564,7 +532,8 @@ def _merge_twins(m, strip, read):
 
 def _order_nodes(m, strip, read):
     """node-runs: for each skinned vertex buffer that one mesh alone draws. The part of the most nodes first, those it
-    shares with others at its end, the others' after them."""
+    shares with others at its end, the others' after them (the mesh's byte 0x31: 1). A mesh whose nodes fit says how many
+    of its model's it uses there: a marine has 55, most of its meshes the first 42."""
     g = strip.geometry
     if strip.reason or not g.has_data or g.group in LEVEL_GROUPS:
         return
@@ -585,6 +554,8 @@ def _order_nodes(m, strip, read):
         mesh, v = users[b][0], shape.buffer
         numbers = [data[v.offset + 24 + k:v.offset + v.size:v.stride] for k in range(4)]
         count = max(map(max, numbers)) + 1
+        if count <= NODES:
+            shape.tag_patches = [(mesh + 0x31, bytes([max(count, 2)]))]
         if not NODES < count <= NODE_ORDER_BYTES:
             continue
         i = index[m.s16(mesh + 0x28)].buffer
@@ -736,7 +707,7 @@ def _shared_tables(m, geometries):
 def plan(m, geometries, options=None, read=None):
     """A Strip for every geometry resource, in the order of `geometries`. read(geometry): the retail bytes of its
     primary part, or None for one that is dropped (for the class twins alone, which has to look at the vertices)."""
-    classes, light_words, packed_normals = settings(options)
+    classes, light_words = settings(options)
     strips = [Strip(g) for g in geometries]
     globs = list(getattr(options, "one_permutation", None) or [])
     del PERMUTATION_PATCHES[:], PERMUTATION_LINES[:]
@@ -756,7 +727,7 @@ def plan(m, geometries, options=None, read=None):
             strip.reason = blocked[g.resource]
         if not strip.reason:
             for shape in strip.shapes:
-                _decide(g, shape, classes, light_words, packed_normals)
+                _decide(g, shape, classes, light_words)
         # resources that share a fix-up list are laid out together (one that has none is alone)
         groups[g.fixups_at if g.fixups_at is not None else ("alone", g.resource)].append(strip)
     _empty_unnamed(strips, empty)
@@ -849,6 +820,9 @@ def build(strip, primary):
         if b.offset + b.size > len(primary):
             raise MapError(f"resource {strip.resource} ({strip.geometry.name}): {b.describe()} runs past its part")
         data = bytes(primary[b.offset:b.offset + b.size])
+        if b.kind == "vertex" and h3x_normals.VERTEX_BYTES.get(b.declaration) == b.stride and \
+                strip.geometry.group not in LEVEL_GROUPS:
+            data = h3x_normals.into_positions(data, b.stride)
         if shape.twins is not None:
             data = b"".join([data[v * b.stride:(v + 1) * b.stride] for v in shape.twins])
         if shape.indices is not None:
@@ -864,14 +838,6 @@ def build(strip, primary):
             out[shape.offset + shape.size:shape.offset + shape.extent] = shape.order
         if shape.action == "strip":
             data = _take_words(data, b.stride // 4, shape.words)
-            if shape.convert_normal_word is not None:
-                words_out = len(shape.words)
-                nw = shape.convert_normal_word
-                buf = array("I", data)
-                for idx in range(nw, len(buf), words_out):
-                    w_be = struct.unpack(">I", struct.pack("<I", buf[idx]))[0]
-                    buf[idx] = struct.unpack("<I", struct.pack(">I", dhenn3_to_normpacked3(w_be)))[0]
-                data = buf.tobytes()
         if len(data) != shape.size:
             raise MapError(f"resource {strip.resource}: {b.describe()} came out {len(data)} bytes, not {shape.size}")
         out[shape.offset:shape.offset + shape.size] = data

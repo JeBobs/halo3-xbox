@@ -577,7 +577,7 @@ static const struct
 	{ 0, 0, 0, 0 },
 	/* black: zero times zero; the alpha the texture's times the colour's */
 	{ 0x00000000UL, 0x18140000UL, 0x000000C0UL, 0x000000C0UL },
-	/* (the meters' stages are their own: below) */
+	/* (the meters' stages are their own: below; the HUD's too) */
 	{ 0, 0, 0, 0 },
 	{ 0, 0, 0, 0 },
 };
@@ -720,43 +720,49 @@ void xr_state_combine_specular(int combine, int detail, int masked, const unsign
 		change_color_factors(count, colors, factors, (int)first);
 	push_factors(factors);
 }
-/* (build 93) XR_COMBINE_CHUD_SIMPLE's stage constants: stage 0 the dot products' (0, 1, 0) and (0, 0, 1), stage 1
-the primary and secondary colours, stage 2 the highlight */
-void xr_state_combine_chud_colors(const float colors[3][3])
+/* 0xAARRGGBB */
+static unsigned long chud_constant(const float *color, float alpha)
 {
-	unsigned long factors[2][8], packed[3], *p;
-	int stage, index, channel;
+	unsigned long packed = 0;
+	int channel;
 
-	for (index = 0; index < 3; index++)
+	for (channel = 0; channel < 4; channel++)
 	{
-		packed[index] = 0xFFUL << 24;
-		for (channel = 0; channel < 3; channel++)
-		{
-			float value = colors[index][channel];
+		float value = channel ? color[channel - 1] : alpha;
 
-			value = !(value > 0.0f) ? 0.0f : value > 1.0f ? 1.0f : value;
-			packed[index] |= (unsigned long)(value * 255.0f + 0.5f) << (16 - 8 * channel);
-		}
+		value = !(value > 0.0f) ? 0.0f : value > 1.0f ? 1.0f : value;
+		packed = packed << 8 | (unsigned long)(value * 255.0f + 0.5f);
 	}
+	return packed;
+}
+
+/* (build 93) XR_COMBINE_CHUD_SIMPLE's stage constants: stage 0 the dot products' (0, 1, 0) and (0, 0, 1), stage 1
+the primary (its alpha the fade) and secondary colours, stage 2 the highlight */
+void xr_state_combine_chud_colors(const float colors[3][3], float fade)
+{
+	unsigned long factors[2][8];
+
 	memset(factors, 0, sizeof(factors));
 	factors[0][0] = 0xFF00FF00UL;
 	factors[1][0] = 0xFF0000FFUL;
-	factors[0][1] = packed[0];
-	factors[1][1] = packed[1];
-	factors[0][2] = packed[2];
-	if (state.factors_known && !memcmp(factors, state.factors, sizeof(factors)))
-		return;
-	memcpy(state.factors, factors, sizeof(factors));
-	state.factors_known = 1;
-	p = xr_push_begin(18);
-	for (index = 0; index < 2; index++)
-	{
-		p[0] = XR_METHOD(8, index ? NV097_SET_COMBINER_FACTOR1 : NV097_SET_COMBINER_FACTOR0);
-		for (stage = 0; stage < 8; stage++)
-			p[1 + stage] = factors[index][stage];
-		p += 9;
-	}
-	xr_push_end(p);
+	factors[0][1] = chud_constant(colors[0], fade);
+	factors[1][1] = chud_constant(colors[1], 1.0f);
+	factors[0][2] = chud_constant(colors[2], 1.0f);
+	push_factors(factors);
+}
+
+/* XR_COMBINE_CHUD_METER's stage constants, by their alphas: stage 0 the level, stage 1 a half (128 of 255: the
+multiplexer's top bit), stage 2 the two colours */
+void xr_state_combine_chud_meter(long level, const float filled[4], const float empty[4])
+{
+	unsigned long factors[2][8];
+
+	memset(factors, 0, sizeof(factors));
+	factors[0][0] = (unsigned long)(level < 0 ? 0 : level > 255 ? 255 : level) << 24;
+	factors[0][1] = 0x80000000UL;
+	factors[0][2] = chud_constant(filled, filled[3]);
+	factors[1][2] = chud_constant(empty, empty[3]);
+	push_factors(factors);
 }
 /* XR_COMBINE_LIGHTMAP's second stage: 2 * R0 * colour; the alpha is R0's (times one) */
 static const unsigned long lightmap_second[4] = { 0x0C040000UL, 0x1C300000UL, 0x000100C0UL, 0x000000C0UL };
@@ -797,10 +803,11 @@ void xr_state_combine(int combine, int textured)
 		return;
 	}
 	/* (build 93) the HUD's chud_simple, as Bungie's chud_simple.hlsl: primary * g + secondary * (1 - g) + highlight *
-	b (the flash folded into primary and secondary by the caller), the alpha T0.a * V0.a. Stage 0: R0 = T0.(0, 1, 0),
-	R1 = T0.(0, 0, 1) (the dot products, 0x2000 and 0x1000, put green and blue in all three), R0.a = T0.a * V0.a;
-	stage 1: R0 = R0 * primary + (1 - R0) * secondary; stage 2: R0 = R1 * highlight + R0 * one. The colours are the
-	stages' own constants (0x1000, 0x10000), sent by xr_state_combine_chud_colors */
+	b (the flash folded into primary and secondary by the caller), the alpha T0.a * V0.a * (1 - fade * b). Stage 0:
+	R0 = T0.(0, 1, 0), R1 = T0.(0, 0, 1) (the dot products, 0x2000 and 0x1000, put green and blue in all three),
+	R0.a = T0.a * V0.a; stage 1: R0 = R0 * primary + (1 - R0) * secondary, R1.a = the primary's alpha (the fade) *
+	T0.b (an alpha input without 0x10 is the blue); stage 2: R0 = R1 * highlight + R0 * one, R0.a *= 1 - R1.a. The
+	colours are the stages' own constants (0x1000, 0x10000), sent by xr_state_combine_chud_colors */
 	if (combine == XR_COMBINE_CHUD_SIMPLE)
 	{
 		p = xr_push_begin(29);
@@ -810,13 +817,40 @@ void xr_state_combine(int combine, int textured)
 		p = xr_push1(p, NV097_SET_COMBINER_COLOR_OCW, 0x000030CDUL);
 		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW, 0x000000C0UL);
 		p = xr_push1(p, NV097_SET_COMBINER_COLOR_ICW + 4, 0x0C012C02UL);
-		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW + 4, 0);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW + 4, 0x11080000UL);
 		p = xr_push1(p, NV097_SET_COMBINER_COLOR_OCW + 4, 0x00000C00UL);
-		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW + 4, 0);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW + 4, 0x000000D0UL);
 		p = xr_push1(p, NV097_SET_COMBINER_COLOR_ICW + 8, 0x0D010C20UL);
-		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW + 8, 0);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW + 8, 0x1C3D0000UL);
 		p = xr_push1(p, NV097_SET_COMBINER_COLOR_OCW + 8, 0x00000C00UL);
-		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW + 8, 0);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW + 8, 0x000000C0UL);
+		p = push_final(p, 0x00001C80UL);
+		xr_push_end(p);
+		return;
+	}
+	/* the HUD's chud_meter: a texel's blue is the level at which it lights (a bullet of the ammunition's picture: 1 to
+	60). Stage 0: R0.a = the level - T0.b (0xE8: the blue, signed, negated); stage 1: R0.a += 128 / 255, so that its
+	top bit says "at most the level" exactly (the inputs' own half bias and the outputs' leave equality to rounding);
+	stage 2, by the multiplexer (0x100, 0x4000: CD where the bit is set): the filled colour or the empty one, alpha
+	that colour's * T0.a. The constants: xr_state_combine_chud_meter.
+	ponytail: the original also mixes the filled colour toward the widget's first by the texture's green; no retail
+	widget shows it (the two colours are the same, or the green is under 6 of 255) */
+	if (combine == XR_COMBINE_CHUD_METER)
+	{
+		p = xr_push_begin(29);
+		p = xr_push1(p, NV097_SET_COMBINER_CONTROL, 3UL | 0x100UL | 0x1000UL | 0x10000UL);
+		p = xr_push1(p, NV097_SET_COMBINER_COLOR_ICW, 0);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW, 0x1130E830UL);
+		p = xr_push1(p, NV097_SET_COMBINER_COLOR_OCW, 0);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW, 0x00000C00UL);
+		p = xr_push1(p, NV097_SET_COMBINER_COLOR_ICW + 4, 0);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW + 4, 0xDC301130UL);
+		p = xr_push1(p, NV097_SET_COMBINER_COLOR_OCW + 4, 0);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW + 4, 0x00000C00UL);
+		p = xr_push1(p, NV097_SET_COMBINER_COLOR_ICW + 8, 0x02200120UL);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_ICW + 8, 0x12181118UL);
+		p = xr_push1(p, NV097_SET_COMBINER_COLOR_OCW + 8, 0x00004C00UL);
+		p = xr_push1(p, NV097_SET_COMBINER_ALPHA_OCW + 8, 0x00004C00UL);
 		p = push_final(p, 0x00001C80UL);
 		xr_push_end(p);
 		return;

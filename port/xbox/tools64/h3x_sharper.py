@@ -28,6 +28,7 @@ def library():
             lib.h3t_shrink.argtypes = [p, i, i, i, i, ctypes.c_float, i, i, ctypes.c_float, i, p]
             lib.h3t_encode.argtypes = [p, i, i, i, p]
             lib.h3t_encode.restype = None
+            lib.h3t_picture.argtypes = [p, i, p, i, ctypes.POINTER(i), ctypes.POINTER(i)]
         _library.append(lib)
     return _library[0]
 

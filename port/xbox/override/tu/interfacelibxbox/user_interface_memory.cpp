@@ -114,16 +114,14 @@ void user_interface_memory_dispose()
         g_user_interface_memory_pool = 0;
     }
 }
-// The original Xbox with 64 MB (xbox_memory_small): the 10 MB the shell asks for at each main-menu map
-// (user_interface_initialize_for_new_map: g_gui_custom_bitmap_storage_data.buffer) is the Xbox 360 D3DX's scratch
-// for decoding a picture file (gui_custom_bitmap_storage_decode_image lends it to the shell allocator hook while
-// D3DXLoadSurfaceFromFileInMemory runs). The port's decoder (port/sdk/d3d/d3dx_image.cpp) takes its memory from the
-// heap and never reads it, and the pool (1 MB there) cannot hold it: it is not asked for, and the storage keeps
-// buffer 0, as after a refusal. Larger consoles are unchanged: their 4 MB pool refuses it.
+// The 10 MB the shell asks for at each main-menu map (user_interface_initialize_for_new_map:
+// g_gui_custom_bitmap_storage_data.buffer) is the Xbox 360 D3DX's scratch for decoding a picture file. The console
+// decodes none (gui_custom_bitmap_widget.cpp beside this): it is not asked for, and the storage keeps buffer 0, as after
+// a refusal.
 static const unsigned int k_xbox_custom_bitmap_scratch_size = 0xa00000;
 void *user_interface_malloc_tracked(unsigned int size, const char *file, long line)
 {
-    if (size == k_xbox_custom_bitmap_scratch_size && xbox_memory_small())
+    if (size == k_xbox_custom_bitmap_scratch_size)
         return 0;
     c_user_interface_memory_scope lock;
     void *pointer;

@@ -91,7 +91,7 @@ For each map the converter runs the repository's own tools with the options the 
   masks only where they fit (Guardian, Epitaph). Since 1.6.0 they have dual wielding again (its animations page
   from the hard disk like the rest) and the crosshairs at the 128 MB game's sizes; Last Resort's decorators, which
   the 64 MB disc never draws, keep their tags but no data. Since 2026-12-24 `tools64/` makes the 128 MB console's
-  levels too: textures at 256 where they were 512, by the sharper filter, and the memory that frees keeps the map's
+  maps too: textures at 256 where they were 512, by the sharper filter, and the memory that frees keeps the map's
   sounds and tags from the hard disk ([SMALL_CONSOLE.md](../SMALL_CONSOLE.md); `tools/h3x_memory128.py`).
 - Each multiplayer map then raises some textures into the memory its smaller animations leave: the guns players
   start with, the arms and the Spartan first, then the level's own (`look/raises`, chosen for each map and console
@@ -100,8 +100,15 @@ For each map the converter runs the repository's own tools with the options the 
   and 10 mm of the original at every frame, first-person animations within a quarter of that (0.5 degree, 2.5 mm)
   (codec 10), the campaign and the main menu without loss (codec 9). Its arithmetic is plain Python, float32 step by
   step, so every computer writes the same bytes.
+- [h3x_order.py](../tools/h3x_order.py), the last step of a map, puts its tags, pages and string tables in the console's
+  byte order (the Xbox 360's is the other way round), so the console converts nothing while it loads. It runs the
+  console's own code for it (`port/data`), which needs a C++ compiler or the package's library; without either the maps
+  stay as they were and the console turns them round itself, some seconds of a campaign level's load. The programs of
+  before 2026-12-24 cannot read maps made with this step.
 - [h3x_sound.py](../tools/h3x_sound.py) transcodes the map's sounds into a bank the console streams.
 - [h3x_cubes.py](../tools/h3x_cubes.py) makes the level's cube maps small, for what objects mirror (`.h3c`).
+- [h3x_pictures.py](../tools/h3x_pictures.py) makes the menus' map pictures (`maps/images/*.blf`, JPEG and PNG files on
+  the disc) textures the console draws as they are.
 - The checksum salt the converted maps need is read from your disc's `default.xex`
   ([xex_salt.py](xex_salt.py)).
 
@@ -116,16 +123,17 @@ the build 91, 93 and 94 discs (128 MB: build 91's multiplayer maps, build 88's c
 91's multiplayer maps, build 88's main menu), except the 128 MB main menu, where a newer tool keeps one first-person
 plasma rifle texture a little larger (20 KB). Since then the 64 MB maps' textures are made smaller by a sharper filter
 (`--sharper`, [tools64/README.md](../tools64/README.md)), so those maps differ from the discs', and since 2026-12-24
-the 128 MB ones (but the main menu) do too.
+the 128 MB ones do too.
 
 ## Building the packages
 
 The converter runs from this folder as it is: `python3 converter_main.py`. The packages add the console
 programs (`port/xbox/programs/<128mb|128mb-933mhz|128mb-1.1ghz|128mb-1.4ghz|64mb>/default.xbe`: since 1.7.2
 build 97's; since 1.5.0 the programs read the packed animations, older ones cannot; Sandtrap's map of 1.7.2 and the
-programs of 1.7.2 go together) and the three
+programs of 1.7.2 go together) and the four
 libraries (`port/xbox/lib`: `h3x_sound_dsp` from [h3x_sound_dsp.c](../tools/h3x_sound_dsp.c) with
 `port/sdk/audio/xma_decoder.c`, `h3x_deflate` from [h3x_deflate.c](../tools/h3x_deflate.c) with the zlib
-sources, and `h3x_texels` from [h3x_texels.c](../tools/h3x_texels.c) with [stb](../tools/stb)'s headers, built with
-`-ffp-contract=off`). The Windows package is a PyInstaller folder (`--windowed --collect-all tkinterdnd2 --collect-data
+sources, `h3x_texels` from [h3x_texels.c](../tools/h3x_texels.c) with [stb](../tools/stb)'s headers, built with
+`-ffp-contract=off`, and `h3x_order` from [h3x_order.cpp](../tools/h3x_order.cpp) with two files of `port/data`, built
+as `build_library` in [h3x_order.py](../tools/h3x_order.py) does). The Windows package is a PyInstaller folder (`--windowed --collect-all tkinterdnd2 --collect-data
 sv_ttk`, with `port/` added as data). `tkinterdnd2` (drag and drop) and `sv_ttk` (the dark theme) are optional.

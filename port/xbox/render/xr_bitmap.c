@@ -157,9 +157,9 @@ static struct
 	} streamed[STREAMED_RANGE_COUNT];
 	int streamed_count, streamed_overflow;
 	unsigned long converted, converted_bytes, failed;
-	/* the memory the resource pager has streamed into, as one span: what is
-	in it is in the Xbox 360's byte order */
-	unsigned long streamed_low, streamed_high;
+	/* the memory the resource pager has streamed into for this map, as one
+	span: what is in it is in the Xbox 360's byte order */
+	unsigned long streamed_low, streamed_high, streamed_map;
 } bitmaps; /* (no initializer: it would put the whole table in the executable) */
 
 #define DEFAULT_MAXIMUM_SIDE 256
@@ -1041,7 +1041,19 @@ struct xr_texture *xr_bitmap_texture_capped(const void *header, unsigned long si
 			return NULL; /* no data yet: asked again at the next draw */
 		int supported = 1;
 
-		if (host)
+		int is_console;
+
+		/* already in the console's own layout (a map's texture, a menu's
+		map picture): where it lies, or not at all (its bytes are not an
+		Xbox 360 texture to convert) */
+		entry->texture = wrap_console(&described, &is_console, &entry->texture);
+		if (is_console && !entry->texture)
+		{
+			/* (no slot, or memory the GPU does not reach: worth
+			another try at the next draw) */
+			return NULL;
+		}
+		if (host && !entry->texture)
 		{
 			/* a render target of the Xbox 360's renderer, which nothing here
 			draws into: those live on the console layer's scratch window */
@@ -1051,25 +1063,20 @@ struct xr_texture *xr_bitmap_texture_capped(const void *header, unsigned long si
 			else
 				entry->texture = wrap_in_place(&described);
 		}
-		/* a map's texture in the console's own layout: where it lies, or
-		not at all (its bytes are not an Xbox 360 texture to convert) */
-		if (!host && !entry->texture)
-		{
-			int is_console;
-
-			entry->texture = wrap_console(&described, &is_console, &entry->texture);
-			if (is_console && !entry->texture)
-			{
-				/* (no slot, or memory the GPU does not reach: worth
-				another try at the next draw) */
-				return NULL;
-			}
-		}
 		/* (a texture the game fills that cannot be read in place is
 		converted, and again when the game unlocks it:
 		xr_game_host_texture_changed) */
 		if (!entry->texture && supported)
+		{
+			static unsigned long made;
+
 			entry->texture = convert(&described, host, &entry->texture, &supported);
+			/* (work the map converter should have done) */
+			if (entry->texture && made++ < 24)
+				xr_log("bitmap %p: converted while running (Xbox 360 format %08lx, %lux%lu, %s)", header,
+					(unsigned long)described.desc.d3d_format, (unsigned long)described.desc.width,
+					(unsigned long)described.desc.height, host ? "the game's own" : "a map's");
+		}
 		if (entry->texture)
 		{
 			bitmaps.converted++;
@@ -1678,10 +1685,18 @@ void xr_game_host_texture_gone(const void *texture_header)
 /* The pager's thread: only a note of the range. The renderer's thread
 drops what was converted from it at its next frame (xr_bitmap_frame_begin):
 the texture cache and the push buffer are that thread's alone. */
+unsigned long xbox_map_generation(void); /* nx_pager.c */
+
 void xr_game_memory_streamed(const void *base, unsigned long size)
 {
 	while (__sync_lock_test_and_set(&bitmaps.streamed_lock, 1))
 		__asm__ __volatile__("pause");
+	/* (another map's pages lay elsewhere: after a game its span took in the main menu's own memory) */
+	if (bitmaps.streamed_map != xbox_map_generation())
+	{
+		bitmaps.streamed_map = xbox_map_generation();
+		bitmaps.streamed_low = bitmaps.streamed_high = 0;
+	}
 	if (!bitmaps.streamed_high || (unsigned long)base < bitmaps.streamed_low)
 		bitmaps.streamed_low = (unsigned long)base;
 	if ((unsigned long)base + size > bitmaps.streamed_high)

@@ -83,9 +83,30 @@ void xr_game_draw_screen(long primitive, const void *vertices, long vertex_count
 /* (not one of the game's explicit shaders: the vertices' colour alone, its alpha times the texture's alpha) */
 #define XR_GAME_SHADER_TEXTURE_ALPHA 1000
 /* (build 93) (the HUD's chud_simple: primary * green + secondary * (1 - green) + highlight * blue, the colours
-xr_game_set_chud_colors's; the alpha the texture's times the vertices') */
+xr_game_set_chud_colors's; the alpha the texture's times the vertices' times (1 - fade * blue)) */
 #define XR_GAME_SHADER_CHUD_SIMPLE 1001
-void xr_game_set_chud_colors(const float colors[3][3]);
+void xr_game_set_chud_colors(const float colors[3][3], float fade);
+/* (the HUD's chud_meter: a texel is filled when its blue, 0 to 255, is at most the level; red, green, blue, alpha of
+each, the alpha times the texture's; the vertices' colour unused) */
+#define XR_GAME_SHADER_CHUD_METER 1002
+void xr_game_set_chud_meter(long level, const float filled[4], const float empty[4]);
+
+/* (xr_meter.c) the HUD's meters that fill along the texture, by their number in the HUD's list of shaders: the pieces
+a widget is drawn in, from the left. Each ends at `end` across the texture; colours and fade as
+xr_game_set_chud_colors takes them, alpha the opacity at its two ends (it can be over 1) */
+#define XR_GAME_METER_SHIELD 3
+#define XR_GAME_METER_GRADIENT 4
+#define XR_GAME_METER_SINGLE_COLOR 9
+#define XR_GAME_METER_PIECES 6
+struct xr_game_meter_piece
+{
+	float end;
+	float colors[3][3];
+	float alpha[2];
+	float fade;
+};
+int xr_game_meter_pieces(long shader, const float colors[5][4], const float s[5], float x0, float x1,
+	struct xr_game_meter_piece pieces[XR_GAME_METER_PIECES]);
 
 /* ---------- meshes (render_mesh_part)
 

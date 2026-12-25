@@ -58,10 +58,11 @@ def main() -> int:
     ap.add_argument("command", choices=["ping", "status", "logs", "shot", "exit", "reboot"])
     ap.add_argument("output", nargs="?", help="Output file path for shot/logs")
     ap.add_argument("--port", type=int, default=1001)
+    ap.add_argument("--full", action="store_true", help="shot: at full size, in strips from one frame after another")
     args = ap.parse_args()
 
     cmd = args.command.upper()
-    header, payload = send_cmd(args.host, args.port, cmd)
+    header, payload = send_cmd(args.host, args.port, cmd + " FULL" * (cmd == "SHOT" and args.full))
     print(header)
 
     if cmd == "LOGS":

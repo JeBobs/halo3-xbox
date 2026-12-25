@@ -1757,7 +1757,14 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
         draw.node_count = port_xbox_node_count;
         draw.nodes_serial = port_xbox_nodes_serial;
     }
-    if (mesh->vertex_type == _vertex_type_skinned && mesh->alignment[0])
+    // (h3x_geometry.py, node-runs) of a model of more nodes than the shaded program has constants for (53): how many of
+    // them this mesh uses
+    if (mesh->vertex_type == _vertex_type_skinned && (unsigned char)mesh->alignment[0] > 1)
+    {
+        if (draw.node_count > 53)
+            draw.node_count = (unsigned char)mesh->alignment[0];
+    }
+    else if (mesh->vertex_type == _vertex_type_skinned && mesh->alignment[0])
     {
         // (h3x_geometry.py, node-runs) a mesh of more nodes than the shaded program has constants for: the part's own,
         // a run in the order the converter put after the vertices (a byte a place: the node)

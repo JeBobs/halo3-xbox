@@ -335,12 +335,12 @@ void xr_game_frame_end(void)
 				object_light_enabled() ? "" : " (HALO3_XBOX_OBJECT_LIGHT=0)");
 		/* (h3_fpshade) */
 		{
-			unsigned long shaded_draws, normal_builds, normal_vertices, refused;
+			unsigned long shaded_draws, refused;
 
-			xr_mesh_shade_statistics(&shaded_draws, &normal_builds, &normal_vertices, &refused);
-			xr_log("game: shading: %lu object parts asked (%lu first person), %lu drawn shaded, %lu normal builds (%lu "
-				"vertices), %lu refused; %lu with a specular, %lu of them mirror a cube map", game.object_shaded,
-				game.object_shaded_fp, shaded_draws, normal_builds, normal_vertices, refused, game.object_specular,
+			xr_mesh_shade_statistics(&shaded_draws, &refused);
+			xr_log("game: shading: %lu object parts asked (%lu first person), %lu drawn shaded, %lu "
+				"refused; %lu with a specular, %lu of them mirror a cube map", game.object_shaded,
+				game.object_shaded_fp, shaded_draws, refused, game.object_specular,
 				game.object_mirrors);
 			if (game.fp_seen)
 				xr_log("game: shading: a first-person part's light %lu %lu %lu thousandths (the game's minimum x%lu.%03lu), "
@@ -393,11 +393,23 @@ void xr_game_set_window(long x0, long y0, long x1, long y1, long screen_width, l
 }
 
 /* (build 93) the colours of the next XR_GAME_SHADER_CHUD_SIMPLE draw: primary, secondary, highlight */
-static float chud_colors[3][3];
+static float chud_colors[3][3], chud_fade;
 
-void xr_game_set_chud_colors(const float colors[3][3])
+void xr_game_set_chud_colors(const float colors[3][3], float fade)
 {
 	memcpy(chud_colors, colors, sizeof(chud_colors));
+	chud_fade = fade;
+}
+
+/* the level and the two colours of the next XR_GAME_SHADER_CHUD_METER draw */
+static float chud_meter_colors[2][4];
+static long chud_meter_level;
+
+void xr_game_set_chud_meter(long level, const float filled[4], const float empty[4])
+{
+	chud_meter_level = level;
+	memcpy(chud_meter_colors[0], filled, sizeof(chud_meter_colors[0]));
+	memcpy(chud_meter_colors[1], empty, sizeof(chud_meter_colors[1]));
 }
 
 void xr_game_draw_screen(long primitive, const void *vertices, long vertex_count, const void *texture_header,
@@ -455,7 +467,10 @@ void xr_game_draw_screen(long primitive, const void *vertices, long vertex_count
 	alpha-only texture whose colour the header makes 0 (black on the Xbox 360, white as the NV2A's A8) has green and
 	blue 0 there: the secondary colour alone */
 	state.combine = shader == XR_GAME_SHADER_TEXTURE_ALPHA ? XR_COMBINE_ALPHA_TEXTURE :
-		shader == XR_GAME_SHADER_CHUD_SIMPLE ? XR_COMBINE_CHUD_SIMPLE : XR_COMBINE_MODULATE;
+		shader == XR_GAME_SHADER_CHUD_SIMPLE ? XR_COMBINE_CHUD_SIMPLE :
+		shader == XR_GAME_SHADER_CHUD_METER ? XR_COMBINE_CHUD_METER : XR_COMBINE_MODULATE;
+	if (state.combine == XR_COMBINE_CHUD_METER)
+		xr_state_combine_chud_meter(chud_meter_level, chud_meter_colors[0], chud_meter_colors[1]);
 	if (state.combine == XR_COMBINE_CHUD_SIMPLE)
 	{
 		float colors[3][3];
@@ -467,7 +482,7 @@ void xr_game_draw_screen(long primitive, const void *vertices, long vertex_count
 			colors[1][channel] = chud_colors[1][channel];
 			colors[2][channel] = state.texture->black ? 0.0f : chud_colors[2][channel];
 		}
-		xr_state_combine_chud_colors(colors);
+		xr_state_combine_chud_colors(colors, state.texture->black ? 0.0f : chud_fade);
 	}
 	/* a texture whose colour is 0 (the menus' dimming panels): black, however the vertices are tinted */
 	if (state.combine == XR_COMBINE_MODULATE && state.texture->black)
@@ -1888,8 +1903,7 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 			(object_shading() == 2 || (object_shading() == 1 && source->first_person)) &&
 			shade_constants(source->object_sh, mesh.shade_constants))
 		{
-			/* (night render) 2: a first-person part, which the normals' pool serves first (xr_mesh.c) */
-			mesh.shade = source->first_person ? 2 : 1;
+			mesh.shade = 1;
 			game.object_shaded++;
 			if (source->first_person)
 			{

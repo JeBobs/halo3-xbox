@@ -51,6 +51,10 @@ extern "C" void xbox_tags_do_not_fit(unsigned long tags, unsigned long room);
 // top of the pool's memory as on 64 MB, and a campaign level's tables (4.8 MB of visited bits for Sierra 117's 38 MB
 // of tags) are more than the heap has
 extern "C" int xbox_pager_large_active(void);
+extern "C" unsigned long long nx_microseconds(void);
+extern "C" void nx_log_quiet(const char *text);
+// (port/data/resource_swap.h) a map the converter put in this processor's byte order already (tools/h3x_order.py)
+extern "C" int port_cache_map_host_order(const void *header);
 static __forceinline bool xbox_cache_file_tags_to_host(const s_cache_file_header *header, void *tag_buffer)
 {
     if (xbox_memory_small() || xbox_pager_large_active())
@@ -58,8 +62,17 @@ static __forceinline bool xbox_cache_file_tags_to_host(const s_cache_file_header
         c_basic_buffer<void> spare = physical_memory_current_stage_buffer();
         port_cache_swap_set_scratch(spare.m_address, (unsigned int)xbox_pager_scratch(spare.m_address, (unsigned long)spare.m_size));
     }
+    const unsigned long long from = nx_microseconds();
     bool result = cache_file_tags_to_host(header, tag_buffer);
     port_cache_swap_set_scratch(0, 0);
+    {
+        // (what the maps' Xbox 360 byte order costs a load: the pages' share is xbox_page_swap's)
+        char text[96];
+        csnzprintf(text, sizeof(text), port_cache_map_host_order(header) ?
+            "halo3-xbox: byte order: the map is in the console's (%lu ms to list its pages)\n" :
+            "halo3-xbox: byte order: the tags turned round in %lu ms\n", (unsigned long)((nx_microseconds() - from) / 1000));
+        nx_log_quiet(text);
+    }
     return result;
 }
 #include "scenario/scenario_tag.h"

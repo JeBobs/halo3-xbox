@@ -611,7 +611,7 @@ void nx_gpu_reset(void)
         D3DDevice_KickPushBuffer();
 }
 
-static int capture_back_buffer_bgr(unsigned char *dst_bgr, unsigned long max_bytes, unsigned long first_row,
+static int capture_back_buffer_bgr(unsigned char *dst_bgr, unsigned long max_bytes, unsigned long first_row, int full,
     unsigned long *out_width, unsigned long *out_height)
 {
     if (!dst_bgr || !out_width || !out_height || !g_started || !g_device)
@@ -630,8 +630,8 @@ static int capture_back_buffer_bgr(unsigned char *dst_bgr, unsigned long max_byt
 
     unsigned long w = desc.Width;
     unsigned long h = desc.Height;
-    /* (a smaller buffer: half the size) */
-    const unsigned long step = w * h * 3UL > max_bytes ? 2UL : 1UL;
+    /* (a smaller buffer: half the size, unless the full size is wanted in parts) */
+    const unsigned long step = !full && w * h * 3UL > max_bytes ? 2UL : 1UL;
     w /= step;
     h /= step;
     unsigned long end_row = w ? first_row + max_bytes / (w * 3UL) : 0;
@@ -680,12 +680,13 @@ static struct
     volatile LONG state;
     unsigned char *dst;
     unsigned long max_bytes, first_row, width, height;
+    int full;
 } g_shot;
 
 static void take_asked_screenshot(void)
 {
     if (g_shot.state == 1 && InterlockedCompareExchange(&g_shot.state, 2, 1) == 1)
-        g_shot.state = capture_back_buffer_bgr(g_shot.dst, g_shot.max_bytes, g_shot.first_row, &g_shot.width, &g_shot.height) ? 3 : 4;
+        g_shot.state = capture_back_buffer_bgr(g_shot.dst, g_shot.max_bytes, g_shot.first_row, g_shot.full, &g_shot.width, &g_shot.height) ? 3 : 4;
 }
 
 int nx_gpu_finish(void)
@@ -782,7 +783,7 @@ void nx_gpu_stats(unsigned long *kicks, unsigned long *dwords, unsigned long *wa
     g_stat_wait_ticks = 0;
 }
 
-int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_bytes, unsigned long first_row,
+int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_bytes, unsigned long first_row, int full,
     unsigned long *out_width, unsigned long *out_height)
 {
     if (!dst_bgr || !out_width || !out_height || !g_started || g_shot.state)
@@ -790,6 +791,7 @@ int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_byte
     g_shot.dst = dst_bgr;
     g_shot.max_bytes = max_bytes;
     g_shot.first_row = first_row;
+    g_shot.full = full;
     InterlockedExchange(&g_shot.state, 1);
     for (int waited = 0; g_shot.state < 3; waited += 5)
     {

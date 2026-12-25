@@ -1,5 +1,5 @@
 #!/bin/bash
-# port/xbox/render/check/run.sh: builds and runs mesh_check.c, a check of the mesh path's arithmetic on the build
+# port/xbox/render/check/run.sh: builds and runs mesh_check.c (and meter_check.c), checks of the renderer's arithmetic on the build
 # machine (no GPU, no console, no emulator), with the clang the port is built with (Windows: "long" is 32 bits, as on
 # the console). Run from anywhere: port/xbox/render/check/run.sh
 # The console's own headers are replaced by a few stubs written below. Objects go to build-xbox-rxdk/check.
@@ -33,3 +33,6 @@ clang "${FLAGS[@]}" -Dxr_mesh_draw=check_mesh_draw -c "$render/xr_test.c" -o xr_
 clang "${FLAGS[@]}" -c "$render/check/mesh_check.c" -o mesh_check.o
 clang -m32 mesh_check.o xr_mesh.o xr_fog.o xr_test.o -o mesh_check.exe
 ./mesh_check.exe
+# the HUD's meters (xr_meter.c) against the original's rules
+clang "${FLAGS[@]}" "$render/check/meter_check.c" "$render/xr_meter.c" -o meter_check.exe
+./meter_check.exe

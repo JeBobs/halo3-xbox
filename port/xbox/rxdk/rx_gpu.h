@@ -20,9 +20,9 @@ void *rx_gpu_device(void);
 
 /* Captures the current front/back buffer as top-down 24bpp BGR pixels
  * (suitable for a 54-byte BMP header), from first_row on as many rows as max_bytes holds; at half
- * the size where the whole picture does not fit. The sizes returned are the whole picture's.
+ * the size where the whole picture does not fit, unless full is set. The sizes returned are the whole picture's.
  * Returns 1 on success, 0 on failure. */
-int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_bytes, unsigned long first_row,
+int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_bytes, unsigned long first_row, int full,
     unsigned long *out_width, unsigned long *out_height);
 
 /* Returns whether the active depth buffer uses D3DFMT_F24S8 float-Z. */

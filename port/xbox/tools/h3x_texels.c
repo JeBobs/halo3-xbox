@@ -9,6 +9,14 @@ Built without SIMD and without fused arithmetic, so that every computer writes t
 #include "stb_image_resize2.h"
 #define STB_DXT_IMPLEMENTATION
 #include "stb_dxt.h"
+#define STB_IMAGE_IMPLEMENTATION
+#define STB_IMAGE_STATIC
+#define STBI_NO_STDIO
+#define STBI_NO_SIMD
+#define STBI_NO_THREAD_LOCALS
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_PNG
+#include "stb_image.h"
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -252,4 +260,19 @@ EXPORT void h3t_encode(const u8 *rgba, int code, int width, int height, u8 *bloc
 			stb_compress_dxt_block(blocks, texels, code == 20, STB_DXT_HIGHQUAL);
 			blocks += code == 20 ? 16 : 8;
 		}
+}
+
+/* a JPEG or PNG file (h3x_pictures.py: the menus' map pictures) -> its size, and red, green, blue, alpha a texel in out
+where room bytes hold them; 0: not a picture */
+EXPORT int h3t_picture(const u8 *file, int bytes, u8 *out, int room, int *width, int *height)
+{
+	int channels;
+	u8 *texels = stbi_load_from_memory(file, bytes, width, height, &channels, 4);
+
+	if (!texels)
+		return 0;
+	if ((size_t)*width * *height * 4 <= (size_t)room)
+		memcpy(out, texels, (size_t)*width * *height * 4);
+	stbi_image_free(texels);
+	return 1;
 }

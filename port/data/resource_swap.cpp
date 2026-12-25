@@ -1027,8 +1027,14 @@ void port_resource_invalidate_page_index(const void *tag_buffer)
     g_fallback_index.invalidate(tag_buffer);
 }
 
+extern "C" int PORT_MS_ABI port_cache_map_host_order(const void *header_0x3000)
+{
+    return memcmp((const uint8_t *)header_0x3000 + 0x2fb8, "H3XO", 4) == 0;
+}
+
 void port_resource_register_page_index(const void *header, const void *tag_buffer)
 {
+    if (port_cache_map_host_order(header)) g_pages_swapped = 1;
     s_port_resource_zone_view view;
     if (!port_resource_zone_view_init(header, tag_buffer, &view)) return;
     const uint32_t resources = load_u32(view.zone + 0x58);

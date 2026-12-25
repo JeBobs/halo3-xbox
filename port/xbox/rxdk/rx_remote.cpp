@@ -179,8 +179,10 @@ static void handle_client(SOCKET client)
             free(buf);
         }
     }
-    else if (_stricmp(cmd, "SHOT") == 0 || _stricmp(cmd, "SCREENSHOT") == 0)
+    else if (_stricmp(cmd, "SHOT") == 0 || _stricmp(cmd, "SCREENSHOT") == 0 || _stricmp(cmd, "SHOT FULL") == 0)
     {
+        /* (FULL: every pixel, in strips, each from a frame of its own, however little memory there is) */
+        const int full = _stricmp(cmd, "SHOT FULL") == 0;
         unsigned long w = nx_gpu_back_buffer_width();
         unsigned long h = nx_gpu_back_buffer_height();
         if (w == 0 || h == 0 || w > 1280 || h > 720)
@@ -190,8 +192,8 @@ static void handle_client(SOCKET client)
         else
         {
             unsigned long max_bytes = w * h * 3UL;
-            unsigned char *bmp = (unsigned char *)malloc(54UL + max_bytes);
-            if (!bmp || !packets_have_room())   /* half the size, every second pixel, then */
+            unsigned char *bmp = full ? NULL : (unsigned char *)malloc(54UL + max_bytes);
+            if (!full && (!bmp || !packets_have_room()))   /* half the size, every second pixel, then */
             {
                 free(bmp);
                 bmp = (unsigned char *)malloc(54UL + (max_bytes /= 4UL));
@@ -205,7 +207,7 @@ static void handle_client(SOCKET client)
             else
             {
                 unsigned long out_w = 0, out_h = 0, row = 0;
-                if (rx_gpu_capture_screenshot_bgr(bmp + 54, max_bytes, 0, &out_w, &out_h))
+                if (rx_gpu_capture_screenshot_bgr(bmp + 54, max_bytes, 0, full, &out_w, &out_h))
                 {
                     char hdr[64];
                     snprintf(hdr, sizeof(hdr), "200 BMP %lu\r\n", write_bmp_header(bmp, out_w, out_h));
@@ -216,7 +218,7 @@ static void handle_client(SOCKET client)
                         if (rows > out_h - row)
                             rows = out_h - row;
                         sent = send_all(client, bmp + 54, rows * out_w * 3UL) && (row += rows) < out_h &&
-                            rx_gpu_capture_screenshot_bgr(bmp + 54, max_bytes, row, &out_w, &out_h);
+                            rx_gpu_capture_screenshot_bgr(bmp + 54, max_bytes, row, full, &out_w, &out_h);
                     }
                 }
                 else

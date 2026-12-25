@@ -12,10 +12,9 @@ model's bounding box and its texture rectangle, and a skinned one adds four
 node numbers and four weights as bytes. The NV2A fetches floats, bytes and
 signed 16-bit numbers, so nothing is copied or converted: the vertex
 programs (programs/xr_mesh.vp, xr_mesh_skinned.vp) repair the sign of the
-16-bit numbers and unpack them with constants. The normals and tangents the
-buffers also hold (three 10/11/11-bit vectors a vertex) are not read: there
-is no lighting here yet, and the NV2A's packed vector has its fields the
-other way round (11/11/10), so they will need converting when there is.
+16-bit numbers and unpack them with constants. A model's normal is two bytes
+in the place of the position's fourth number, put there by the converter
+(tools/h3x_normals.py); the shaded programs unfold it.
 
 The GPU reads physical memory: a vertex buffer is drawn only if it is one
 run of physical memory the GPU's window covers (xr_physical_run), which the
@@ -119,7 +118,6 @@ the last draw that read it. HALO3_XBOX_VERTEX_COPY=0: never (such a mesh is left
 char *port_xbox_getenv(const char *name);
 extern int xr_texture_cache_written;   /* xr_texture.c */
 int xr_texture_cache_vertex_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes);
-int xr_texture_cache_normal_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes);
 
 static struct
 {
@@ -244,622 +242,17 @@ static void copy_draw_done(void)
 	}
 }
 
-/* (h3_fpshade) Normals for the shaded programs (xr_mesh_shaded.vp, xr_mesh_skinned_shaded.vp). The console's maps
-carry no normals (the converter's geometry strip took them out: only the Xbox 360's shaders read them), so they are
-worked out here from the mesh's own triangles, as a modelling tool does: each vertex the sum of the faces around it,
-weighted by their areas. Halo's models split their vertices along hard edges, so those stay hard. A mesh's normals
-are kept, four bytes a vertex (x, y, z as 0 to 255 for -1 to 1, then 255), in a pool the GPU reads, for as long as
-its vertices are where they were and the same (a few of them are compared at every draw: the game's pager may put
-other vertices there); a part the mesh had not drawn before adds its triangles and the normals are worked out again.
-Which side is out: the one that gives the triangles a positive volume around the mesh's middle. */
-/* (build 81) The Covenant drew about two frames a second on the emulator, this thread 60-70% in normals_build. The
-128 MB test here (nx_physical_top) has said 64 MB since the pool moved into memory the kernel does not manage, so
-128 MB consoles had the 64 MB cache: 256 KB and 32 meshes, asked of the kernel at the first shaded draw. A scene of
-more meshes than that missed on every draw (the oldest mesh made way for the next, every frame), each miss leaked its
-space, and the full pool was emptied and filled again and again (third-person parts unshaded in between). Now: the
-space after the texture cache taken at the start (1 MB where the title has 128 MB: xr_texture.c), up to 256 meshes
-found by a hash of their vertices, their space taken first-fit from the gaps; when no gap is big enough, the meshes
-no draw used in the last two frames (and whose last draw the GPU has passed) give theirs back; only a frame whose own
-meshes do not fit empties the whole pool, as before. A part added to the mesh worked out last adds its triangles to
-the sums kept from then: the same additions in the same order as working out all its parts again. */
-#define NORMAL_LARGE_ENTRIES 256
-#define NORMAL_SMALL_ENTRIES 32
-#define NORMAL_SMALL_POOL_BYTES (256UL * 1024UL)
-#define NORMAL_HASH_SIZE 512
-/* a pool that fills again this soon after its last refill is not refilled for third-person parts */
-#define NORMAL_REFILL_FRAMES 30
-#define NORMAL_PARTS 24
-#define NORMAL_VERTEX_MAXIMUM 32768UL
-/* the sums kept for the mesh's next part: up to this many vertices (12 bytes each, under the heap's 128 KB) */
-#define NORMAL_KEEP_VERTICES 10900UL
-/* a part's index count; its top bit: a strip */
-#define NORMAL_STRIP 0x80000000UL
-/* seconds between the normals' lines in the log */
-#define NORMAL_LOG_SECONDS 10ULL
-#ifndef PAGE_READWRITE
-#define PAGE_READWRITE 0x04
-#endif
-#ifndef PAGE_WRITECOMBINE
-#define PAGE_WRITECOMBINE 0x400
-#endif
-#include <math.h>
-#include <stdlib.h>
-
-static struct normal_entry
-{
-	const void *vertices; /* NULL: a free entry */
-	unsigned long vertex_count, stride, position_offset, check, offset, bytes, used_frame, fence, serial;
-	float scale[3];
-	short part_count, next; /* next: the entry after this one in its hash chain, -1 none */
-	struct
-	{
-		const unsigned short *indices;
-		unsigned long count; /* | NORMAL_STRIP */
-	} parts[NORMAL_PARTS];
-} normal_entries[NORMAL_LARGE_ENTRIES];
-
-static short normal_hash[NORMAL_HASH_SIZE];
-/* the pool's free space: gaps in the order of their offsets */
+/* (h3_fpshade) since the statistics were last read: shaded draws, and those made unshaded, their vertices without a normal */
 static struct
 {
-	unsigned long offset, bytes;
-} normal_gaps[NORMAL_LARGE_ENTRIES + 1];
-static int normal_gap_count;
+	unsigned long draws, refused;
+} shaded;
 
-static struct
+void xr_mesh_shade_statistics(unsigned long *draws, unsigned long *refused)
 {
-	unsigned char *pool;
-	unsigned long physical, bytes, refill_frame, serial;
-	int tried, entry_limit, live;
-	/* since the statistics were last read: shaded draws, builds and their vertices, shaded draws made unshaded */
-	unsigned long draws, builds, vertices, refused;
-	unsigned long logged, resets;
-	/* the sums of the mesh worked out last, for its next part */
-	float *kept;
-	unsigned long kept_vertices, kept_serial;
-	int kept_parts;
-	float kept_volume;
-	/* the log's window (NORMAL_LOG_SECONDS) and the frame being counted */
-	unsigned long long window_from;
-	unsigned long frame, frame_meshes, frame_bytes;
-	unsigned long w_frames, w_asked, w_found, w_builds, w_added, w_vertices, w_refused, w_sweeps, w_evicted, w_resets;
-	unsigned long w_meshes_sum, w_meshes_most, w_bytes_sum, w_bytes_most, w_live_most;
-} normals;
-
-void xr_mesh_shade_statistics(unsigned long *draws, unsigned long *builds, unsigned long *vertices, unsigned long *refused)
-{
-	*draws = normals.draws;
-	*builds = normals.builds;
-	*vertices = normals.vertices;
-	*refused = normals.refused;
-	normals.draws = normals.builds = normals.vertices = normals.refused = 0;
-}
-
-/* a few of the mesh's positions, folded into a word */
-static unsigned long normal_check(const struct xr_mesh *mesh)
-{
-	const unsigned char *base = (const unsigned char *)mesh->vertices + mesh->position_offset;
-	const unsigned long n = mesh->vertex_count, stride = mesh->vertex_stride;
-	const unsigned long picks[4] = { 0, n / 3, (2 * n) / 3, n - 1 };
-	unsigned long check = n * 2654435761UL;
-	int i;
-
-	for (i = 0; i < 4; i++)
-	{
-		const unsigned short *p = (const unsigned short *)(base + picks[i] * stride);
-
-		check = ((check << 5) | (check >> 27)) ^ ((unsigned long)p[0] | ((unsigned long)p[1] << 16));
-		check = ((check << 5) | (check >> 27)) ^ ((unsigned long)p[2] | ((unsigned long)p[3] << 16));
-	}
-	return check;
-}
-
-/* a packed vertex's position in the model's units (the bounding box's corner left out: only differences count) */
-static void normal_position(const struct normal_entry *entry, unsigned long vertex, float out[3])
-{
-	const unsigned short *p = (const unsigned short *)((const unsigned char *)entry->vertices + vertex * entry->stride +
-		entry->position_offset);
-
-	out[0] = (float)p[0] * entry->scale[0];
-	out[1] = (float)p[1] * entry->scale[1];
-	out[2] = (float)p[2] * entry->scale[2];
-}
-
-/* (middle: the box's middle, 32767.5 times the scale; the positions run 0 to 65535 times it) */
-static void normal_triangle(const struct normal_entry *entry, const float *middle, float *sum, float *volume,
-	unsigned long a, unsigned long b, unsigned long c)
-{
-	float p0[3], p1[3], p2[3], e1[3], e2[3], face[3];
-	int axis;
-
-	if (a >= entry->vertex_count || b >= entry->vertex_count || c >= entry->vertex_count || a == b || b == c || a == c)
-		return;
-	normal_position(entry, a, p0);
-	normal_position(entry, b, p1);
-	normal_position(entry, c, p2);
-	for (axis = 0; axis < 3; axis++)
-	{
-		e1[axis] = p1[axis] - p0[axis];
-		e2[axis] = p2[axis] - p0[axis];
-		p0[axis] -= middle[axis];
-	}
-	face[0] = e1[1] * e2[2] - e1[2] * e2[1];
-	face[1] = e1[2] * e2[0] - e1[0] * e2[2];
-	face[2] = e1[0] * e2[1] - e1[1] * e2[0];
-	/* (six times the volume of the tetrahedron from the middle: p0 . (e1 x e2)) */
-	*volume += p0[0] * face[0] + p0[1] * face[1] + p0[2] * face[2];
-	for (axis = 0; axis < 3; axis++)
-	{
-		sum[a * 3 + axis] += face[axis];
-		sum[b * 3 + axis] += face[axis];
-		sum[c * 3 + axis] += face[axis];
-	}
-}
-
-static int normals_build(struct normal_entry *entry)
-{
-	const unsigned long n = entry->vertex_count;
-	unsigned char *out = normals.pool + entry->offset;
-	float *sum;
-	float volume, side, middle[3];
-	unsigned long vertex;
-	int part, first, axis;
-
-	/* the sums of the mesh's earlier parts, kept from its last working out; else all its parts from nothing */
-	if (normals.kept && normals.kept_serial == entry->serial && normals.kept_parts == entry->part_count - 1 &&
-		normals.kept_vertices == n)
-	{
-		sum = normals.kept;
-		volume = normals.kept_volume;
-		first = entry->part_count - 1;
-		normals.w_added++;
-	}
-	else
-	{
-		if (normals.kept)
-		{
-			free(normals.kept);
-			normals.kept = NULL;
-			normals.kept_serial = 0;
-		}
-		sum = (float *)malloc(n * 3 * sizeof(float));
-		if (!sum)
-			return 0;
-		memset(sum, 0, n * 3 * sizeof(float));
-		volume = 0.0f;
-		first = 0;
-	}
-	for (axis = 0; axis < 3; axis++)
-		middle[axis] = 32767.5f * entry->scale[axis];
-	for (part = first; part < entry->part_count; part++)
-	{
-		const unsigned short *indices = entry->parts[part].indices;
-		const unsigned long count = entry->parts[part].count & ~NORMAL_STRIP;
-
-		if (entry->parts[part].count & NORMAL_STRIP)
-		{
-			const unsigned short *run = indices, *end = indices + count;
-
-			while (run < end)
-			{
-				const unsigned short *stop = run;
-				long j;
-
-				while (stop < end && *stop != 0xFFFF)
-					stop++;
-				/* (a strip's every other triangle runs the other way round) */
-				for (j = 0; j + 2 < stop - run; j++)
-				{
-					if (j & 1)
-						normal_triangle(entry, middle, sum, &volume, run[j + 1], run[j], run[j + 2]);
-					else
-						normal_triangle(entry, middle, sum, &volume, run[j], run[j + 1], run[j + 2]);
-				}
-				run = stop + 1;
-			}
-		}
-		else
-		{
-			unsigned long i;
-
-			for (i = 0; i + 2 < count; i += 3)
-				normal_triangle(entry, middle, sum, &volume, indices[i], indices[i + 1], indices[i + 2]);
-		}
-	}
-	side = volume < 0.0f ? -1.0f : 1.0f;
-	for (vertex = 0; vertex < n; vertex++)
-	{
-		const float *s = sum + vertex * 3;
-		const float length = s[0] * s[0] + s[1] * s[1] + s[2] * s[2];
-		unsigned char *bytes = out + vertex * 4;
-
-		if (length > 1.0e-20f)
-		{
-			const float scale = side * 127.5f / xr_sqrtf(length);
-
-			for (axis = 0; axis < 3; axis++)
-			{
-				const float value = s[axis] * scale + 128.0f;
-
-				bytes[axis] = (unsigned char)(value < 0.0f ? 0.0f : value > 255.0f ? 255.0f : value);
-			}
-		}
-		else
-		{
-			/* (a vertex no triangle drawn so far uses: up) */
-			bytes[0] = 128;
-			bytes[1] = 128;
-			bytes[2] = 255;
-		}
-		bytes[3] = 255;
-	}
-	if (n <= NORMAL_KEEP_VERTICES)
-	{
-		normals.kept = sum;
-		normals.kept_serial = entry->serial;
-		normals.kept_parts = entry->part_count;
-		normals.kept_vertices = n;
-		normals.kept_volume = volume;
-	}
-	else
-	{
-		free(sum);
-		normals.kept = NULL;
-		normals.kept_serial = 0;
-	}
-	normals.builds++;
-	normals.vertices += n;
-	normals.w_builds++;
-	normals.w_vertices += n;
-	if (normals.logged < 24)
-	{
-		normals.logged++;
-		xr_log("normals: %lu vertices at %p (%d parts), outward %s, %d meshes in the pool of %lu KB", n,
-			entry->vertices, entry->part_count, side > 0.0f ? "as wound" : "against the winding", normals.live,
-			normals.bytes / 1024);
-	}
-	if (xr_texture_cache_is_wc())
-		__asm__ __volatile__("sfence" ::: "memory");
-	else
-	{
-		/* (the pool is cached memory: written back before the draw reads it, below) */
-		xr_texture_cache_written = 1;
-		vertex_copy.dirty = 1;
-	}
-	return 1;
-}
-
-static unsigned normal_hash_of(const void *vertices)
-{
-	const unsigned long v = (unsigned long)vertices;
-
-	return (unsigned)(((v >> 4) ^ (v >> 13) ^ (v >> 22)) & (NORMAL_HASH_SIZE - 1));
-}
-
-/* no meshes: the whole pool one gap */
-static void normals_empty(void)
-{
-	int i;
-
-	memset(normal_entries, 0, sizeof(normal_entries));
-	for (i = 0; i < NORMAL_HASH_SIZE; i++)
-		normal_hash[i] = -1;
-	normal_gaps[0].offset = 0;
-	normal_gaps[0].bytes = normals.bytes;
-	normal_gap_count = 1;
-	normals.live = 0;
-	normals.kept_serial = 0;
-}
-
-/* space for a mesh's normals from the first gap it fits */
-static int normal_take(unsigned long need, unsigned long *offset)
-{
-	int i;
-
-	for (i = 0; i < normal_gap_count; i++)
-	{
-		if (normal_gaps[i].bytes >= need)
-		{
-			*offset = normal_gaps[i].offset;
-			normal_gaps[i].offset += need;
-			normal_gaps[i].bytes -= need;
-			if (!normal_gaps[i].bytes)
-			{
-				memmove(&normal_gaps[i], &normal_gaps[i + 1], (size_t)(normal_gap_count - i - 1) * sizeof(normal_gaps[0]));
-				normal_gap_count--;
-			}
-			return 1;
-		}
-	}
-	return 0;
-}
-
-static int normal_free_entry(void)
-{
-	int i;
-
-	if (normals.live >= normals.entry_limit)
-		return -1;
-	for (i = 0; i < normals.entry_limit; i++)
-	{
-		if (!normal_entries[i].vertices)
-			return i;
-	}
-	return -1;
-}
-
-static void normal_unlink(int index)
-{
-	struct normal_entry *e = &normal_entries[index];
-	short *link = &normal_hash[normal_hash_of(e->vertices)];
-
-	while (*link >= 0 && *link != index)
-		link = &normal_entries[*link].next;
-	if (*link == index)
-		*link = e->next;
-	e->vertices = NULL;
-	e->next = -1;
-	normals.live--;
-}
-
-/* the meshes no draw used in the last two frames, whose last draw the GPU has passed, give their space back; the gaps
-are then worked out again from the meshes left */
-static void normals_sweep(unsigned long frame)
-{
-	short order[NORMAL_LARGE_ENTRIES];
-	unsigned long cursor = 0;
-	int count = 0, i, j;
-
-	normals.w_sweeps++;
-	for (i = 0; i < normals.entry_limit; i++)
-	{
-		const struct normal_entry *e = &normal_entries[i];
-
-		if (!e->vertices)
-			continue;
-		if (e->used_frame + 2 <= frame && xr_fence_passed(e->fence))
-		{
-			normal_unlink(i);
-			normals.w_evicted++;
-			continue;
-		}
-		for (j = count; j > 0 && normal_entries[order[j - 1]].offset > e->offset; j--)
-			order[j] = order[j - 1];
-		order[j] = (short)i;
-		count++;
-	}
-	normal_gap_count = 0;
-	for (i = 0; i < count; i++)
-	{
-		const struct normal_entry *e = &normal_entries[order[i]];
-
-		if (e->offset > cursor)
-		{
-			normal_gaps[normal_gap_count].offset = cursor;
-			normal_gaps[normal_gap_count].bytes = e->offset - cursor;
-			normal_gap_count++;
-		}
-		cursor = e->offset + e->bytes;
-	}
-	if (normals.bytes > cursor)
-	{
-		normal_gaps[normal_gap_count].offset = cursor;
-		normal_gaps[normal_gap_count].bytes = normals.bytes - cursor;
-		normal_gap_count++;
-	}
-}
-
-/* a new frame of shaded draws: the last one counted, and every NORMAL_LOG_SECONDS two lines in the log */
-static void normals_new_frame(unsigned long frame)
-{
-	unsigned long long now;
-
-	if (normals.frame)
-	{
-		normals.w_frames++;
-		normals.w_meshes_sum += normals.frame_meshes;
-		normals.w_bytes_sum += normals.frame_bytes;
-		if (normals.frame_meshes > normals.w_meshes_most)
-			normals.w_meshes_most = normals.frame_meshes;
-		if (normals.frame_bytes > normals.w_bytes_most)
-			normals.w_bytes_most = normals.frame_bytes;
-	}
-	if ((unsigned long)normals.live > normals.w_live_most)
-		normals.w_live_most = (unsigned long)normals.live;
-	normals.frame = frame;
-	normals.frame_meshes = normals.frame_bytes = 0;
-	now = nx_microseconds();
-	if (!normals.window_from)
-	{
-		normals.window_from = now;
-		return;
-	}
-	if (now - normals.window_from < NORMAL_LOG_SECONDS * 1000000ULL)
-		return;
-	if (normals.w_frames)
-	{
-		unsigned long free_bytes = 0, texture_bytes, texture_count, evictions;
-		int i;
-
-		for (i = 0; i < normal_gap_count; i++)
-			free_bytes += normal_gaps[i].bytes;
-		xr_texture_cache_usage(&texture_bytes, &texture_count, &evictions);
-		xr_log("normals: %lu frames: a frame's meshes %lu (at most %lu), their normals %lu KB (at most %lu KB); the pool "
-			"%lu KB, %lu KB taken by %d meshes (at most %lu)", normals.w_frames, normals.w_meshes_sum / normals.w_frames,
-			normals.w_meshes_most, normals.w_bytes_sum / normals.w_frames / 1024, normals.w_bytes_most / 1024,
-			normals.bytes / 1024, (normals.bytes - free_bytes) / 1024, normals.live, normals.w_live_most);
-		xr_log("normals: %lu parts asked, %lu found, %lu built (%lu adding a part, %lu vertices), %lu refused; %lu sweeps "
-			"freed %lu meshes, %lu emptied the pool; textures %lu KB", normals.w_asked, normals.w_found, normals.w_builds,
-			normals.w_added, normals.w_vertices, normals.w_refused, normals.w_sweeps, normals.w_evicted,
-			normals.w_resets, texture_bytes / 1024);
-	}
-	normals.window_from = now;
-	normals.w_frames = normals.w_asked = normals.w_found = normals.w_builds = normals.w_added = normals.w_vertices = 0;
-	normals.w_refused = normals.w_sweeps = normals.w_evicted = normals.w_resets = 0;
-	normals.w_meshes_sum = normals.w_meshes_most = normals.w_bytes_sum = normals.w_bytes_most = normals.w_live_most = 0;
-}
-
-/* the physical address of the mesh's normals, worked out if need be; 0: none (the draw is then made unshaded) */
-static unsigned long normals_for(const struct xr_mesh *mesh)
-{
-	struct normal_entry *entry = NULL;
-	const unsigned long frame = xr_frame_count() + 1;
-	unsigned long check;
-	float scale[3];
-	unsigned bucket;
-	int index, part;
-
-	if (!mesh->indices || mesh->index_count < 3 || mesh->vertex_count < 3 || mesh->vertex_count > NORMAL_VERTEX_MAXIMUM ||
-		mesh->vertex_stride < mesh->position_offset + 8)
-		return 0;
-	if (!normals.pool)
-	{
-		/* (main session, 2026-12-03) the space the texture cache took for the pool at the start (128 MB); else a
-		block of the kernel's, as on 64 MB */
-		unsigned char *space = NULL;
-		unsigned long space_physical = 0, space_bytes = 0;
-
-		if (normals.tried)
-			return 0;
-		normals.tried = 1;
-		if (xr_texture_cache_normal_space(&space, &space_physical, &space_bytes) &&
-			space_bytes >= NORMAL_SMALL_POOL_BYTES)
-		{
-			normals.pool = space;
-			normals.physical = space_physical;
-			normals.bytes = space_bytes;
-		}
-		else
-		{
-			unsigned long prot = xr_texture_cache_is_wc() ? (PAGE_READWRITE | PAGE_WRITECOMBINE) : PAGE_READWRITE;
-
-			normals.pool = nx_physical_alloc(NORMAL_SMALL_POOL_BYTES, 0xffffffffUL, 4096, prot);
-			if (!normals.pool && (prot & PAGE_WRITECOMBINE))
-				normals.pool = nx_physical_alloc(NORMAL_SMALL_POOL_BYTES, 0xffffffffUL, 4096, PAGE_READWRITE);
-			normals.physical = normals.pool ? xr_physical_run(normals.pool, NORMAL_SMALL_POOL_BYTES) : 0;
-			normals.bytes = NORMAL_SMALL_POOL_BYTES;
-		}
-		normals.entry_limit = normals.bytes > NORMAL_SMALL_POOL_BYTES ? NORMAL_LARGE_ENTRIES : NORMAL_SMALL_ENTRIES;
-		if (!normals.physical)
-		{
-			xr_log("normals: no memory the GPU reads for %lu KB of normals: objects are drawn unshaded",
-				normals.bytes / 1024);
-			if (normals.pool && normals.pool != space)
-				nx_physical_free(normals.pool);
-			normals.pool = NULL;
-			return 0;
-		}
-		normals_empty();
-		xr_log("normals: %lu KB at physical %08lx for the shaded objects' normals, up to %d meshes", normals.bytes / 1024,
-			normals.physical, normals.entry_limit);
-	}
-	if (frame != normals.frame)
-		normals_new_frame(frame);
-	normals.w_asked++;
-	check = normal_check(mesh);
-	scale[0] = mesh->position_scale[0] * UNSIGNED_SHORT_SCALE;
-	scale[1] = mesh->position_scale[1] * UNSIGNED_SHORT_SCALE;
-	scale[2] = mesh->position_scale[2] * UNSIGNED_SHORT_SCALE;
-	bucket = normal_hash_of(mesh->vertices);
-	for (index = normal_hash[bucket]; index >= 0; index = normal_entries[index].next)
-	{
-		struct normal_entry *e = &normal_entries[index];
-
-		if (e->vertices == mesh->vertices && e->vertex_count == mesh->vertex_count && e->stride == mesh->vertex_stride)
-		{
-			entry = e;
-			break;
-		}
-	}
-	/* other vertices where these were: worked out again from this part on */
-	if (entry && (entry->check != check || entry->position_offset != mesh->position_offset ||
-		entry->scale[0] != scale[0] || entry->scale[1] != scale[1] || entry->scale[2] != scale[2]))
-	{
-		entry->check = check;
-		entry->position_offset = mesh->position_offset;
-		entry->scale[0] = scale[0];
-		entry->scale[1] = scale[1];
-		entry->scale[2] = scale[2];
-		entry->part_count = 0;
-		entry->serial = ++normals.serial;
-	}
-	if (!entry)
-	{
-		const unsigned long need = (mesh->vertex_count * 4UL + 63UL) & ~63UL;
-		unsigned long offset = 0;
-		int slot = normal_free_entry();
-
-		if (slot < 0 || !normal_take(need, &offset))
-		{
-			normals_sweep(frame);
-			if (slot < 0)
-				slot = normal_free_entry();
-			if (slot < 0 || !normal_take(need, &offset))
-			{
-				/* this frame's own meshes do not fit: as before, a third-person part goes unshaded if the pool
-				was emptied a moment ago, else all of it is taken again once the GPU has drawn from what it holds */
-				if (mesh->shade != 2 && normals.refill_frame && frame - normals.refill_frame < NORMAL_REFILL_FRAMES)
-				{
-					normals.w_refused++;
-					return 0;
-				}
-				normals.refill_frame = frame;
-				xr_fence_wait(xr_fence_after_draws());
-				normals_empty();
-				normals.w_resets++;
-				if (normals.resets++ < 8)
-					xr_log("normals: this frame's meshes fill the pool: all of it taken again");
-				slot = 0;
-				if (!normal_take(need, &offset))
-					return 0;
-			}
-		}
-		entry = &normal_entries[slot];
-		memset(entry, 0, sizeof(*entry));
-		entry->vertices = mesh->vertices;
-		entry->vertex_count = mesh->vertex_count;
-		entry->stride = mesh->vertex_stride;
-		entry->position_offset = mesh->position_offset;
-		entry->check = check;
-		entry->scale[0] = scale[0];
-		entry->scale[1] = scale[1];
-		entry->scale[2] = scale[2];
-		entry->offset = offset;
-		entry->bytes = need;
-		entry->serial = ++normals.serial;
-		entry->next = normal_hash[bucket];
-		normal_hash[bucket] = (short)slot;
-		normals.live++;
-	}
-	if (entry->used_frame != frame)
-	{
-		normals.frame_meshes++;
-		normals.frame_bytes += entry->bytes;
-	}
-	entry->used_frame = frame;
-	entry->fence = xr_fence_after_draws();
-	for (part = 0; part < entry->part_count; part++)
-	{
-		if (entry->parts[part].indices == mesh->indices &&
-			(entry->parts[part].count & ~NORMAL_STRIP) == mesh->index_count)
-		{
-			normals.w_found++;
-			return normals.physical + entry->offset;
-		}
-	}
-	/* (a mesh of more parts than are kept: the normals of the first ones serve) */
-	if (entry->part_count >= NORMAL_PARTS)
-		return normals.physical + entry->offset;
-	entry->parts[entry->part_count].indices = mesh->indices;
-	entry->parts[entry->part_count].count = mesh->index_count |
-		(mesh->primitive == XR_TRIANGLE_STRIP ? NORMAL_STRIP : 0UL);
-	entry->part_count++;
-	if (!normals_build(entry))
-	{
-		entry->part_count--;
-		return 0;
-	}
-	return normals.physical + entry->offset;
+	*draws = shaded.draws;
+	*refused = shaded.refused;
+	shaded.draws = shaded.refused = 0;
 }
 
 /* the mesh's triangles: its strips, or its list */
@@ -1182,7 +575,7 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	float constants[XR_MESH_CONSTANT_NODE - XR_MESH_CONSTANT_FIRST][4];
 #define CONSTANT(number) constants[(number) - XR_MESH_CONSTANT_FIRST]
 	unsigned long formats[XR_SLOT_COUNT], offsets[XR_SLOT_COUNT];
-	unsigned long physical, stride, light_physical = 0, color_physical = 0, normal_physical = 0;
+	unsigned long physical, stride, light_physical = 0, color_physical = 0;
 	float half_width, half_height, depth_low, depth_range;
 	float texture_width = 1.0f, texture_height = 1.0f;
 	int slot, packed, lit, colored, combine, terrain, shade, fog, sheen, detail, detail2, specular, shade_detail;
@@ -1226,31 +619,13 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	/* a colour a vertex, likewise */
 	colored = !lit && mesh->vertex_colors && mesh->kind != XR_MESH_SKINNED && mesh->vertex_color_stride >= 4 &&
 		mesh->vertex_color_stride <= 255;
-	/* (h3_fpshade) shaded by the way its surfaces face: prefer native offline
-	D3DVSDT_NORMPACKED3 (rigid stride 16, skinned stride 24) with zero CPU cost,
-	falling back to runtime normals_for() on legacy stride-12/20 maps */
-	int native_normals = 0;
-
+	/* (h3_fpshade) shaded by the way its surfaces face, if its vertices have normals: the position's fourth number,
+	never 0 then */
 	shade = mesh->shade && packed && !lit && !colored && (mesh->kind == XR_MESH_RIGID ||
-		(mesh->kind == XR_MESH_SKINNED && mesh->node_count <= XR_MESH_SHADE_NODE_MAXIMUM));
-	if (shade)
-	{
-		if ((mesh->kind == XR_MESH_RIGID && mesh->vertex_stride == 16) ||
-			(mesh->kind == XR_MESH_SKINNED && mesh->vertex_stride == 24))
-		{
-			native_normals = 1;
-			normal_physical = physical + 12UL;
-		}
-		else
-		{
-			normal_physical = normals_for(mesh);
-		}
-	}
-	if (mesh->shade && !normal_physical)
-	{
-		normals.refused++;
-		shade = 0;
-	}
+		(mesh->kind == XR_MESH_SKINNED && mesh->node_count <= XR_MESH_SHADE_NODE_MAXIMUM)) &&
+		((const unsigned short *)((const unsigned char *)mesh->vertices + mesh->position_offset))[3];
+	if (mesh->shade && !shade)
+		shaded.refused++;
 	/* the change colours: their map at the vertex's own coordinates through its own transform (constants 94, 95) */
 	if (!lit && !colored && mesh->change_texture && mesh->texture && combine == XR_COMBINE_MODULATE_2X &&
 		mesh->kind != XR_MESH_WORLD)
@@ -1426,7 +801,7 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 
 		xr_state_constants(XR_MESH_CONSTANT_SKINNING, skinning, 1);
 		if (!meshes.nodes_loaded || meshes.frame != xr_frame_count() + 1 || meshes.nodes != mesh->nodes ||
-			meshes.node_count != mesh->node_count || meshes.nodes_serial != mesh->nodes_serial ||
+			meshes.node_count < mesh->node_count || meshes.nodes_serial != mesh->nodes_serial ||
 			meshes.table_writes != xr_state_node_table_writes())
 		{
 			xr_state_table_constants(0, mesh->nodes, mesh->node_count * 3);
@@ -1479,12 +854,6 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 		float local_shade[XR_MESH_SHADE_CONSTANTS][4];
 
 		memcpy(local_shade, mesh->shade_constants, sizeof(local_shade));
-		if (native_normals)
-		{
-			/* D3DVSDT_NORMPACKED3 decodes directly to [-1, 1]; bypass 2*v - 1 remap. */
-			local_shade[1][0] = 1.0f;
-			local_shade[1][1] = 0.0f;
-		}
 		/* (the specular: the highlight's colour, and the eye and the light in entries the program has no other use for) */
 		if (specular)
 		{
@@ -1505,7 +874,7 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	/* ---------- the state */
 	if (shade)
 	{
-		normals.draws++;
+		shaded.draws++;
 		if (mesh->kind == XR_MESH_SKINNED)
 			xr_state_overlay_program(program_mesh_skinned_shaded,
 				sizeof(program_mesh_skinned_shaded) / sizeof(program_mesh_skinned_shaded[0]));
@@ -1650,11 +1019,9 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 	}
 	if (shade)
 	{
-		if (native_normals)
-			formats[XR_SLOT_TEXCOORD2] = XR_SLOT_NORMPACKED3(stride);
-		else
-			formats[XR_SLOT_TEXCOORD2] = XR_SLOT_BYTES(4, 4);
-		offsets[XR_SLOT_TEXCOORD2] = normal_physical;
+		/* (the position's last two numbers, as bytes: the normal is the second two) */
+		formats[XR_SLOT_TEXCOORD2] = XR_SLOT_BYTES(4, stride);
+		offsets[XR_SLOT_TEXCOORD2] = physical + mesh->position_offset + 4;
 	}
 	xr_state_vertex_arrays(formats, offsets);
 

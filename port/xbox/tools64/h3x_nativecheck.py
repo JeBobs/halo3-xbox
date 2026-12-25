@@ -397,6 +397,12 @@ def main():
     exact_levels = exact_bytes = 0
     total = 0
     composites = []
+    # the two textures of a pair, by their resource
+    pairs = [defaultdict(dict), defaultdict(dict)]
+    for side, both in zip((old, new), pairs):
+        for t in side.textures.values():
+            if t.pair_index is not None:
+                both[t.resource][t.pair_index] = t
     for key in sorted(new.textures):
         b = new.textures[key]
         word = b.d3d_format
@@ -406,13 +412,22 @@ def main():
         name = f"{key[0]} [{key[1]}]"
         a = old.textures.get(key)
         fmt = direct_format(word)
-        if a is None or fmt is None or (word >> 9) & 0xFF or b.type != 0 or b.pair_index is not None or b.split:
+        if a is None or fmt is None or (word >> 9) & 0xFF or b.type != 0 or b.split or (a.pair_index is None) != (b.pair_index is None):
             failures.append(f"{name}: marked for the console, but not a word it draws ({word:08x})")
             continue
         data = new.part(b, 0)
         if data is None or new.part(b, 1) is not None:
             failures.append(f"{name}: no primary part, or a secondary one")
             continue
+        size = b.primary_size
+        if b.pair_index is not None:
+            # each at the place the pair's header gives its level 0, up to the other's
+            both = [pairs[1][b.resource][i] for i in (0, 1)]
+            places = [address for _, address in xenos.Pair([(t.d3d_format, t.type, t.width, t.height, 1, t.levels, 0)
+                                                            for t in both]).base]
+            start, other = places[b.pair_index], places[1 - b.pair_index]
+            data = data[start:other] if start < other else data[start:]
+            size = min(size - start, read_levels(fmt, b.width, b.height, b.levels, data)[1]) if start < other else size - start
         linear = bool(b.width & (b.width - 1) or b.height & (b.height - 1))
         full = 1 if linear else max(b.width, b.height).bit_length()
         # (look64) --one-level: a texture of sides that are powers of two may hold level 0 alone
@@ -421,7 +436,7 @@ def main():
             failures.append(f"{name}: {b.levels} levels of {b.width}x{b.height} {fmt}, the layout has {full}")
             continue
         levels, used = read_levels(fmt, b.width, b.height, b.levels, data)
-        if used != b.primary_size or len(data) < used or any(data[used:]):
+        if used != size or len(data) < used or any(data[used:]):
             failures.append(f"{name}: the layout takes {used} bytes, the resource states {b.primary_size} (part {len(data)})")
             continue
         if h3x_native.channels(a.d3d_format) is None:
@@ -455,12 +470,17 @@ def main():
             results["made smaller by --sharper (layout only)"] += 1     # (its texels: h3x_sharper.py --check)
             continue
         source = h3x_textures.layout_of(a)
+        if a.pair_index is not None:
+            pair = h3x_textures.pair_of(pairs[0][a.resource][0], pairs[0][a.resource][1])
         parts = (old.part(a, 0), old.part(a, 1))
         code = h3x_native.SAME.get(a.d3d_format & 63, a.d3d_format & 63)
         meaning = h3x_native.channels(a.d3d_format)
         endian = xenos.endian(a.d3d_format)
 
         def retail_rows(level):
+            if a.pair_index is not None:
+                part, address = pair.level_source(a.pair_index, level)
+                return pixels.unswap(h3x_cut.read_level(pair.layouts[a.pair_index], level, 0, parts[part], address), endian)
             part, address = source.level_source(level, a.split)
             return pixels.unswap(h3x_cut.read_level(source, level, 0, parts[part], address), endian)
 

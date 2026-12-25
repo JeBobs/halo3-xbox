@@ -166,8 +166,6 @@ bytes as 0 to 1, in memory order. */
 #define XR_SLOT_FLOATS(count, stride) (0x02UL | ((unsigned long)(count) << 4) | ((unsigned long)(stride) << 8))
 #define XR_SLOT_SHORTS(count, stride) (0x05UL | ((unsigned long)(count) << 4) | ((unsigned long)(stride) << 8))
 #define XR_SLOT_BYTES(count, stride) (0x04UL | ((unsigned long)(count) << 4) | ((unsigned long)(stride) << 8))
-/* D3DVSDT_NORMPACKED3: 11:11:10 signed packed normal decoded in hardware to [-1, 1] */
-#define XR_SLOT_NORMPACKED3(stride) (0x06UL | (1UL << 4) | ((unsigned long)(stride) << 8))
 /* a colour: four bytes, blue, green, red, alpha in memory order (D3DCOLOR), as 0 to 1 */
 #define XR_SLOT_COLOR(stride) (0x00UL | (4UL << 4) | ((unsigned long)(stride) << 8))
 /* floats, none of them: nothing is fetched */
@@ -401,8 +399,10 @@ in the fourth stage times reflection (0xAARRGGBB: face on, along the surface, on
 first texture's alpha); detail: the second stage's texture multiplies the first twice over (not with change colours) */
 void xr_state_combine_specular(int combine, int detail, int masked, const unsigned long reflection[3], int count,
 	const float colors[4][3]);
-/* (build 93) XR_COMBINE_CHUD_SIMPLE's colours: primary, secondary, highlight (red, green, blue, 0 to 1) */
-void xr_state_combine_chud_colors(const float colors[3][3]);
+/* (build 93) XR_COMBINE_CHUD_SIMPLE's colours: primary, secondary, highlight (red, green, blue, 0 to 1), and its fade */
+void xr_state_combine_chud_colors(const float colors[3][3], float fade);
+/* XR_COMBINE_CHUD_METER's level (0 to 255), and its two colours: red, green, blue, alpha, 0 to 1 */
+void xr_state_combine_chud_meter(long level, const float filled[4], const float empty[4]);
 /* binds the texture to the stage (NULL: none) with its filter and addressing */
 void xr_state_texture(unsigned long stage, const struct xr_texture *texture, int filter, int address_u, int address_v);
 /* binds a 256-entry (entries_256!=0) or 128/64/32-entry palette for XR_FORMAT_P8 textures */
@@ -618,8 +618,8 @@ struct xr_mesh
 	int depth;                          /* xr_depth_mode */
 	int cull;                           /* xr_cull */
 	/* (h3_fpshade) a rigid or skinned mesh shaded by the way its surfaces face (xr_game.c, "shading"): the shaded
-	programs' constants. The normals are the renderer's own, worked out from the mesh's triangles (the console's maps
-	carry none). Not with a lightmap or a colour a vertex; a draw that cannot have them is drawn unshaded. */
+	programs' constants. The normals are the vertices' own (tools/h3x_normals.py). Not with a lightmap or a colour a
+	vertex; a draw that cannot have them is drawn unshaded. */
 	int shade;
 	float shade_constants[XR_MESH_SHADE_CONSTANTS][4];
 	/* a shaded mesh's specular (xr_game.c, "the specular"), added to its surface at twice these: the level's cube map
@@ -674,9 +674,8 @@ since this was last called */
 void xr_mesh_terrain_statistics(unsigned long *draws, unsigned long *passes, unsigned long *indices);
 /* the eye of a view and projection; 0: it has none (then eye is 0, 0, 0) */
 int xr_view_eye(const float *view_projection, float eye[3]);
-/* (h3_fpshade) the draws made shaded, the normals worked out (meshes, and their vertices) and the shaded draws made
-unshaded instead, since this was last called */
-void xr_mesh_shade_statistics(unsigned long *draws, unsigned long *builds, unsigned long *vertices, unsigned long *refused);
+/* (h3_fpshade) the draws made shaded and the shaded draws made unshaded instead, since this was last called */
+void xr_mesh_shade_statistics(unsigned long *draws, unsigned long *refused);
 
 /* ---------- the test screen's part of each unit */
 

@@ -51,7 +51,7 @@ import h3x_display  # noqa: E402
 import h3x_tint  # noqa: E402
 import h3x_albedo  # noqa: E402  (mpvis: h3_albedo.py)
 import h3x_textures  # noqa: E402
-from h3x_map import HEADER_SIZE, MAXIMUM_FILE_SIZE, PAGE, MapError, MapFile  # noqa: E402
+from h3x_map import HEADER_SIZE, MAXIMUM_FILE_SIZE, ORDER_MARK_AT, PAGE, MapError, MapFile  # noqa: E402
 
 DEFLATE_CODEC = bytes.fromhex("7eda2ab480cf49059343a8bda0c7b36c")
 FILE_ALIGNMENT = 0x1000   # retail pages start on 4 KB of their file
@@ -733,7 +733,6 @@ def write_map(m, parts, pages, options, log, tag_patches=()):
     tags = bytearray(m.tags)
     for offset, data in tag_patches:
         tags[offset:offset + len(data)] = data
-    header = bytearray(m.header)
     if len(pages) > m.pages.count:
         raise MapError(f"the new layout has {len(pages)} pages and the map's page table has room for {m.pages.count} "
                        "(it is rewritten where it lies: the tags do not move); use larger pages")
@@ -775,7 +774,13 @@ def write_map(m, parts, pages, options, log, tag_patches=()):
         tags[m.shared.at:m.shared.at + m.shared.count * m.shared.size] = bytes(m.shared.count * m.shared.size)
     struct.pack_into(">iI", tags, m.shared.field, 0, 0)
 
-    # the file: the input's sections in their order, the resource section replaced
+    return write_file(m, {0: m.read_section(0), 1: bytes(section), 2: bytes(tags), 3: m.read_section(3)}, options.output)
+
+
+def write_file(m, contents, output, mark=b""):
+    """The file: the input's header (mark: the four bytes at ORDER_MARK_AT) and its sections in their order, with these
+    contents. Returns the file's size and the resource section's."""
+    header = bytearray(m.header)
     order = sorted(range(4), key=lambda i: m.section_range(i)[0])
     position = HEADER_SIZE
     for i in order:
@@ -785,7 +790,6 @@ def write_map(m, parts, pages, options, log, tag_patches=()):
         position += size
     if position != m.size:
         raise MapError(f"the input's sections end at {position:#x}, the file at {m.size:#x}")
-    contents = {0: m.read_section(0), 1: bytes(section), 2: bytes(tags), 3: m.read_section(3)}
     position = HEADER_SIZE
     deltas = list(m.deltas)
     for i in order:
@@ -800,10 +804,11 @@ def write_map(m, parts, pages, options, log, tag_patches=()):
     header[0x168] = 0                                   # level_mask: streams from no other map
     header[0x174:0x18C] = bytes(24)                     # level_timestamps
     struct.pack_into(">4i", header, 0x46C, *deltas)
-    struct.pack_into(">II", header, 0x47C + 8, m.sections[1][0], len(section))
+    struct.pack_into(">II", header, 0x47C + 8, m.sections[1][0], len(contents[1]))
     kept_digest = retail_digest(m.header)
     header[0x49C:0x2FFC] = bytes(0x2FFC - 0x49C)        # trailing_fields and the tag resource file header
     header[RETAIL_DIGEST_AT:RETAIL_DIGEST_AT + 64] = RETAIL_DIGEST_MAGIC + kept_digest
+    header[ORDER_MARK_AT:ORDER_MARK_AT + len(mark)] = mark
     # a new identity: the hard disk's cached copy of the retail map must not pass for this file
     resource_hash = hashlib.sha1(contents[1]).digest()
     tags_hash = hashlib.sha1(contents[2]).digest()
@@ -818,7 +823,7 @@ def write_map(m, parts, pages, options, log, tag_patches=()):
             checksum = h3x_hash.xor_words(contents[i], checksum)
     struct.pack_into(">I", header, 0x2C4, checksum)
 
-    temporary = options.output + ".part"
+    temporary = output + ".part"
     with open(temporary, "wb") as out:
         out.write(header)
         for i in order:
@@ -826,8 +831,8 @@ def write_map(m, parts, pages, options, log, tag_patches=()):
                 out.write(contents[i])
         if out.tell() != file_size:
             raise MapError("the output's size does not add up")
-    os.replace(temporary, options.output)
-    return file_size, len(section)
+    os.replace(temporary, output)
+    return file_size, len(contents[1])
 
 
 def necessary_bytes(m, primary_pages, page_sizes):

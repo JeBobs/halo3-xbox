@@ -78,7 +78,7 @@ def write_level(layout, level, layer, out, address, blocks):
 class Shape:
     """What becomes of one texture of a resource."""
     __slots__ = ("texture", "drop", "width", "height", "levels", "method", "halvings", "cls", "word", "native", "filtered",
-                 "power2", "dxt1", "sharper")
+                 "power2", "dxt1", "sharper", "levels_in_blue")
 
     def __init__(self, texture):
         self.texture = texture
@@ -87,6 +87,7 @@ class Shape:
         self.cls, self.word, self.native = "", texture.d3d_format, None
         self.filtered = False       # made from level 0 by the box filter alone, not from the retail texture's own levels
         self.power2 = False         # --npot power2: resampled to sides that are powers of two (h3x_native.build_power2)
+        self.levels_in_blue = False # the HUD's ammunition: its blue kept to the last bit (h3x_native.build)
         self.sharper = 0.0          # --sharper: how much, where the texture is made smaller (h3x_native.sharper_levels)
         self.dxt1 = None            # (look64) --dxt1: "unused" or "opaque" (h3x_native.settle_dxt1)
 
@@ -293,7 +294,8 @@ def shape_of(texture, options, lone, classes, sizes, allow):
     # (the HUD's sheets only, ui\chud\: the menus' sheets of icons stay as they were, a smaller cost to the main menu,
     # which a 64 MB console holds only just)
     sprite_w, sprite_h = t.width, t.height
-    if by_area and getattr(t, "sprite", None) and t.tag_name.lower().startswith("ui" + chr(92) + "chud" + chr(92)):
+    hud = t.tag_name.lower().startswith("ui" + chr(92) + "chud" + chr(92))
+    if by_area and getattr(t, "sprite", None) and hud:
         sprite_w = max(1, int(round(t.sprite[0] * t.width)))
         sprite_h = max(1, int(round(t.sprite[1] * t.height)))
     drop = 0
@@ -301,14 +303,22 @@ def shape_of(texture, options, lone, classes, sizes, allow):
             (sprite_w >> drop) * (sprite_h >> drop) > limit * limit if by_area else max(t.width >> drop, t.height >> drop) > limit):
         drop += 1
     # --ui-halve: interface art drawn for 1280x720 is shown at half that: once more by two, down to 32 a side (a
-    # sheet's largest sprite's side)
+    # sheet's largest sprite's side). The HUD's meters and their outlines once at most: at a quarter (64 MB) the
+    # ammunition had a texel a bullet, and the shield bar's outline and corners were gone
     if by_area:
-        for _ in range(getattr(options, "ui_halve", 0)):
+        short = t.tag_name.split(chr(92))[-1].lower()
+        halve = getattr(options, "ui_halve", 0)
+        for _ in range(min(halve, 1) if hud and ("meter" in short or "border" in short) else halve):
             if max(sprite_w >> drop, sprite_h >> drop) > 32 and min(t.width >> (drop + 1), t.height >> (drop + 1)) >= 1:
                 drop += 1
         # a meter's mask is a gradient the HUD's shaders compare against: its smaller sizes are made by the box
         # filter from level 0, never taken from a level that was compressed by itself
-        shape.filtered = drop > 0 and "meter" in t.tag_name.split(chr(92))[-1].lower()
+        shape.filtered = drop > 0 and "meter" in short
+        # the ammunition's: 32 bits on the Xbox 360, because the blue is each bullet's number, 1 to 60, which the HUD
+        # compares with the rounds left (chud_meter); DXT's blue goes in steps of 8. No smaller levels: the HUD draws
+        # it at its size
+        shape.levels_in_blue = hud and "meter" in short and t.type == 0 and \
+            h3x_native.SAME.get(t.d3d_format & 63, t.d3d_format & 63) == 6
     width, height = t.width >> drop, t.height >> drop
     code = xenos.texture_format(t.d3d_format)
     # the console's own layout: a lone 2D texture it can draw, unless the game reads it on the processor
@@ -327,7 +337,10 @@ def shape_of(texture, options, lone, classes, sizes, allow):
             shape.power2 = True
         shape.drop, shape.width, shape.height, shape.method = drop, width, height, "native"
         shape.levels = h3x_native.level_count(width, height)
-        shape.native = h3x_native.target(t.d3d_format, width, height)
+        shape.native = ("A8L8", "decode") if shape.levels_in_blue else h3x_native.target(t.d3d_format, width, height)
+        if shape.levels_in_blue:
+            _ONE_LEVEL[id(shape)] = shape
+            shape.levels = 1
         # (not the interface's, drawn texel for pixel and in sheets; not a gradient of a few rows, a table to look up in)
         if (drop or shape.power2) and not by_area and min(t.width, t.height) > 4:
             shape.sharper = getattr(options, "sharper", 0.0)
@@ -460,6 +473,15 @@ def plan(m, textures, options, fixups):
         if problem:
             cut.reason = problem
             continue
+        # a pair for the console: each texture as a lone one's, where the pair's header puts its level 0 (_native_pair)
+        if cut.pair and options.layout == "console" and all(
+                s.method != "none" and allow[id(s.texture)][1] is not None and s.texture.type == 0 and
+                pixels.supported(xenos.texture_format(s.texture.d3d_format)) and
+                h3x_native.power_of_two(s.width) and h3x_native.power_of_two(s.height) and
+                h3x_native.target(s.texture.d3d_format, s.width, s.height) for s in shapes):
+            for s in shapes:
+                s.method, s.native = "native", h3x_native.target(s.texture.d3d_format, s.width, s.height)
+                s.levels = h3x_native.level_count(s.width, s.height)
         if not any(s.method for s in shapes):
             if not (cut.pair and options.layout == "console" and t.secondary_size > 0):
                 continue
@@ -476,7 +498,7 @@ def plan(m, textures, options, fixups):
         cut.method = "native" if shapes[0].method == "native" else \
             "resample" if any(s.method == "resample" for s in shapes) else "copy"
         # (look64) --dxt1: which DXT5 or DXT3 texture may become DXT1 (h3x_native.settle_dxt1)
-        if cut.method == "native" and getattr(options, "dxt1", "off") != "off":
+        if cut.method == "native" and not cut.pair and getattr(options, "dxt1", "off") != "off":
             shapes[0].dxt1 = "unused" if alpha_free and all(x.tag in alpha_free for x in group) else \
                 "masked" if all(x.tag in alpha_free or x.tag in alpha_masked for x in group) else "opaque"
         # a texture resampled to powers of two no longer has the shape its bitmap_data states: the record keeps the
@@ -534,11 +556,34 @@ def _fill(shape, source_layout, source_of, target_layout, target_of, parts, out)
     return worst
 
 
+def _native_pair(cut, parts):
+    """The two textures of a pair in the console's layout, each from the place the pair's header names (whose second
+    may be a page further on: the console reads each from there, all its levels one after another)."""
+    source, made = h3x_textures.pair_of(*cut.textures), []
+    for i, shape in enumerate(cut.shapes):
+        t = shape.texture
+
+        def read(level, i=i):
+            part, address = source.level_source(i, level)
+            if parts[part] is None:
+                raise MapError(f"{t.tag_name}: level {level} is in a part the map does not have")
+            return read_level(source.layouts[i], level, 0, parts[part], address)
+        data, _, shape.levels, shape.word = h3x_native.build(t.d3d_format, t.width, t.height, shape.drop, t.levels, read)
+        made.append(data)
+    places = xenos.Pair([(s.word, 0, s.width, s.height, 1, s.levels, 0) for s in cut.shapes]).base
+    first, second = sorted((address, data) for (_, address), data in zip(places, made))
+    if first[0] or second[0] < len(first[1]):
+        raise MapError(f"{cut.texture.tag_name}: the pair's textures do not fit their places")
+    return first[1] + bytes(second[0] - len(first[1])) + second[1]
+
+
 def build(cut, primary, secondary):
     """The new primary part of a resource that changes. primary, secondary: its retail parts (secondary None if
     it has none)."""
     parts = (primary, secondary)
-    if cut.pair:
+    if cut.pair and cut.method == "native":
+        out = _native_pair(cut, parts)
+    elif cut.pair:
         a, b = cut.textures
         source = h3x_textures.pair_of(a, b)
         target = xenos.Pair([(s.texture.d3d_format, s.texture.type, s.width, s.height, s.texture.depth, s.levels, 0)
@@ -565,7 +610,8 @@ def build(cut, primary, secondary):
                 data, name, count, word = h3x_native.build(t.d3d_format, t.width, t.height, shape.drop,
                                                            1 if shape.filtered else t.levels, read, dxt1=shape.dxt1,
                                                            display=getattr(t, "to_display", False), sharper=shape.sharper,
-                                                           fade=getattr(t, "fade", False))
+                                                           fade=getattr(t, "fade", False),
+                                                           levels_in_blue=shape.levels_in_blue)
             shape.levels, shape.word = count, word
             if shape.native and name != shape.native[0]:     # (look64) --dxt1
                 shape.native = (name, "dxt1 " + shape.dxt1)
