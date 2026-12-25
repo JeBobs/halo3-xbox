@@ -1378,3 +1378,12 @@ Covenant 36 need less memory (up to 400 KB) and four more (up to 132 KB).
 - A program from before it draws maps made with it as it drew them before; this program draws an older 64 MB campaign map
   with all of its specular, so the two go together.
 - **Every level's water has its own numbers now**, not Valhalla's: `render/WATER.md`, "From the material".
+
+## The swap file's writes, grouped (2026-12-25)
+
+A page the clock took out went to the swap file by itself: 27,000 to 35,000 writes of 4 KB in a tour of Sierra 117 or The
+Ark. A disk's cost is the seek, and the game writes memory in runs (a resource unpacked into the page cache, a heap's blocks),
+so the written pages beside it now go in the same write, up to `HALO3_XBOX_TAG_WRITE_KB` (32; 4: as before), as NT writes
+its modified pages. They stay in their frames and are clean: the clock takes them later without a write. On the rig, whose
+disk is fast, for each page fault: Sierra 117 0.89 writes before and 0.19 after, 0.81 ms and 0.54; The Ark 0.78 and 0.18,
+0.78 ms and 0.50; Valhalla, Guardian and Heretic 0.40 and 0.09. Cost: a buffer of 32 KB.
