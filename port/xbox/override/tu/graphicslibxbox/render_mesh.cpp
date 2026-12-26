@@ -1689,6 +1689,62 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
     return look;
 }
 
+// Detail levels (port/xbox/tools/h3x_lod.py): behind a model's indices the converter left shorter lists of triangles, each
+// with the distance its surface may lie from the mesh's. The coarsest is drawn whose distance is under
+// HALO3_XBOX_MESH_DETAIL pixels (1.5; 0: always the whole mesh) at the nearest the model's bounds come to the camera.
+static void port_xbox_choose_detail(const s_mesh *mesh, const s_part *part, const D3DIndexBuffer *buffer, xr_game_mesh *draw)
+{
+    static float pixels = -1.0f;
+    if (pixels < 0.0f)
+    {
+        const char *text = port_xbox_getenv("HALO3_XBOX_MESH_DETAIL");
+        pixels = text ? (float)atof(text) : 1.5f;
+    }
+    const unsigned short *numbers = (const unsigned short *)(size_t)buffer->Address;
+    long count = (long)(buffer->Size / 2);
+    c_player_view *view = c_player_view::get_current();
+    if (pixels <= 0.0f || mesh->vertex_type == _vertex_type_world || !port_xbox_nodes || !view || count < 4 ||
+        numbers[count - 2] != 0x4C4F || numbers[count - 1] != 0x4453)
+        return;
+    const long levels = numbers[count - 4], parts = numbers[count - 3], row = 2 + 4 * parts, index = part - (const s_part *)mesh->parts.address;
+    const unsigned short *level = numbers + count - 4 - levels * row;
+    if (parts != mesh->parts.count || index < 0 || index >= parts || level < numbers)
+        return;
+
+    // how many pixels a unit of the model is, where its bounds are nearest
+    const float *size = draw->compression, *corner = draw->compression + 4, *node = port_xbox_nodes;
+    const real_matrix4x3 &camera = view->render_projection_state.world_to_view;
+    real_point3d middle;
+    float at[3];
+    for (long k = 0; k < 3; k++)
+        at[k] = node[4 * k] * (corner[0] + size[0] * 0.5f) + node[4 * k + 1] * (corner[1] + size[1] * 0.5f) +
+            node[4 * k + 2] * (corner[2] + size[2] * 0.5f) + node[4 * k + 3];
+    middle.x = at[0], middle.y = at[1], middle.z = at[2];
+    const float scale = sqrtf(node[0] * node[0] + node[4] * node[4] + node[8] * node[8]);
+    const float radius = sqrtf(size[0] * size[0] + size[1] * size[1] + size[2] * size[2]) * 0.5f * scale;
+    float depth = camera.rotation.forward.k * middle.x + camera.rotation.left.k * middle.y + camera.rotation.up.k * middle.z + camera.position.z;
+    depth = fabsf(depth) - radius;
+    if (depth <= 0.0f)
+        return;
+    const float allowed = pixels * depth / (view->render_projection_state.world_to_screen_size.j * scale);
+    const unsigned short *chosen = 0;
+    for (long k = 0; k < levels; k++, level += row)
+    {
+        const union { unsigned long bits; float value; } error = { (unsigned long)level[0] << 16 | level[1] };
+        if (error.value > allowed)
+            break;
+        chosen = level + 2 + 4 * index;
+    }
+    if (!chosen)
+        return;
+    const unsigned long start = (unsigned long)chosen[0] << 16 | chosen[1], length = (unsigned long)chosen[2] << 16 | chosen[3];
+    if (start > (unsigned long)count || length > (unsigned long)count - start)
+        return;
+    draw->indices = numbers + start;
+    draw->index_count = length;
+    draw->primitive_type = c_rasterizer_index_buffer::_primitive_type_triangle_list;
+}
+
 static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, int mode, const unsigned long *selection,
     const geometry_material *materials, const c_rasterizer_index_buffer *buffer, const c_rasterizer_vertex_buffer *resource,
     const c_rasterizer_vertex_buffer *light)
@@ -2154,7 +2210,9 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
     {
         draw.indices = indices + part->index_start;
         draw.index_count = part->index_count;
-        xr_game_draw_mesh(&draw);
+        port_xbox_choose_detail(mesh, part, index_buffer, &draw);
+        if (draw.index_count)
+            xr_game_draw_mesh(&draw);
         return;
     }
     int start = -1;

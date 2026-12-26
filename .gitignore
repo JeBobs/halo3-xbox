@@ -14,5 +14,6 @@ live_account*.json
 __pycache__/
 *.pyc
 port/xbox/tools/*.so
+port/xbox/tools/*.dll
 *.orig
 slopbox_accounts.json*

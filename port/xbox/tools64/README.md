@@ -17,7 +17,8 @@ Since 2026-12-24 it also makes the 128 MB console's levels, multiplayer and camp
 in pairs (`--geometry-strip all,light-pairs`), with what only `tools/` had: the baked albedos (`tools/h3x_albedo.py`,
 `--albedo-bake=on`; off here unless asked for; the 64 MB maps have `mean`, colours without textures), the terrain layers' maps at the
 side chosen for them, and the glows' grain (`$H3X_GLOW_NOISE`). And the campaign's models have their equal vertices
-joined (`twins`), their bones in runs (`node-runs`), and for two levels fewer triangles (`--geometry-reduce`,
+joined (`twins`), their bones in runs (`node-runs`), a shorter list of triangles for when they are far
+(`--detail-levels`, `tools/h3x_lod.py`; the multiplayer maps' too), and for two levels fewer triangles (`--geometry-reduce`,
 `h3x_reduce.py`): "All eleven levels at 64 MB" in [SMALL_CONSOLE.md](../SMALL_CONSOLE.md). `tools/` still makes the 128 MB main menu.
 
 ## `--sharper N`: how a texture is made smaller

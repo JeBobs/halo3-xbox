@@ -1262,6 +1262,20 @@ DOES NOT FIT" there, and fit on the console.
 **The detail settings of split screen** (the `perf` tag, four profiles, for one to four players) are in use: the port always
 plays with the four-player profile, the strongest (`HALO3_XBOX_DETAIL_PLAYERS`, 1 to 4).
 
+**Detail levels** (2026-12-25; `--detail-levels`, `tools/h3x_lod.c` and `.py`; `port_xbox_choose_detail`, `render_mesh.cpp`).
+Halo's last run has a floor of some 900 plates, each an object of its own with 992 triangles and more, and the original
+has nothing shorter for them. The converter now leaves a shorter list of triangles behind a mesh's own:
+
+- **Its error is a bound**: no surface, border or seam lies further from the original's than 2.5% of half the model's
+  diagonal. The renderer takes the list where that is under 1.5 pixels (`HALO3_XBOX_MESH_DETAIL`; 0: never), a model about
+  120 pixels across or less. An average error (quadrics) looked fine in numbers and lost whole faces: judge it by pictures.
+- **A list that pays**: 500 triangles saved for each KB, times the objects the scenario places. By the share saved alone the
+  plates lost to characters. It takes 30 to 300 KB of a map's fullest area on 64 MB (Halo 284; two lists a mesh: 1,084).
+- **What a seam sweeps counts too** (`SWEEP`): an edge 60 pixels long that moves by 1.5 shows, a notch as deep does not.
+- Halo's heaviest stretch: 774,000 indices a frame, 627,000 with it (emulator; not timed on the console yet). Halo then has
+  820 KB of the console's graphics memory to spare, The Covenant 670; neither fits in xemu at 64 MB. Not for the level's own
+  pieces (their light is a stream of its own, so they can have no new vertices), the sky or what the player holds.
+
 **A rare freeze at the start** (about 1 start in 20; a guard is in, not proven): the console stopped inside
 `DirectSoundCreate` (`nx_sound_start`, `rxdk/rx_audio.cpp`), the network with it. That call lets the chip's front end run
 with its interrupt off and then waits without an end for room in the command queue (0xFE820010); a command the last title

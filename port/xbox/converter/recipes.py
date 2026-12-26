@@ -134,7 +134,9 @@ def map_options(console, name):
     raises = [f"@look/raises/{name}.{console}.args"] if name in _RAISES.get(console, ()) else []
     # (Sunder's "Bicubic Sharper" at its own strength, tools64/h3x_sharper.py)
     light = _LIGHT + _LIGHT_OWN.get(name, []) + _MATERIALS[console] if name != "mainmenu" else []
-    return raises + _recipe(console, name) + light + (["--sharper=0.5"] if console == 64 else [])
+    # (what is small on the screen is drawn with fewer triangles, tools/h3x_lod.py)
+    levels = ["--detail-levels"] if name != "mainmenu" else []
+    return raises + _recipe(console, name) + light + levels + (["--sharper=0.5"] if console == 64 else [])
 
 
 def _recipe(console, name):
@@ -225,12 +227,12 @@ SETTINGS = {
     # what each map's graphics leave free keeps its tags and its sounds from the hard disk: tools/h3x_memory128.py works
     # the lists out from the converted maps (again when a map's size changes)
     128: ["HALO3_XBOX_LARGE_PAGING=1",
-         "HALO3_XBOX_TAG_MEMORY_MAPS=005_intro=37696 010_jungle=26624 020_base=25408 030_outskirts=17664 "
-         "040_voi=21312 050_floodvoi=19904 070_waste=31040 100_citadel=24640 110_hc=35840 120_halo=30016 "
+         "HALO3_XBOX_TAG_MEMORY_MAPS=005_intro=37696 010_jungle=26048 020_base=25088 030_outskirts=17536 "
+         "040_voi=21120 050_floodvoi=19584 070_waste=30528 100_citadel=24256 110_hc=35648 120_halo=29888 "
          "130_epilogue=32640",
-         "HALO3_XBOX_SOUND_MEMORY_MAPS=mainmenu=7808 riverworld=18304 chill=17536 snowbound=7232 "
-         "isolation=16000 construct=15488 salvation=16320 guardian=15488 cyberdyne=16128 shrine=15232 "
-         "deadlock=8128 zanzibar=6784 005_intro=8064 130_epilogue=13440",
+         "HALO3_XBOX_SOUND_MEMORY_MAPS=mainmenu=7808 riverworld=18176 chill=17536 snowbound=7168 "
+         "isolation=15936 construct=15488 salvation=16320 guardian=15488 cyberdyne=15872 shrine=15040 "
+         "deadlock=8128 zanzibar=6784 005_intro=7936 130_epilogue=13312",
          "HALO3_XBOX_SOUND_MEMORY_KB=4096"],
     # (build 89) each map's tag memory from the 64 MB program's measured memory, never less than build 88 had but for
     # Last Resort; the decorators off (they halve the 64 MB program's frame rate)

@@ -87,13 +87,16 @@ import math
 import os
 import re
 import struct
+import subprocess
 import sys
 from array import array
 from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
-import h3x_normals  # noqa: E402  (port/xbox/tools)
+import h3x_lod  # noqa: E402  (port/xbox/tools)
+import h3x_normals  # noqa: E402
+import h3x_objcut  # noqa: E402
 import h3x_reduce  # noqa: E402
 from h3x_map import MapError, MapFile  # noqa: E402
 
@@ -176,6 +179,8 @@ def add_arguments(parser):
     parser.add_argument("--geometry-light-words", default=",".join(str(w) for w in DEFAULT_LIGHT_WORDS), metavar="N[,N]",
                         help="with the class light: which of the five words of a per-vertex lighting vertex stay "
                              "(default 1, the constant term; 0,1 keeps the first two in their places)")
+    parser.add_argument("--detail-levels", action="store_true",
+                        help="shorter lists of triangles for the models' meshes when they are small on the screen (h3x_lod.py)")
     parser.add_argument("--geometry-reduce", type=float, metavar="SHARE",
                         help="fewer triangles for the models: the surface moves at most this share of the model's "
                              "diagonal, half of that on a character (0.005: 8 mm on a person, 6 cm on a Hornet; "
@@ -377,16 +382,17 @@ class Shape:
     "empty". klass: the class that could take bytes out of it (None: no class does); why: if it is left whole
     all the same, the reason. partner: the other light buffer of a pair ("paired": the one whose colours lie in
     its partner's words); terms: the retail word 1 of each of its vertices then (build). twins: a vertex buffer
-    keeps only these of its vertices; indices: an index buffer's new bytes (_merge_twins, _reduce).
+    keeps only these of its vertices; indices: an index buffer's new bytes (_merge_twins, _reduce, _add_levels).
+    behind: vertices that follow those, in the retail layout (_add_levels).
     order: the nodes' order that follows a vertex buffer; tag_patches: what says so in the tags (_order_nodes)."""
     __slots__ = ("buffer", "action", "klass", "words", "count", "stride", "size", "offset", "why",
-                 "partner", "terms", "twins", "indices", "order", "tag_patches")
+                 "partner", "terms", "twins", "indices", "behind", "order", "tag_patches")
 
     def __init__(self, buffer):
         self.buffer, self.action, self.klass, self.words, self.why = buffer, "whole", None, None, ""
         self.count, self.stride, self.size, self.offset = buffer.count, buffer.stride, buffer.size, buffer.offset
         self.partner = self.terms = self.twins = self.indices = None
-        self.order, self.tag_patches = b"", []
+        self.behind, self.order, self.tag_patches = b"", b"", []
 
     @property
     def extent(self):
@@ -586,6 +592,95 @@ def _renumbered(data, numbers):
     return indices.tobytes()
 
 
+def _placements(m):
+    """How many objects with each model the scenario places: Counter by the model's ('mode') tag. A biped counts as three
+    more: squads place those."""
+    placed, scenario = Counter(), next((tag for tag, group in m.tag_groups.items() if group == "scnr"), None)
+
+    def model(tag):
+        for group, at in ((b"hlmt", 0x34), (b"mode", 0)):       # (the object's model, and that one's render model)
+            o = m.at(m.tag_addresses[tag], at + 0x10) + at if m.tag_addresses.get(tag) else 0
+            if not o or m.tags[o:o + 4] != group or m.u32(o + 12) == 0xFFFFFFFF:
+                return None
+            tag = m.u32(o + 12) & 0xFFFF
+        return tag
+
+    for tag in [tag for tag, group in m.tag_groups.items() if group == "bipd"]:
+        placed[model(tag)] += 3
+    if scenario is not None:
+        h3x_objcut._check_sizes(m)
+        s = m.at(m.tag_addresses[scenario], 0x700)
+        for _, placed_at, palette_at, size in h3x_objcut.KINDS:
+            rows, palette = m.block(s + placed_at, size), m.block(s + palette_at, h3x_objcut.PALETTE_ENTRY)
+            for entry, count in Counter(m.s16(rows.offset(i)) for i in range(rows.count)).items():
+                if 0 <= entry < palette.count and m.u32(palette.offset(entry) + 12) != 0xFFFFFFFF:
+                    placed[model(m.u32(palette.offset(entry) + 12) & 0xFFFF)] += count
+    return placed
+
+
+def _add_levels(m, strips, read):
+    """--detail-levels: shorter lists of triangles for a model's mesh when it is small on the screen (h3x_lod.py), behind
+    its indices; what vertices they need of their own, behind its vertices. For the meshes that have a vertex and an index
+    buffer of their own. Not what the player holds (fp), nor a sky. Returns a line for the log."""
+    meshes_done, before, after = 0, 0, Counter()
+    try:
+        h3x_lod.library()
+    except (OSError, subprocess.CalledProcessError) as error:
+        return f"detail levels: none, the library was not built ({error})"
+    placed = _placements(m)
+    for strip in strips:
+        g = strip.geometry
+        if strip.reason or not g.has_data or g.group in LEVEL_GROUPS or len(g.structures) != 1 or \
+                re.search(r"\\(fp[_\\]|sky\\)", g.name):
+            continue
+        s = g.structures[0]
+        meshes, bounds = m.block(s + 4, MESH), m.block(s + 0x10, 0x2C)
+        vertex = [x for x in strip.shapes if x.buffer.kind == "vertex"]
+        index = [x for x in strip.shapes if x.buffer.kind == "index"]
+        users, data = Counter(), None
+        for o in map(meshes.offset, range(meshes.count)):
+            users.update(("v", b) for b in set(struct.unpack_from(">8h", m.tags, o + 0x18)))
+            users.update(("i", i) for i in struct.unpack_from(">2h", m.tags, o + 0x28))
+        for o in map(meshes.offset, range(meshes.count)):
+            streams = [b for b in struct.unpack_from(">8h", m.tags, o + 0x18) if b != -1 and vertex[b].size]
+            i, other = struct.unpack_from(">2h", m.tags, o + 0x28)
+            parts = m.block(o, 0x10)
+            if bounds.count != 1 or len(streams) != 1 or i == -1 or other != -1 or not 0 < parts.count < 256 or \
+                    users["v", streams[0]] != 1 or users["i", i] != 1:
+                continue
+            shape, triangles = vertex[streams[0]], index[i]
+            if shape.klass not in ("rigid", "skinned") or shape.action != "strip" or not triangles.size:
+                continue
+            data = data or read(g)
+            if not data:
+                break
+            v, b = shape.buffer, triangles.buffer
+            vertices = bytes(data[v.offset:v.offset + v.size])
+            if shape.twins is not None:
+                vertices = b"".join([vertices[x * v.stride:(x + 1) * v.stride] for x in shape.twins])
+            indices = array("H", triangles.indices or bytes(data[b.offset:b.offset + b.size]))
+            if sys.byteorder == "little":
+                indices.byteswap()
+            # (_reduce has new places for the parts' indices: in its patches)
+            moved = {at: patch for at, patch in triangles.tag_patches}
+            ranges = [struct.unpack(">2H", moved.get(at, bytes(m.tags[at:at + 4]))) for at in (parts.offset(p) + 4 for p in range(parts.count))]
+            made = h3x_lod.levels_of(vertices, v.stride, struct.unpack_from(">6f", m.tags, bounds.offset(0) + 4), indices,
+                                     b.count == 5, ranges, max(1, placed[g.record["owner"] & 0xFFFF]))
+            if not made:
+                continue
+            shape.behind, more, total, kept = made
+            shape.count += len(shape.behind) // v.stride
+            shape.size = shape.count * shape.stride
+            indices += more
+            if sys.byteorder == "little":
+                indices.byteswap()
+            triangles.indices = indices.tobytes()
+            triangles.size = len(triangles.indices)
+            meshes_done, before = meshes_done + 1, before + total
+            after.update(dict(enumerate(kept)))
+    return f"detail levels: {meshes_done} meshes of {before} triangles, {' and '.join(str(after[k]) for k in sorted(after))} from afar"
+
+
 def _reduce(m, strips, read, share, jobs):
     """--geometry-reduce: fewer triangles (h3x_reduce.py) for the models' meshes that have a vertex and an index buffer
     of their own, after their twins are one. Not what the player holds (fp), drawn larger than anything, nor a sky."""
@@ -736,6 +831,8 @@ def plan(m, geometries, options=None, read=None):
             _merge_twins(m, strip, read)
     if getattr(options, "geometry_reduce", None):
         _reduce(m, strips, read, options.geometry_reduce, getattr(options, "jobs", 1))
+    if getattr(options, "detail_levels", False):
+        PERMUTATION_LINES.append(_add_levels(m, strips, read))
     if "node-runs" in classes:
         for strip in strips:
             _order_nodes(m, strip, read)
@@ -825,6 +922,8 @@ def build(strip, primary):
             data = h3x_normals.into_positions(data, b.stride)
         if shape.twins is not None:
             data = b"".join([data[v * b.stride:(v + 1) * b.stride] for v in shape.twins])
+        if shape.behind:
+            data += h3x_normals.into_positions(shape.behind, b.stride)
         if shape.indices is not None:
             data = shape.indices
         if shape.order:

@@ -84,6 +84,54 @@ static void set4(float *out, float x, float y, float z, float w)
 	out[3] = w;
 }
 
+/* Copies words pairs of indices into the push buffer and says whether a 0xFFFF (a strip's break) was among them. A frame
+sends over a megabyte of indices the processor has not in its caches, so they are read once, and asked for ahead of time. */
+static int copy_indices(unsigned long *to, const unsigned short *from, unsigned long words)
+{
+	unsigned long blocks = words / 8, breaks = 0;
+	int found = 0;
+
+	if (blocks)
+	{
+		__asm__ __volatile__(
+			"pxor %%mm7, %%mm7\n\t"
+			"pcmpeqd %%mm6, %%mm6\n\t"
+			"1:\n\t"
+			"prefetchnta 256(%0)\n\t"
+			"movq (%0), %%mm0\n\t"
+			"movq 8(%0), %%mm1\n\t"
+			"movq 16(%0), %%mm2\n\t"
+			"movq 24(%0), %%mm3\n\t"
+			"movq %%mm0, (%1)\n\t"
+			"movq %%mm1, 8(%1)\n\t"
+			"movq %%mm2, 16(%1)\n\t"
+			"movq %%mm3, 24(%1)\n\t"
+			"pcmpeqw %%mm6, %%mm0\n\t"
+			"pcmpeqw %%mm6, %%mm1\n\t"
+			"pcmpeqw %%mm6, %%mm2\n\t"
+			"pcmpeqw %%mm6, %%mm3\n\t"
+			"por %%mm1, %%mm0\n\t"
+			"por %%mm3, %%mm2\n\t"
+			"por %%mm0, %%mm7\n\t"
+			"por %%mm2, %%mm7\n\t"
+			"addl $32, %0\n\t"
+			"addl $32, %1\n\t"
+			"decl %2\n\t"
+			"jnz 1b\n\t"
+			"packsswb %%mm7, %%mm7\n\t"
+			"movd %%mm7, %3\n\t"
+			"emms\n\t"
+			: "+r"(from), "+r"(to), "+r"(blocks), "=r"(breaks) : : "memory", "cc", "mm0", "mm1", "mm2", "mm3", "mm6", "mm7");
+		found = breaks != 0;
+	}
+	for (words &= 7; words; words--, from += 2)
+	{
+		found |= from[0] == 0xFFFF || from[1] == 0xFFFF;
+		*to++ = from[0] | (unsigned long)from[1] << 16;
+	}
+	return found;
+}
+
 /* the indices of one primitive run, between its begin and end */
 static void push_indices(int primitive, const unsigned short *indices, unsigned long count)
 {
@@ -98,7 +146,7 @@ static void push_indices(int primitive, const unsigned short *indices, unsigned 
 
 		p = xr_push_begin(batch + 1);
 		p[0] = XR_METHOD_SAME(batch, NV097_ARRAY_ELEMENT16);
-		memcpy(p + 1, indices, batch * 2 * sizeof(unsigned short));
+		(void)copy_indices(p + 1, indices, batch);
 		xr_push_end(p + 1 + batch);
 		indices += batch * 2;
 		count -= batch * 2;
@@ -255,6 +303,26 @@ void xr_mesh_shade_statistics(unsigned long *draws, unsigned long *refused)
 	shaded.draws = shaded.refused = 0;
 }
 
+/* A strip of one run, as the game's all are but for a few, in one go. 0: there is a break in it (or it is too long for
+one method header); nothing was sent. */
+static int push_strip(const unsigned short *indices, unsigned long count)
+{
+	unsigned long *p;
+
+	if (count < 4 || count / 2 > 2047)
+		return 0;
+	p = xr_push_begin(count / 2 + 8);
+	p = xr_push1(p, NV097_SET_BEGIN_END, XR_TRIANGLE_STRIP);
+	*p++ = XR_METHOD_SAME(count / 2, NV097_ARRAY_ELEMENT16);
+	if (copy_indices(p, indices, count / 2) || ((count & 1) && indices[count - 1] == 0xFFFF))
+		return 0;
+	p += count / 2;
+	if (count & 1)
+		p = xr_push1(p, NV097_ARRAY_ELEMENT32, indices[count - 1]);
+	xr_push_end(xr_push1(p, NV097_SET_BEGIN_END, 0));
+	return 1;
+}
+
 /* the mesh's triangles: its strips, or its list */
 static void push_triangles(const struct xr_mesh *mesh)
 {
@@ -262,6 +330,8 @@ static void push_triangles(const struct xr_mesh *mesh)
 	{
 		const unsigned short *run = mesh->indices, *end = mesh->indices + mesh->index_count;
 
+		if (push_strip(mesh->indices, mesh->index_count))
+			return;
 		while (run < end)
 		{
 			const unsigned short *stop = run;

@@ -3286,27 +3286,31 @@ static void main_probe_face_update()
 static void main_probe_camera_update()
 {
     static int spots = -1;
-    static float spot[8][6];
+    static float spot[32][6];
     static long seconds;
     static unsigned long started_ms;
     static long logged = -1;
     if (spots == -1) {
         spots = 0;
-        const char *setting = getenv("HALO3_PROBE_CAMERA");
-        while (setting != 0 && spots < 8) {
-            int count = 0;
-            for (; count < 6; count++) {
-                while (*setting == ' ' || *setting == ',' || *setting == '/' || *setting == ';')
-                    setting++;
-                char *end;
-                spot[spots][count] = (float)strtod(setting, &end);
-                if (end == setting)
+        for (long line = 1; line < 10; line++) { // (a setting holds 239 characters: more spots in HALO3_PROBE_CAMERA2 to 9)
+            char name[24];
+            csnzprintf(name, sizeof(name), line > 1 ? "HALO3_PROBE_CAMERA%ld" : "HALO3_PROBE_CAMERA", line);
+            const char *setting = getenv(name);
+            while (setting != 0 && spots < 32) {
+                int count = 0;
+                for (; count < 6; count++) {
+                    while (*setting == ' ' || *setting == ',' || *setting == '/' || *setting == ';')
+                        setting++;
+                    char *end;
+                    spot[spots][count] = (float)strtod(setting, &end);
+                    if (end == setting)
+                        break;
+                    setting = end;
+                }
+                if (count < 6)
                     break;
-                setting = end;
+                spots++;
             }
-            if (count < 6)
-                break;
-            spots++;
         }
         const char *period = getenv("HALO3_PROBE_CAMERA_SECONDS");
         seconds = period != 0 && atol(period) > 0 ? atol(period) : 10;
@@ -3316,7 +3320,9 @@ static void main_probe_camera_update()
     const unsigned long now = GetTickCount();
     if (started_ms == 0)
         started_ms = now | 1;
-    const long index = (long)((now - started_ms) / 1000UL / (unsigned long)seconds) % spots;
+    const long step = (long)((now - started_ms) / 1000UL / (unsigned long)seconds);
+    // (HALO3_PROBE_CAMERA_STAY=1: the last spot holds; else the first follows it)
+    const long index = getenv("HALO3_PROBE_CAMERA_STAY") != 0 && step >= spots ? spots - 1 : step % spots;
     const long unit = main_probe_tour_player_unit();
     if (unit == -1)
         return;

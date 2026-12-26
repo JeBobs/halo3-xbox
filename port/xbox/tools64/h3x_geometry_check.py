@@ -54,6 +54,7 @@ from collections import Counter, defaultdict
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import h3x_geometry  # noqa: E402
+import h3x_lod  # noqa: E402
 import h3x_normals  # noqa: E402
 from h3x_map import HEADER_SIZE, MapFile  # noqa: E402
 
@@ -357,6 +358,60 @@ class Checks:
             self.failures.append(text)
 
 
+def check_levels(m, pages, options, checks):
+    """--detail-levels: the plan with them against the plan without (which run() has checked against the retail map): every
+    byte that was there is there still, and each level is triangles of vertices the mesh has, at retail places, on bones the
+    same part has."""
+    import copy
+    print(f"\n== {os.path.basename(m.path)}, --detail-levels", flush=True)
+    started, counts = time.time(), Counter()
+    geometries = h3x_geometry.collect(m)
+    read = lambda g: pages.part(*m.segment(g.record["segment"])[0][:2])   # noqa: E731
+    plain = h3x_geometry.plan(m, geometries, options, read)
+    options = copy.copy(options)
+    options.detail_levels = True
+    for was, now in zip(plain, h3x_geometry.plan(m, geometries, options, read)):
+        if [(a.count, a.size) for a in was.shapes] == [(b.count, b.size) for b in now.shapes]:
+            continue
+        old, new = (h3x_geometry.build(x, read(x.geometry)) for x in (was, now))
+        counts["bytes before"], counts["bytes after"] = counts["bytes before"] + len(old), counts["bytes after"] + len(new)
+        for a, b in zip(was.shapes, now.shapes):
+            if b.size and old[a.offset:a.offset + a.size] != new[b.offset:b.offset + a.size] or \
+                    old[a.offset + a.size:a.offset + a.extent] != new[b.offset + b.size:b.offset + b.extent]:
+                counts["A BUFFER DOES NOT START AS IT DID, OR LOST ITS NODES' ORDER"] += 1
+        vertex, index = ([(a, b) for a, b in zip(was.shapes, now.shapes) if a.buffer.kind == kind] for kind in ("vertex", "index"))
+        meshes = m.block(now.geometry.structures[0] + 4, 0x4C)
+        for o in map(meshes.offset, range(meshes.count)):
+            i, v = m.s16(o + 0x28), m.s16(o + 0x18)
+            if i == -1 or index[i][0].size == index[i][1].size:
+                continue
+            (few, all_), (a, b), parts = vertex[v], index[i], m.block(o, 0x10)
+            numbers = array("H", new[b.offset:b.offset + b.size])
+            numbers.byteswap()
+            rows = [new[all_.offset + x * all_.stride:all_.offset + (x + 1) * all_.stride] for x in range(all_.count)]
+            places = {row[:6] for row in rows[:few.count]}
+            nodes = [set(row[12:16]) for row in rows] if all_.stride == 20 else None
+            table = h3x_lod.read_table(numbers)
+            if not table or any(len(level) != parts.count for _, level in table) or {row[:6] for row in rows} != places:
+                counts["A MESH WITHOUT A TABLE, OR WITH A PLACE THAT WAS NOT THERE"] += 1
+                continue
+            counts["meshes"] += 1
+            retail = [struct.unpack_from(">2H", dict(b.tag_patches).get(at, m.tags[at:at + 4])) for at in
+                      (parts.offset(p) + 4 for p in range(parts.count))]
+            counts["indices"] += sum(n for _, n in retail)
+            for number, (error, level) in enumerate(table):
+                for (first, n), (start, count) in zip(retail, level):
+                    used = set(numbers[start:start + count])
+                    if start < a.size // 2 or start + count > len(numbers) or count % 3 or used and max(used) >= all_.count or not error > 0:
+                        counts["A LEVEL'S TRIANGLES ARE NOT IN THE MESH"] += 1
+                    elif nodes and not set().union(*(nodes[x] for x in used)) <= \
+                            set().union(*(nodes[x] for x in set(numbers[first:first + n]) - {0xFFFF})):
+                        counts["A LEVEL HAS A BONE ITS PART HAS NOT"] += 1
+                    counts[f"level {number}'s indices"] += count
+    bad = {k: n for k, n in counts.items() if k == k.upper()}
+    checks.check(not bad and counts["meshes"] > 0, f"the detail levels: {dict(counts)} ({time.time() - started:.1f} s)")
+
+
 def run(m, pages, options, lib, checks):
     check = checks.check
     classes, light_words = h3x_geometry.settings(options)
@@ -647,6 +702,7 @@ def main():
     parser.add_argument("--geometry-strip", default=None)
     parser.add_argument("--geometry-light-words", default=None)
     parser.add_argument("--geometry-reduce", type=float)
+    parser.add_argument("--detail-levels", action="store_true")
     parser.add_argument("--maps-dir", help="where the shared maps are (default: beside each map)")
     parser.add_argument("--no-port-code", action="store_true", help="do not compile and run port/data's loader code")
     parser.add_argument("--build-dir", help="where the loader code is compiled (default: a temporary folder, removed after)")
@@ -671,6 +727,8 @@ def main():
                 options = argparse.Namespace(geometry_strip=classes, geometry_light_words=args.geometry_light_words,
                                              geometry_reduce=args.geometry_reduce, jobs=8)
                 run(m, pages, options, lib, checks)
+                if args.detail_levels:
+                    check_levels(m, pages, options, checks)
             m.close()
     finally:
         if scratch:

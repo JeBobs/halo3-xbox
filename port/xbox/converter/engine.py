@@ -423,6 +423,9 @@ class Converter:
         if not self.texels_lib:
             self.log("note: no C compiler for the texture filter: a 64 MB console's textures are the discs' own smaller "
                      "levels (softer), and the menus show no map pictures")
+        self.lod_lib = built_library(self.work, "h3x_lod", "")
+        if not self.lod_lib:
+            self.log("note: no C compiler for the models' detail levels: the maps are as good, and slower to draw")
         self.order_lib = order_library(self.work)
         if not self.order_lib:
             self.log("note: no C++ compiler for the byte-order step: the maps stay in the Xbox 360's byte order and the "
@@ -560,6 +563,8 @@ class Converter:
             env["H3X_DEFLATE_LIB"] = self.deflate_lib
         if self.texels_lib:
             env["H3X_TEXELS_LIB"] = self.texels_lib
+        if self.lod_lib:
+            env["H3X_LOD_LIB"] = self.lod_lib
         if self.order_lib:
             env["H3X_ORDER_LIB"] = self.order_lib
         command = worker_command(tool, args)
