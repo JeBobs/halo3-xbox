@@ -33,7 +33,8 @@ def convert(data):
             swap(body, "2I1920H")               # identity, flags, 12 names of 32, 12 descriptions of 128
             swap(body + 8 + 3840 + 512, "2I")   # (two file names) presence, order
             for i in range(4):                  # (players, teams) the places to start from
-                swap(body + 4388 + i * 3848, "2xH4x1920H")
+                swap(body + 4388 + i * 3848 + 2, "H")       # (after two bytes, visible and flags, that stay: no "x" in
+                swap(body + 4388 + i * 3848 + 8, "1920H")   # a layout, pack_into writes zeros for it)
         elif kind == b"cmpn" and size == 4888:
             swap(body, "2I2304H64I")            # identity, flags, 12 names of 64, 12 descriptions, the maps
         elif kind == b"_eof" and size == 273:
@@ -54,11 +55,13 @@ def check(path, data):
     names = [(body + 8 + i * n * 2, n) for n in [64 if campaign else 32] for i in range(12)]
     if not campaign:
         names += [(body + 4388 + k * 3848 + 8 + i * 64, 32) for k in range(4) for i in range(12)]
+        assert all(made[body + at:body + at + 2] == data[body + at:body + at + 2] for at in range(4388, 19780, 3848)), path
         assert made[body + 3848:body + 4360] == data[body + 3848:body + 4360] and made[body + 3848:body + 3849].isalnum(), path
     assert made[:4] == b"flb_" and struct.unpack_from("<H", made, 12)[0] == 0xFFFE, path
     assert all(text(made, "le", *at) == text(data, "be", *at) for at in names) and text(made, "le", *names[0]), path
     assert struct.unpack_from("<I", made, len(made) - 261)[0] == len(made) - 273, path
-    print(f"{os.path.basename(path)}: {struct.unpack_from('<I', made, body)[0]}, {text(made, 'le', *names[0])}")
+    starts = [] if campaign else [text(made, "le", body + 4388 + k * 3848 + 8, 32) for k in range(4) if made[body + 4388 + k * 3848]]
+    print(f"{os.path.basename(path)}: {struct.unpack_from('<I', made, body)[0]}, {text(made, 'le', *names[0])} {starts or ''}")
 
 
 def main():
