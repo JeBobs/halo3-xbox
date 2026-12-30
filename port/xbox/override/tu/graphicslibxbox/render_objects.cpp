@@ -97,6 +97,11 @@
 #include "rasterizer/rasterizer_states.h"
 #include "render/render_lens_flares.h"
 #include "render/render_lights.h"
+#include "objects/light_datum.h"
+#include "objects/light_definitions.h"
+#include "objects/light_intermediate_geometry_types.h"
+#include "objects/light_geometry_types.h"
+#include "objects/lights.h"
 #include "render/views/render_player_view.h"
 #include "math/matrix_math.h"
 #include "game/game_engine_default.h"
@@ -180,11 +185,14 @@
 #include "rasterizer/rasterizer_render_globals_types.h"
 extern "C" void xr_game_set_window(long x0, long y0, long x1, long y1, long screen_width, long screen_height);
 extern "C" void xr_game_screen_filter(const float *channels, const float *filter, const float *floor);
-extern "C" void xr_game_screen_bloom(float own);
+extern "C" void xr_game_glow(float point, float inherent, float intensity, const float large[3], const float medium[3],
+    const float small[3]);
+extern "C" void xr_game_sun_glow(const float strengths[3]);
 extern "C" int xr_game_sky_is_gradient(void);
 extern "C" int xr_game_sky_layers(void);               // (HALO3_XBOX_SKY=layers: port/xbox/render/SKY.md)
 extern "C" const void *port_xbox_sky_materials;        // (render_mesh.cpp's hook)
 extern "C" void xr_game_sky_gradient(float forward_up);
+extern "C" void port_xbox_sky_seen(long object_index);      // (render_mesh.cpp)
 // (build 84) the view's atmosphere and the camera the sky is painted for (port/xbox/render/xr_game.h)
 extern "C" void xr_game_atmosphere(const float *values, int valid, const float *eye, const float *forward, float exposure);
 extern "C" void xr_game_shot_exposure(float stops, const float view[2]);
@@ -2619,16 +2627,19 @@ static void port_xbox_lens_flares_render(const render_camera *camera, long view_
 // (up by two and a half stops at most: the combiners give no more, xr_state_bright)
 extern "C" int xr_game_meter(const float window[4], float sensitivity, float *stops);
 extern "C" void nx_log_quiet(const char *text);
+extern "C" int xbox_probe(int letter);
 extern "C" float port_xbox_exposure_stops;
 extern "C" const simple_light *port_xbox_lights;        // (render_mesh.cpp)
 extern "C" long port_xbox_light_count;
 extern "C" void xr_game_shadows_view(int on);
 extern "C" void xr_game_shadows(void);
+extern "C" void xr_ao_draw(void);
 extern "C" int xr_game_light(const float position[3], const float color[3], float half, const float ahead[3], float slope);
 float render_player_view_compute_exposure(c_camera_fx_values *camera_fx_values);
 struct render_screen_flash { long type; float intensity; real_argb_color color; };   // (player_effects.cpp)
-// (exposure: the view's own and its glows', in stops, for xr_game_shot_exposure; false: not known)
-static bool port_xbox_adapt_exposure(c_player_view *view, float exposure[2])
+// (exposure: the view's own and its glows', in stops, for xr_game_shot_exposure; false: not known. boost: a screen effect's light
+// intensity, stops too, which the Xbox 360 adds to the view's exposure; what of it is left here is xr_game_screen_filter's)
+static bool port_xbox_adapt_exposure(c_player_view *view, float exposure[2], float *boost)
 {
     static float seen[4];           // each view's: what its last picture was drawn at, as the game's exposure counts it
     static float applied[4], glow[4];
@@ -2694,14 +2705,14 @@ static bool port_xbox_adapt_exposure(c_player_view *view, float exposure[2])
         {
             values.surface = -1;                            // (its own measure would be read from there)
             values.previous = seen[index] - measured;
-            view->setup_camera_fx_parameters(0.0f);         // (a screen effect's boost: xr_game_screen_filter)
+            view->setup_camera_fx_parameters(0.0f);         // (a screen effect's boost: below)
             glow[index] = values.exposure_result;
         }
     }
     else
         updated[index] = now;
     const float wants = (float)(log((double)(render_player_view_compute_exposure(&values) / 0.66943294f)) / 0.69314718056);
-    const float added = wants - values.current;             // (a script's or a shot's, over the measure's own)
+    float added = wants - values.current;                   // (a script's or a shot's, over the measure's own)
     float stops = wants - baked;
     if (stops > 2.5f)
     {
@@ -2709,7 +2720,10 @@ static bool port_xbox_adapt_exposure(c_player_view *view, float exposure[2])
             values.current -= stops - 2.5f;                 // (it does not run ahead of what can be shown)
         stops = 2.5f;
     }
-    stops = stops < -6.0f ? -6.0f : stops;
+    const float boosted = MIN(stops + *boost, 2.5f);
+    *boost -= boosted - stops;
+    added += boosted - stops;
+    stops = boosted < -6.0f ? -6.0f : boosted;
     // (a step of 2%, which does not show, so that the objects' light is not worked out anew in every frame)
     if (fabsf(stops - applied[index]) >= 0.0625f)
         applied[index] = stops;
@@ -2788,6 +2802,37 @@ static void port_xbox_level_lights(const real_point3d *eye)
 }
 #endif
 
+#ifdef PORT_XBOX_RENDER
+// One of the lights that the Xbox 360 drew one at a time, with a shadow (render_lights_render_light), as one of the simple list:
+// the same falling off and cone (render_lights_set_single_light). A cutscene's lamps on its people are such lights.
+// ponytail: no shadow of its own, and of the picture before it (its gel) the mean colour and width alone (h3x_albedo.py, gels)
+static void port_xbox_add_lamp(int light_index, int, float scale, void *context)
+{
+    c_lights_view *view = (c_lights_view *)context;
+    light_geometry geometry;
+    if (view->simple_light_count >= 16 || !light_build_render_geometry(light_index, &geometry))
+        return;
+    const light_datum *light = datum_get<light_datum>(light_data, light_index);
+    const light_definition *definition = (const light_definition *)tag_get('ligh', light->definition_index);
+    real_rgb_color color;
+    color.red = light->color.red * scale;
+    color.green = light->color.green * scale;
+    color.blue = light->color.blue * scale;
+    const unsigned long gel = *(const unsigned long *)((const char *)&definition->gel_index - 4);
+    float angle = geometry.field_of_view;
+    if (gel >> 24)
+    {
+        angle = 2.0f * atanf(tanf(0.5f * angle) * (gel >> 24) / 255.0f);
+        color.red *= (gel >> 16 & 255) / 255.0f;
+        color.green *= (gel >> 8 & 255) / 255.0f;
+        color.blue *= (gel & 255) / 255.0f;
+    }
+    c_lights_view::initialize_simple_light(&view->lights[view->simple_light_count++], geometry.origin, color, definition->simple_light_intensity,
+        geometry.far_width, geometry.intermediate.frustum.direction, angle, definition->simple_light_exponent,
+        definition->simple_light_diffuse);
+}
+#endif
+
 void c_player_view::render()
 {
     g_antialiasing_mode = antialiasing_mode;
@@ -2822,7 +2867,7 @@ void c_player_view::render()
     // it was infinite, and every lit object (the first person's weapon and arms, players, vehicles) was drawn as
     // bright as the renderer allows wherever it stood.
     float view_stops[2];
-    const bool view_known = port_xbox_adapt_exposure(this, view_stops);
+    const bool view_known = port_xbox_adapt_exposure(this, view_stops, &screen_effect.channels[0]);
     exposure = port_xbox_view_exposure() * 0.66943294f;     // (as render_player_view_compute_exposure's)
     xr_game_shot_exposure(port_xbox_exposure_stops, view_known ? view_stops : NULL);
 #endif
@@ -2848,10 +2893,18 @@ void c_player_view::render()
     if (dynamic_lights)
     {
         const float range = view_known ? (float)pow(2.0, (double)(view_stops[1] - view_stops[0])) : 1.0f;
+        static simple_light listed[32];
         lights->build_simple_light_draw_list(user_index, range);
-        port_xbox_lights = lights->lights;
+        memcpy(listed, lights->lights, lights->simple_light_count * sizeof(simple_light));
         port_xbox_light_count = lights->simple_light_count;
         lights->simple_light_count = 0;
+        if (!xbox_probe('l'))
+            render_lights_iterate_lights(lights, view_index, user_index, g_player_render_tuning.lighting_pass, true, false, range,
+                port_xbox_add_lamp);
+        memcpy(listed + port_xbox_light_count, lights->lights, lights->simple_light_count * sizeof(simple_light));
+        port_xbox_light_count += lights->simple_light_count;
+        lights->simple_light_count = 0;
+        port_xbox_lights = listed;
         port_xbox_level_lights(&camera->position);
     }
 #endif
@@ -2933,6 +2986,9 @@ void c_player_view::render()
         const point2d *sky_offset = &get_rasterizer_camera()->window_offset;
         xr_game_set_window(sky_window->x0 + sky_offset->x, sky_window->y0 + sky_offset->y, sky_window->x1 + sky_offset->x,
             sky_window->y1 + sky_offset->y, c_rasterizer::render_globals.width, c_rasterizer::render_globals.height);
+        // (the sky's own light, dome and picture; a room that sees no sky keeps the last one)
+        if (c_visible_items::m_items.skies.count != 0)
+            port_xbox_sky_seen(c_visible_items::m_items.skies.entries[0]);
         xr_game_sky_gradient(rasterizer_camera.forward.k);
     }
 #endif
@@ -2964,7 +3020,10 @@ void c_player_view::render()
         // (Its particles and decals go to the shadow device.)
         render_static_lighting();
 #ifdef PORT_XBOX_RENDER
-        // the optional stencil shadows of the objects, over the opaque level (port/xbox/render/xr_shadows.h)
+        // the ambient occlusion and the optional stencil shadows of the objects, over the opaque picture
+        // (port/xbox/render/xr_ao.h, xr_shadows.h)
+        if (!game_is_ui_shell() && !xbox_probe('a'))
+            xr_ao_draw();
         xr_game_shadows();
 #endif
 #ifndef PORT_XBOX_RENDER
@@ -3093,7 +3152,7 @@ void c_player_view::render()
 #ifdef PORT_XBOX_RENDER
         // The last full-screen pass, reduced to what the NV2A renderer can do to a frame it has already drawn into the
         // back buffer: the screen effect's colour filter and floor, as blended rectangles over the view
-        // (xr_game_screen_filter). DROPPED of that pass: hue, most bloom, depth
+        // (xr_game_screen_filter), after its bloom (xr_game_glow). DROPPED of that pass: hue, depth
         // of field, motion blur, the antialiasing resolve.
         if (render_objects_allow_ui())
         {
@@ -3103,8 +3162,23 @@ void c_player_view::render()
                 view_window->x1 + view_offset->x, view_window->y1 + view_offset->y, c_rasterizer::render_globals.width,
                 c_rasterizer::render_globals.height);
             const c_camera_fx_values &fx = camera_settings->values;
-            xr_game_screen_bloom(fx.bloom_threshold * fx.bloom_brightness *
-                (fx.color_balance.green + fx.color_contrast.green + fx.color_saturation.green));
+            const float glow[3] = { fx.bloom_brightness * fx.color_balance.green, fx.bloom_brightness * fx.color_contrast.green,
+                fx.bloom_brightness * fx.color_saturation.green };
+            // (the fields' names are not what they hold: the bloom's point, its inherent share, its strength, and the colours of
+            // its large, medium and small sizes; the point goes up with the exposure as the level says, "anti-bloom")
+            float raised = (float)pow((double)(render_player_view_compute_exposure(&camera_settings->values) / 0.66943294f), (double)fx.white_point);
+            raised = raised > 1.0f ? raised : 1.0f;
+            static int glows = -1;
+            if (glows < 0)
+            {
+                const char *text = getenv("HALO3_XBOX_GLOW");
+                glows = text && *text >= '0' && *text <= '9' ? *text - '0' : 1;
+            }
+            if (glows && !xbox_probe('b'))
+                xr_game_glow(fx.bloom_intensity * raised, fx.bloom_threshold, fx.bloom_brightness, &fx.color_balance.red,
+                    &fx.color_contrast.red, &fx.color_saturation.red);
+            if (!game_is_ui_shell())
+                xr_game_sun_glow(glow);
             xr_game_screen_filter(screen_effect.channels, &screen_effect.color_filter.red, &screen_effect.color_floor.red);
         }
 #else

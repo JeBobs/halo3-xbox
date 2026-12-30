@@ -1118,17 +1118,6 @@ extern "C" int port_xbox_fov_game_default(void);
 extern "C" void port_xbox_fov_note_view_scale(long user, float scale);
 #include <math.h>
 extern "C" char *port_xbox_getenv(const char *name);
-static float port_cutscene_wide(void)
-{
-    static long wide = -1;
-    if (wide < 0)
-    {
-        const char *text = port_xbox_getenv("HALO3_XBOX_CUTSCENE_WIDE");
-        wide = !(text && text[0] == '0');
-    }
-    const float width = (float)c_rasterizer::render_globals.width, height = (float)c_rasterizer::render_globals.height;
-    return wide && height > 0.0f && width > 0.0f && width * 9.0f < height * 15.9f ? 16.0f * height / (9.0f * width) : 1.0f;
-}
 static void port_fov_apply(long user_index, e_camera_mode camera_mode, s_observer_command *command)
 {
     float scale = 1.0f;
@@ -1140,11 +1129,8 @@ static void port_fov_apply(long user_index, e_camera_mode camera_mode, s_observe
     }
     if ((command->flags & 1) == 0)
         scale = 1.0f;  // (the camera gave no view this tick: nothing to widen)
-    const float noted = scale;
-    // (build 110) a cutscene is made for a 16:9 picture, which the Xbox 360 put whole between bars on a 4:3 screen: the
-    // same view here, where its sides and its people's heads were cut off (HALO3_XBOX_CUTSCENE_WIDE=0: as it was)
-    if ((command->flags & 1) != 0 && camera_mode == _camera_mode_scripted && inl_cinematic_in_progress())
-        scale *= port_cutscene_wide();
+    // (a cutscene's view needs nothing on a 4:3 screen: render_camera_compute_projection_parameters gives it the same width there
+    // as on a 16:9 one. Build 110 widened it by a third, and past the edges of the scenes' painted backdrops)
     if (scale != 1.0f)
     {
         // the dead camera gives no field of view (the observer's default then, observer_update_result): widened as the
@@ -1158,7 +1144,7 @@ static void port_fov_apply(long user_index, e_camera_mode camera_mode, s_observe
         // (the observer's range: 1 to 150 degrees)
         command->field_of_view = field_of_view < 0.017453292f ? 0.017453292f : field_of_view > 2.6179938f ? 2.6179938f : field_of_view;
     }
-    port_xbox_fov_note_view_scale(user_index, noted);
+    port_xbox_fov_note_view_scale(user_index, scale);
 }
 
 // @address 0x12ac98 ?update@c_director@@UAAXM@Z

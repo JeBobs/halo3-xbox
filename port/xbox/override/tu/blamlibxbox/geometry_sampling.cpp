@@ -462,6 +462,17 @@ void calculate_dominant_light_from_lightprobe(const float *key_light, const floa
 
 typedef char geometry_sampling_volume_samples_offset[(offsetof(render_model_definition, volume_samples) == 0x1b4) ? 1 : -1];
 
+// (port/xbox: render_mesh.cpp's port_xbox_sky_seen) an object's render model, or 0
+extern "C" const void *port_xbox_sky_model(long object_index)
+{
+    object_datum *object = (object_datum *)object_get(object_index);
+    s_object_definition *object_definition = object ? (s_object_definition *)tag_get('obje', object->definition_index) : 0;
+    if (!object_definition || object_definition->model.index == -1)
+        return 0;
+    s_model_definition *model = (s_model_definition *)tag_get('hlmt', object_definition->model.index);
+    return model && model->render_model_index != -1 ? tag_get('mode', model->render_model_index) : 0;
+}
+
 // @address 0x2b7b28 ?object_has_lighting_samples@@YA_NJ@Z
 inline bool object_has_lighting_samples(long object_index)
 {

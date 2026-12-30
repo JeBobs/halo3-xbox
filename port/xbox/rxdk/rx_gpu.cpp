@@ -35,6 +35,7 @@ static IDirect3DDevice8 *g_device = NULL;
 static D3DPRESENT_PARAMETERS g_pp;
 static int g_started = 0;
 static int g_float_z = 0;
+static int g_depth_readable = 0;
 static void *g_reports = NULL;
 static unsigned long g_memory_top = MAXRAM + 1UL;
 static unsigned long long g_frames_shown_at = 0;
@@ -251,7 +252,7 @@ int nx_gpu_start(unsigned long push_buffer_size)
         return 0;
     }
 
-    int two_buf = nx_video_low_memory_hd() || setting_or("HALO3_XBOX_TWO_BUFFERS", xbox_memory_small());
+    int two_buf = nx_video_physical_height() > 480 || setting_or("HALO3_XBOX_TWO_BUFFERS", xbox_memory_small());
     g_float_z = setting_or("HALO3_XBOX_FLOAT_Z", 1);
 
     memset(&g_pp, 0, sizeof(g_pp));
@@ -269,7 +270,7 @@ int nx_gpu_start(unsigned long push_buffer_size)
     g_pp.FullScreen_PresentationInterval = D3DPRESENT_INTERVAL_ONE;
 
     DWORD vflags = nx_video_flags();
-    if (vflags & XC_VIDEO_FLAGS_WIDESCREEN)
+    if ((vflags & XC_VIDEO_FLAGS_WIDESCREEN) || g_pp.BackBufferHeight >= 720)
         g_pp.Flags |= D3DPRESENTFLAG_WIDESCREEN;
     if ((XGetAVPack() == XC_AV_PACK_HDTV) &&
         ((g_pp.BackBufferHeight >= 720 && (vflags & XC_VIDEO_FLAGS_HDTV_720p)) ||
@@ -352,6 +353,24 @@ int nx_gpu_start(unsigned long push_buffer_size)
     if (g_reports)
         memset(g_reports, 0, NX_GPU_REPORT_BYTES);
 
+    /* The ambient occlusion (render/xr_ao.h) reads the depth buffer as a texture, and only the depth unit can undo the
+     * compression: its tile again without it. A tile has to be off before it is set.
+     * (Off unless asked for: not seen on a console yet, and what the depth costs without its compression not measured.
+     * Then: on where xbox_memory_small() is 0.) */
+    if (g_float_z && setting_or("HALO3_XBOX_AO", 0))
+    {
+        D3DTILE tile;
+        memset(&tile, 0, sizeof(tile));
+        g_device->BlockUntilIdle();
+        g_device->GetTile(1, &tile);
+        if (tile.pMemory && (tile.Flags & D3DTILE_FLAGS_ZCOMPRESS))
+        {
+            tile.Flags &= ~D3DTILE_FLAGS_ZCOMPRESS;
+            g_device->SetTile(1, NULL);
+            g_device->SetTile(1, &tile);
+        }
+        g_depth_readable = 1;
+    }
     log_tiles();
     refresh_back_buffer_info();
     {
@@ -385,6 +404,11 @@ int nx_gpu_started(void)
 void *rx_gpu_device(void)
 {
     return g_device;
+}
+
+int rx_gpu_depth_readable(void)
+{
+    return g_depth_readable;
 }
 
 int rx_gpu_float_z_enabled(void)
@@ -459,6 +483,29 @@ int nx_gpu_frames_pending(void)
 void *nx_gpu_reports(void)
 {
     return g_reports;
+}
+
+/* (nx.h: Direct3D's own visibility tests; their answers' page is Direct3D's) */
+void nx_gpu_count_begin(void)
+{
+    close_active_chunk();
+    D3DDevice_BeginVisibilityTest();
+}
+
+void nx_gpu_count_end(unsigned long slot)
+{
+    close_active_chunk();
+    D3DDevice_EndVisibilityTest(slot);
+}
+
+int nx_gpu_count(unsigned long slot, unsigned long *pixels)
+{
+    UINT count = 0;
+
+    if (D3DDevice_GetVisibilityTestResult(slot, &count, NULL) != D3D_OK)
+        return 0;
+    *pixels = count;
+    return 1;
 }
 
 unsigned long nx_gpu_memory_top(void)

@@ -502,11 +502,11 @@ intensity's and the brightness's scales) and takes the floor off it, as two blen
 xr_game_set_window. Less saturation is one more pass, over the picture as a
 texture, and so is the contrast; hue is not applied. */
 void xr_game_screen_filter(const float *channels, const float *filter, const float *floor);
-/* The camera's bloom, before the screen effect: own, how much of its light a place gives off round it, whatever its
-brightness (the camera effects' inherent bloom times the bloom's strength, over its three sizes).
-ponytail: only from 0.3 on, which is the main menu (0.54: a veil over all of it); the levels have 0.03 to 0.24, for a
-full-screen pass; and nothing more for what is brighter than the camera's bloom point, which the frame here cannot hold */
-void xr_game_screen_bloom(float own);
+/* ambient occlusion over the view's opaque picture (xr_ao.h) */
+void xr_ao_draw(void);
+/* The camera's bloom (c_camera_fx_values), before the screen effect: the light from which on a place glows (its bloom point), the
+share of its light that glows in any case (inherent), how much, and the colours of the three sizes. */
+void xr_game_glow(float point, float inherent, float intensity, const float large[3], const float medium[3], const float small[3]);
 
 /* A level's sky as a gradient (HALO3_XBOX_SKY=gradient, the console's default; "model" draws the map's sky object,
 which the converted maps no longer carry): from the horizon's colour up to the zenith's, behind everything else of
@@ -514,6 +514,17 @@ the view; forward_up is the camera's forward vector's vertical part (-1 looking 
 which moves the horizon on the screen. Colours: HALO3_XBOX_SKY_ZENITH and HALO3_XBOX_SKY_HORIZON, RRGGBB. */
 int xr_game_sky_is_gradient(void);
 void xr_game_sky_gradient(float forward_up);
+/* The sky the view sees, before xr_game_sky_gradient, as the converter left it in the sky model's tag (tools/h3x_sky.py): its
+own light (nine harmonics a colour, sixteen floats apart), three words and its picture's texture, or 0 (none, or not loaded
+yet). The first is for its dome. Its top two bits: 0, a map from before (the gradient of two colours); 1, a dome of one colour, the lower
+24 bits, lit by that light behind the air; 2, no such dome (black, or painted into the picture). The next six: how many
+degrees under the horizon the picture begins (it goes 64 up from there). The others are for the glow round its sun, which
+itself is in the picture: the way there (12 bits round and 12 up), and 8 bits of how much light it is; the light's colour, under
+the exposure the picture was painted at (sixteenths of a stop; 0: half a stop). */
+void xr_game_sky_model(const float *light, const unsigned long words[3], const void *picture);
+/* The glow round the sun over the view's finished picture, where the sun can be seen: strengths, the camera effects' bloom at
+the engine's three sizes, the largest first */
+void xr_game_sun_glow(const float strengths[3]);
 
 /* (build 84) The view's atmosphere (xr_fog.c), before its sky and meshes: the game's weighted atmosphere
 (populate_atmosphere_parameters) as 24 floats: the sun's colour (3), the sun light's direction (3), the distance's

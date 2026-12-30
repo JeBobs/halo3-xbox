@@ -5,15 +5,16 @@ Stencil shadows of people, weapons and vehicles on the level, after upstream's (
 SHADOWS row of Settings > Screen Settings, or HALO3_XBOX_SHADOWS=stencil. Off without it: they take some 770 KB and a few
 milliseconds a frame. Included by xr_mesh.c.
 
-While a view's opaque meshes are drawn, each notes in the stencil whether a pixel is an object's (0x80) or the level's (0), and
-the objects near the eye that a light shines on from one side are written down with their nodes; the player's own body too, which
+While a view's opaque meshes are drawn, each notes in the stencil whether a pixel is the first person's own weapon's or arms' (0x80:
+they have a view of their own) or the world's (0), and the objects near the eye that a light shines on from one side are written down with their nodes; the player's own body too, which
 first person does not draw (xr_game_shadow_only). Then, before anything see-through: the triangles of each that face away from
 its light are drawn out away from it into a closed volume, whose far and near sides behind the surfaces count up and down in the
-low seven bits of the level's pixels (depth-fail: right from inside a volume too). One rectangle over the view darkens the
+low seven bits of the world's pixels (depth-fail: right from inside a volume too). One rectangle over the view darkens the
 pixels with a count.
 
-ponytail: on the level alone. A shadow on the objects themselves is hard shards on whatever the light grazes, which upstream
-drew over with a second pass by their normals (its shadow_receive); take that over if a crate without a shadow shows.
+A shadow takes away what a surface has from the light, and one that the light only grazes has little of it: the rectangle left
+hard shards on people. So the objects near the eye are drawn once more before it, where there is a count, each vertex darkened by
+how far it faces the light, and the count there is taken off (upstream's way, its shadow_receive).
 */
 
 #define SHADOW_PARTS 96
@@ -25,6 +26,8 @@ drew over with a second pass by their normals (its shadow_receive); take that ov
 #define SHADOW_PART_VERTICES 4096
 #define SHADOW_PART_TRIANGLES 3000
 #define SHADOW_DARKNESS 0xFF929292UL     /* what a shaded surface is multiplied by */
+#define SHADOW_LEFT 0.328f               /* (its light, and that of one that faced the light: (0x92 / 255) ^ 2) */
+#define SHADOW_RECEIVE_DISTANCE 8.0f     /* the objects nearer than this are darkened by the way they face */
 #define SHADOW_POOL_SHORTS (160UL * 1024UL)       /* one person with a rifle: 110K */
 #define SHADOW_RING_VERTICES 12288UL
 #define SHADOW_POOL_PATIENCE 30UL        /* frames before a full pool of tables is begun again */
@@ -43,7 +46,7 @@ struct shadow_table
 
 struct shadow_part
 {
-	int kind, primitive;
+	int kind, primitive, cull, seen;     /* (seen: not the player's own body) */
 	const unsigned char *vertices;
 	unsigned long stride, vertex_count, position_offset, node_offset, weight_offset;
 	const unsigned short *indices;
@@ -197,7 +200,7 @@ static int shadow_nodes(const struct xr_mesh *mesh, unsigned long rows)
 
 /* an object's part that was just drawn (or the player's own body's, which is not): written down, its nodes with it
 (they are the game's only until its next) */
-void xr_shadows_note(const struct xr_mesh *mesh)
+void xr_shadows_note(const struct xr_mesh *mesh, int seen)
 {
 	const float *eye = shadows.eye;
 	struct shadow_part *part;
@@ -237,6 +240,8 @@ void xr_shadows_note(const struct xr_mesh *mesh)
 	}
 	part->kind = mesh->kind;
 	part->primitive = mesh->primitive;
+	part->cull = mesh->cull;
+	part->seen = seen;
 	part->vertices = mesh->vertices;
 	part->stride = mesh->vertex_stride;
 	part->vertex_count = mesh->vertex_count;
@@ -609,10 +614,61 @@ static int shadow_draw_part(const struct shadow_part *part)
 	return 1;
 }
 
-/* the shadows of what the view's opaque meshes noted, over the level */
+/* the shadows on an object itself, before the rectangle's: xr_mesh_shaded.vp gives the square root of the light, here one less what
+it has from where the shadows' light comes */
+static void shadow_receive(const struct shadow_part *part)
+{
+	struct xr_mesh mesh;
+	int channel, axis;
+
+	/* (as xr_mesh_draw has it: no more nodes, and vertices with a normal) */
+	if (!part->seen || !(part->away < SHADOW_RECEIVE_DISTANCE * SHADOW_RECEIVE_DISTANCE) ||
+		(part->kind == XR_MESH_SKINNED && part->node_count > XR_MESH_SHADE_NODE_MAXIMUM) ||
+		!((const unsigned short *)(part->vertices + part->position_offset))[3])
+		return;
+	memset(&mesh, 0, sizeof(mesh));
+	mesh.kind = part->kind;
+	mesh.vertices = part->vertices;
+	mesh.vertex_stride = part->stride;
+	mesh.vertex_count = part->vertex_count;
+	mesh.position_offset = part->position_offset;
+	mesh.node_offset = part->node_offset;
+	mesh.weight_offset = part->weight_offset;
+	mesh.indices = part->indices;
+	mesh.index_count = part->index_count;
+	mesh.primitive = part->primitive;
+	mesh.nodes = shadows.room->nodes[part->node_row];
+	mesh.node_count = part->node_count;
+	mesh.nodes_serial = 0x80000000UL | part->node_row;
+	memcpy(mesh.position_scale, part->scale, sizeof(part->scale));
+	memcpy(mesh.position_shift, part->shift, sizeof(part->shift));
+	mesh.view_projection = shadows.projection;
+	mesh.reversed_depth = shadows.reversed_depth;
+	mesh.texture_scale[0] = mesh.texture_scale[1] = 1.0f;
+	mesh.color[0] = mesh.color[1] = mesh.color[2] = mesh.color[3] = 1.0f;
+	mesh.combine = XR_COMBINE_MODULATE;
+	mesh.blend = XR_BLEND_MULTIPLY;
+	mesh.alpha_test = -1;
+	mesh.depth = XR_DEPTH_READ;
+	mesh.cull = part->cull;
+	mesh.shade = 1;
+	mesh.shade_constants[0][0] = mesh.shade_constants[1][2] = 1.0f;
+	mesh.shade_constants[1][0] = 2.0f;
+	mesh.shade_constants[1][1] = -1.0f;
+	mesh.shade_constants[1][3] = SHADOW_LEFT;
+	for (channel = 0; channel < 3; channel++)
+	{
+		for (axis = 0; axis < 3; axis++)
+			mesh.shade_constants[2 + channel][axis] = (SHADOW_LEFT - 1.0f) * part->light[axis];
+		mesh.shade_constants[8 + channel][3] = 1.0f;
+	}
+	xr_mesh_draw(&mesh);
+}
+
+/* the shadows of what the view's opaque meshes noted, over the world */
 void xr_game_shadows(void)
 {
-	unsigned long triangles = 0, done = 0;
+	unsigned long triangles = 0, done = 0, near_ones;
 
 	if (!xr_shadow_marking)
 		return;
@@ -630,22 +686,27 @@ void xr_game_shadows(void)
 
 		for (index = 1; index < shadows.part_count; index++)
 			nearest = shadows.parts[index].away < shadows.parts[nearest].away ? index : nearest;
+		/* (the drawn ones are kept behind the others, the nearest last, for shadow_receive) */
 		part = shadows.parts[nearest];
 		shadows.parts[nearest] = shadows.parts[--shadows.part_count];
+		shadows.parts[shadows.part_count] = part;
 		triangles += part.index_count / 3;
 		if (triangles > SHADOW_TRIANGLES || !shadow_draw_part(&part))
 		{
-			shadows.dropped += shadows.part_count + 1;
+			shadows.dropped += ++shadows.part_count;
 			break;
 		}
 		done++;
 	}
-	shadows.part_count = 0;
+	near_ones = shadows.part_count + done;
 	if (done)
 	{
 		const struct xr_viewport *viewport = xr_viewport();
 		struct xr_2d_state state;
 
+		xr_state_stencil(XR_STENCIL_WHERE_COUNTED_ONCE);
+		while (near_ones-- > shadows.part_count)
+			shadow_receive(&shadows.parts[near_ones]);
 		shadows.fence[shadows.frame & 1] = xr_fence_after_draws();
 		xr_2d_state_default(&state);
 		state.blend = XR_BLEND_MULTIPLY;
@@ -653,5 +714,6 @@ void xr_game_shadows(void)
 		xr_2d_rectangle(&state, (float)viewport->left, (float)viewport->top, (float)viewport->right,
 			(float)viewport->bottom, 0.0f, 0.0f, 0.0f, 0.0f, SHADOW_DARKNESS);
 	}
+	shadows.part_count = 0;
 	xr_state_stencil(XR_STENCIL_OFF);
 }

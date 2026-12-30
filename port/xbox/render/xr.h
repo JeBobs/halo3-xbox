@@ -225,6 +225,11 @@ struct xr_2d_state
 	const struct xr_texture *second;    /* a second texture at the same coordinates, for the stages; NULL: none */
 	struct xr_glow_setup *stages;       /* pixel stages of its own, in place of combine; NULL: none */
 	int cover;                          /* only the alpha is written, and only where something with depth was drawn */
+	/* or the texture (linear) read at four places a pixel, each this many of its texels off, one a stage; third and fourth, and
+	second, are then the textures of the other stages (as large as the first; NULL: the first). NULL: no */
+	const float (*places)[2];
+	const struct xr_texture *third, *fourth;
+	unsigned long modes;                /* with places: the stages' programs, for a texture looked up by another; 0: plain ones */
 };
 
 /* no texture, alpha blended, texture * colour, linear, clamped, clip space,

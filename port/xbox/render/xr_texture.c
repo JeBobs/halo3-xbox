@@ -458,6 +458,26 @@ struct xr_texture *xr_texture_create_evictable(unsigned long width, unsigned lon
 	return create(width, height, levels, format, owner);
 }
 
+int xr_pictures_ready(struct xr_texture **pictures, const unsigned short (*sizes)[2], int count)
+{
+	int i;
+
+	/* (drawn with this frame, all of them, before one is made: making it may put out any other) */
+	for (i = 0; i < count; i++)
+	{
+		if (pictures[i])
+			xr_texture_touch(pictures[i]);
+	}
+	for (i = 0; i < count; i++)
+	{
+		if (!pictures[i])
+			pictures[i] = create(sizes[i][0], sizes[i][1], 1, XR_FORMAT_A8R8G8B8, &pictures[i]);
+		if (!pictures[i])
+			return 0;
+	}
+	return 1;
+}
+
 struct xr_texture *xr_texture_wrap(const void *texels, unsigned long width, unsigned long height, unsigned long pitch,
 	int format)
 {

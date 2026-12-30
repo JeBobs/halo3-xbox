@@ -440,9 +440,9 @@ void xr_mesh_terrain_statistics(unsigned long *draws, unsigned long *passes, uns
 }
 
 /* (build 84) What the fog fades a draw toward, by the way it is blended into the frame: the fog's colour where it
-covers what is behind; nothing (black) where it adds to it, so that it fades away; white where it multiplies the
-frame, grey where it multiplies it twice; none where fading cannot be had (the maximum, the blends that take the
-frame's own alpha). */
+covers what is behind; nothing (black) where it adds to it, so that it fades away; none where it multiplies the frame
+(the engine's shaders put none there: what is behind has its own) and where fading cannot be had (the maximum, the blends
+that take the frame's own alpha). */
 static int fog_target(int blend)
 {
 	switch (blend)
@@ -459,10 +459,6 @@ static int fog_target(int blend)
 	case XR_BLEND_ADD_SOURCE_TIMES_SOURCE_ALPHA:
 	case XR_BLEND_SUBTRACT:
 		return XR_FOG_VERTEX_BLACK;
-	case XR_BLEND_MULTIPLY:
-		return XR_FOG_VERTEX_WHITE;
-	case XR_BLEND_DOUBLE_MULTIPLY:
-		return XR_FOG_VERTEX_GREY;
 	default:
 		return XR_FOG_NONE;
 	}
@@ -1194,7 +1190,7 @@ int xr_mesh_draw(const struct xr_mesh *mesh)
 drawn_with:
 	/* (xr_shadows.h) */
 	if (xr_shadow_marking)
-		xr_state_stencil(mesh->depth != XR_DEPTH_READ_WRITE ? XR_STENCIL_OFF : mesh->object ? XR_STENCIL_MARK_OBJECT : XR_STENCIL_MARK_LEVEL);
+		xr_state_stencil(mesh->depth != XR_DEPTH_READ_WRITE ? XR_STENCIL_OFF : mesh->own ? XR_STENCIL_MARK_OWN : XR_STENCIL_MARK_WORLD);
 
 	/* (h3_vbcopy.py) this draw's copies written back from the processor's cache before the GPU reads them (a
 	textured draw's bind above has already done it) */
@@ -1277,7 +1273,7 @@ drawn_with:
 	if (xr_light_count > 0 && mesh->light_takes)
 		light_passes(mesh);
 	if (xr_shadow_marking && mesh->caster)
-		xr_shadows_note(mesh);
+		xr_shadows_note(mesh, 1);
 	/* (h3_vbcopy.py) */
 	copy_draw_done();
 	return 1;

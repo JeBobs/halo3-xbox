@@ -65,6 +65,8 @@ static struct
 	float sun[3];                    /* the sun light's direction (unit) */
 	float bias, thickness;
 	float beta_p, beta_m;            /* the extinctions (the colours' luminance), times the density setting */
+	float sky_p[3], sky_m[3];        /* the same, a colour: the sky's */
+	float exposure;                  /* the view's, with or without fog */
 	float height_p, height_m, sea;
 	float eye_height;                /* the eye over the sea level, at least 0 */
 	double eye_p, eye_m;             /* (build 94) exp(-eye_height / each height): the same for every way of a view */
@@ -127,6 +129,16 @@ static void phases(float cosine, float *rayleigh, float *mie)
 	*mie = (float)pow((double)base, -1.5);
 }
 
+/* exposed light as the display shows it, 0 to 1. The Xbox 360's last pass takes x = 0.66943294 of it (its exposure's factor:
+render_player_view_compute_exposure), up to 1, to 1.5 x - 0.5 x^3: as it is where it is dark, white from one and a half times
+white on. Skies and the haze before them are bright enough for it to show. */
+static float shown(float linear)
+{
+	const float x = linear * 0.66943294f;
+
+	return x <= 0.0f ? 0.0f : x >= 1.0f ? 1.0f : (float)pow((double)(x * (1.5f - 0.5f * x * x)), GAMMA);
+}
+
 /* the scattered light at an angle to the sun's (its cosine), for the display: 0 to 1 a channel */
 static void light_at(float cosine, float *color)
 {
@@ -136,10 +148,7 @@ static void light_at(float cosine, float *color)
 	phases(cosine, &rayleigh, &mie);
 	for (channel = 0; channel < 3; channel++)
 	{
-		const float linear = fog.rayleigh[channel] * rayleigh + fog.mie[channel] * mie;
-		const float display = linear > 0.0f ? (float)pow((double)linear, GAMMA) : 0.0f;
-
-		color[channel] = display > 1.0f ? 1.0f : display;
+		color[channel] = shown(fog.rayleigh[channel] * rayleigh + fog.mie[channel] * mie);
 	}
 }
 
@@ -149,14 +158,12 @@ static void light_toward(const float *direction, float *color)
 	light_at(-(fog.sun[0] * direction[0] + fog.sun[1] * direction[1] + fog.sun[2] * direction[2]), color);
 }
 
-/* the transmittance along the way from the eye, of length distance (and direction unit), to its end */
-static float transmittance(const float *direction, float distance)
+/* how much air is on the way from the eye, of length distance (and direction unit): Mie's, Rayleigh's */
+static void air_on_way(const float *direction, float distance, float *mie, float *rayleigh)
 {
 	float s = distance + fog.bias, eye_height, end_height, difference, integral_p, integral_m;
 
 	s = s < 0.0f ? 0.0f : s > fog.thickness ? fog.thickness : s;
-	if (s <= 0.0f)
-		return 1.0f;
 	eye_height = fog.eye_height;
 	end_height = fog.eye[2] + direction[2] * distance - fog.sea;
 	end_height = end_height < 0.0f ? 0.0f : end_height;
@@ -171,7 +178,17 @@ static float transmittance(const float *direction, float distance)
 		integral_p = (float)exp(-end_height / fog.height_p) * s;
 		integral_m = (float)exp(-end_height / fog.height_m) * s;
 	}
-	return (float)exp(-(double)(fog.beta_p * integral_p + fog.beta_m * integral_m));
+	*mie = integral_p;
+	*rayleigh = integral_m;
+}
+
+/* the transmittance along it to its end */
+static float transmittance(const float *direction, float distance)
+{
+	float mie, rayleigh;
+
+	air_on_way(direction, distance, &mie, &rayleigh);
+	return (float)exp(-(double)(fog.beta_p * mie + fog.beta_m * rayleigh));
 }
 
 static unsigned long channel_byte(float value)
@@ -217,6 +234,7 @@ void xr_game_atmosphere(const float *values, int valid, const float *eye, const 
 
 	fog.views++;
 	fog.active = 0;
+	fog.exposure = exposure > 0.0f && all_finite(&exposure, 1) ? exposure : 1.0f;
 	if (!fog_enabled() || !valid || !values || !eye || !forward)
 		return;
 	if (!all_finite(values, 24))
@@ -272,6 +290,8 @@ void xr_game_atmosphere(const float *values, int valid, const float *eye, const 
 	{
 		const float sum = values[8 + channel] + values[11 + channel];
 
+		fog.sky_m[channel] = values[8 + channel] * density_setting();
+		fog.sky_p[channel] = values[11 + channel] * density_setting();
 		/* ((build 87) times the level's own fog light, a channel: xr_game.c) */
 		scale = sum > 1e-7f ? light * values[channel] / sum : 0.0f;
 		fog.rayleigh[channel] = scale * values[14 + channel];
@@ -407,6 +427,34 @@ unsigned long xr_fog_at(const float *point)
 	light_toward(direction, color);
 	return (channel_byte(through) << 24) | (channel_byte(color[0]) << 16) | (channel_byte(color[1]) << 8) |
 		channel_byte(color[2]);
+}
+
+/* A surface of the level's own sky, as far away as skies are: its light (linear, a colour) behind the air, for the display.
+As the game has it, the air takes red, green and blue each by its own measure, which makes a far sky blue or red. (What is
+near goes by their mean, transmittance: the programs have room for one.) */
+unsigned long xr_fog_sky_surface(const float *direction, const float *light)
+{
+	const float length = xr_sqrtf((direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2]));
+	float unit[3], air_p = 0.0f, air_m = 0.0f, phase_m = 0.0f, phase_p = 0.0f;
+	unsigned long color = 0xFFUL;
+	int channel;
+
+	if (fog.active && length > 1e-6f)
+	{
+		for (channel = 0; channel < 3; channel++)
+			unit[channel] = direction[channel] / length;
+		air_on_way(unit, 8000.0f, &air_p, &air_m);
+		phases(-(fog.sun[0] * unit[0] + fog.sun[1] * unit[1] + fog.sun[2] * unit[2]), &phase_m, &phase_p);
+	}
+	for (channel = 0; channel < 3; channel++)
+	{
+		const float through = fog.active ? (float)exp(-(double)(fog.sky_p[channel] * air_p + fog.sky_m[channel] * air_m)) : 1.0f;
+		const float linear = fog.exposure * light[channel] * through +
+			(1.0f - through) * (fog.rayleigh[channel] * phase_m + fog.mie[channel] * phase_p);
+
+		color = color << 8 | channel_byte(shown(linear));
+	}
+	return color;
 }
 
 unsigned long xr_fog_sky(const float *direction, unsigned long background)

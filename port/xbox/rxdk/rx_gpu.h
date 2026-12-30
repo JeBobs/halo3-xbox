@@ -28,6 +28,9 @@ int rx_gpu_capture_screenshot_bgr(unsigned char *dst_bgr, unsigned long max_byte
 /* Returns whether the active depth buffer uses D3DFMT_F24S8 float-Z. */
 int rx_gpu_float_z_enabled(void);
 
+/* Returns whether the depth buffer can be read as a texture (a float one, not compressed: HALO3_XBOX_AO). */
+int rx_gpu_depth_readable(void);
+
 /* Hardware fence wrappers over RXDK D3D8 (always flush active push chunk first). */
 unsigned long rx_gpu_insert_fence(void);
 int rx_gpu_is_fence_pending(unsigned long fence);

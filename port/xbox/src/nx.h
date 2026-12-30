@@ -266,6 +266,11 @@ semaphore context (a protection error on NV097_SET_CONTEXT_DMA_SEMAPHORE
 with 16 KB; the emulator does not check) */
 #define NX_GPU_REPORT_BYTES 4096
 void *nx_gpu_reports(void);
+/* the pixels drawn between the two that passed the depth test, counted into a slot (0 to 63) by the GPU; a later frame asks
+for them: 0 while they are not there */
+void nx_gpu_count_begin(void);
+void nx_gpu_count_end(unsigned long slot);
+int nx_gpu_count(unsigned long slot, unsigned long *pixels);
 /* the text console back on the display, for a report after a failure */
 void nx_gpu_show_console(void);
 /* when the display first showed the game's frames (nx_microseconds's clock); 0 before that */
@@ -323,11 +328,11 @@ the GPU starts (and logs the mode) */
 void nx_video_apply_widescreen(void);
 /* whether the display is widescreen */
 int nx_video_widescreen(void);
-/* switches to 720p if wanted (display.hd_720p) and the console can (the
+/* switches to 720p if wanted (HALO3_XBOX_720P=1) and the console can (the
 HDTV pack with 720p on in the dashboard, NTSC, 128 MB); once, before the
-GPU starts. Returns whether the mode is 720p */
+game's pool is laid out. Returns whether the mode is 720p */
 int nx_video_upgrade_hd(int wanted);
-/* "720p", or why not, when display.hd_720p asked for it; empty otherwise */
+/* "720p", or why not, when it was asked for; empty otherwise */
 const char *nx_video_notice(void);
 /* the buffer's columns (640; 1280 at 720p) and the columns the game draws
 (640, or 854 on a widescreen display, scaled into the buffer); the
@@ -335,12 +340,6 @@ buffer's lines (480, or 720) for the game's 480 */
 unsigned long nx_video_physical_width(void);
 unsigned long nx_video_logical_width(void);
 unsigned long nx_video_physical_height(void);
-/* 720p in the low 64 MB (the kernel gives no contiguous memory above):
-double buffered, without pbkit's depth buffer, a 10 MB texture cache and
-the sound cache in ordinary memory */
-int nx_video_low_memory_hd(void);
-/* the texture cache at 720p in the low 64 MB */
-unsigned long nx_video_hd_texture_cache_bytes(void);
 /* more for the screen's line under the frame rate */
 void nx_video_append_notice(const char *text);
 /* the GPU (nx_gpu.c): a finished frame still waits for the vertical blank */

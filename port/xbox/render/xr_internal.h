@@ -269,7 +269,9 @@ enum
 	XR_2D_CONSTANT_TINT,
 	XR_2D_CONSTANT_TEXCOORD0_SCALE,
 	XR_2D_CONSTANT_TEXCOORD1_SCALE,
-	XR_2D_CONSTANT_COUNT
+	XR_2D_CONSTANT_COUNT,
+	XR_2D_CONSTANT_TAPS = XR_2D_CONSTANT_COUNT,                /* four: programs/xr_2d_taps.vp */
+	XR_2D_CONSTANT_TAPS_COUNT = XR_2D_CONSTANT_TAPS + 4
 };
 
 /* The mesh programs' constants (programs/xr_mesh.vp, xr_mesh_skinned.vp), at
@@ -375,6 +377,19 @@ int xr_scissor_empty(void);
 /* another linear 32-bit texture, or the frame as drawn so far (from: NULL), part[] of it (left, top, right, bottom, in pixels),
 into the whole of a linear 32-bit texture of the cache */
 void xr_copy_picture(struct xr_texture *to, const struct xr_texture *from, const long part[4]);
+/* the whole of from over the whole of to, with the state's blend, stages and taps, times color; from NULL: the back buffer, of
+which only the part (left, top, right, bottom), at its place, and black round it */
+void xr_picture_pass(struct xr_texture *to, const struct xr_texture *from, const long part[4], const struct xr_2d_state *with,
+	unsigned long color);
+/* the evictable pictures of a pass that wants them all, made where they are not there; 0: no room */
+int xr_pictures_ready(struct xr_texture **pictures, const unsigned short (*sizes)[2], int count);
+/* or by hand: the 2D draws between the two go to the picture, in its own pixels */
+void xr_picture_begin(const struct xr_texture *to);
+void xr_picture_end(struct xr_texture *to);
+/* the depth buffer as a texture, its word's bytes from the top as alpha, red, green, blue (order 0) or red, green, blue, alpha (1) */
+const struct xr_texture *xr_depth_buffer_texture(int order);
+/* the back buffer as a texture, while nothing of it is drawn and read at once but the same pixel */
+const struct xr_texture *xr_back_buffer_texture(void);
 /* the part made greyer where it is (saturation 1 as it is, 0 grey), and its luminance to the power contrast */
 void xr_grade_picture(const long part[4], float saturation, float contrast);
 
@@ -399,17 +414,18 @@ this has moved */
 unsigned long xr_state_node_table_writes(void);
 void xr_state_blend(int blend);
 void xr_state_depth(int mode);
-/* the stencil, for the optional shadows (xr_shadows.h): the opaque draws' marks, 0x80 a pixel of an object and 0 one of the
-level; a volume's far sides counted up and near sides down in the low seven bits where they lie behind a pixel of the level (no
-colour written); and drawing only where the count is not nothing */
+/* the stencil, for the optional shadows (xr_shadows.h): the opaque draws' marks, 0x80 a pixel of the first person's own parts and 0
+one of the world; a volume's far sides counted up and near sides down in the low seven bits where they lie behind a pixel of the
+world (no colour written); and drawing only where the count is not nothing, or that and the count is nothing then */
 enum xr_stencil
 {
 	XR_STENCIL_OFF,
-	XR_STENCIL_MARK_LEVEL,
-	XR_STENCIL_MARK_OBJECT,
+	XR_STENCIL_MARK_WORLD,
+	XR_STENCIL_MARK_OWN,
 	XR_STENCIL_COUNT_UP,
 	XR_STENCIL_COUNT_DOWN,
-	XR_STENCIL_WHERE_COUNTED
+	XR_STENCIL_WHERE_COUNTED,
+	XR_STENCIL_WHERE_COUNTED_ONCE
 };
 void xr_state_stencil(int mode);
 void xr_state_cull(int cull);
@@ -655,8 +671,8 @@ struct xr_mesh
 	long alpha_test;                    /* the reference, 0 to 255; -1 off */
 	int depth;                          /* xr_depth_mode */
 	int cull;                           /* xr_cull */
-	/* (xr_shadows.h) no part of the level; and one that throws a shadow, with the way to its light */
-	int object, caster;
+	/* (xr_shadows.h) a first-person part; and one that throws a shadow, with the way to its light */
+	int own, caster;
 	float caster_light[3];
 	/* a part of the level: the view's dynamic lights are laid over it (xr_lights.h), its own colour times this; not with
 	light_takes 0 */
@@ -724,6 +740,7 @@ int xr_fog_active(void);
 const float *xr_fog_constants(const float *view_projection, const float *screen_scale);
 unsigned long xr_fog_at(const float *point);
 unsigned long xr_fog_sky(const float *direction, unsigned long background);
+unsigned long xr_fog_sky_surface(const float *direction, const float *light);
 /* the views the atmosphere was given so far (a new view: a new number) */
 unsigned long xr_fog_view(void);
 
@@ -753,7 +770,7 @@ extern int xr_light_count;
 /* (xr_shadows.h) whether the view's opaque meshes mark the stencil now; a part that throws a shadow; whether shadows are wanted;
 a map was loaded; and since the last call: the parts drawn, their triangles, the tables made, the parts left out */
 extern int xr_shadow_marking;
-void xr_shadows_note(const struct xr_mesh *mesh);
+void xr_shadows_note(const struct xr_mesh *mesh, int seen);
 int xr_shadows_on(void);
 void xr_shadows_chosen(void);
 void xr_shadow_statistics(unsigned long *drawn, unsigned long *triangles, unsigned long *builds, unsigned long *dropped);

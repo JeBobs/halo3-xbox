@@ -531,8 +531,8 @@ void xr_state_depth(int mode)
 void xr_state_stencil(int mode)
 {
 	/* the colour's mask, the stencil's, the function, its reference, its mask, and what a fail of the depth and a pass do:
-	keep 0x1E00, replace 0x1E01, count up 0x8507 and down 0x8508 (past the end they begin again) */
-	static const unsigned long modes[6][7] =
+	keep 0x1E00, replace 0x1E01, count up 0x8507 and down 0x8508 (past the end they begin again), nothing 0 */
+	static const unsigned long modes[7][7] =
 	{
 		{ 0x01010101UL, 0xFFUL, 0x0207UL, 0x00UL, 0xFFUL, 0x1E00UL, 0x1E00UL },
 		{ 0x01010101UL, 0xFFUL, 0x0207UL, 0x00UL, 0xFFUL, 0x1E00UL, 0x1E01UL },
@@ -540,6 +540,7 @@ void xr_state_stencil(int mode)
 		{ 0x00000000UL, 0x7FUL, 0x0202UL, 0x00UL, 0x80UL, 0x8507UL, 0x1E00UL },
 		{ 0x00000000UL, 0x7FUL, 0x0202UL, 0x00UL, 0x80UL, 0x8508UL, 0x1E00UL },
 		{ 0x01010101UL, 0x00UL, 0x0205UL, 0x00UL, 0x7FUL, 0x1E00UL, 0x1E00UL },
+		{ 0x01010101UL, 0x7FUL, 0x0205UL, 0x00UL, 0x7FUL, 0x1E00UL, 0x0000UL },
 	};
 	const unsigned long *now = modes[mode];
 	unsigned long *p;
@@ -1637,6 +1638,78 @@ void xr_copy_picture(struct xr_texture *to, const struct xr_texture *from, const
 	xr_texture_touch(to);
 }
 
+const struct xr_texture *xr_back_buffer_texture(void)
+{
+	static struct xr_texture picture;
+
+	picture.physical = core.back_buffer;
+	picture.format_word = xr_texture_linear_word(XR_FORMAT_A8R8G8B8);
+	picture.format = XR_FORMAT_A8R8G8B8;
+	picture.width = (unsigned short)core.width;
+	picture.height = (unsigned short)core.height;
+	picture.pitch = core.pitch;
+	picture.levels = picture.linear = picture.wrapped = picture.in_use = 1;
+	push_surface(core.back_buffer, core.pitch, core.width, core.height);     /* (what was drawn is in memory first) */
+	return &picture;
+}
+
+void xr_picture_begin(const struct xr_texture *to)
+{
+	push_surface(to->physical, to->pitch, to->width, to->height);
+	push_window_clip(0, 0, to->width, to->height);
+}
+
+void xr_picture_end(struct xr_texture *to)
+{
+	push_surface(core.back_buffer, core.pitch, core.width, core.height);
+	push_window_clip(core.scissor_left, core.scissor_top, core.scissor_right, core.scissor_bottom);
+	/* (the GPU writes it: its memory is the GPU's until this frame is done) */
+	xr_texture_touch(to);
+}
+
+const struct xr_texture *xr_depth_buffer_texture(int order)
+{
+	static struct xr_texture pictures[2];
+	struct xr_texture *picture = &pictures[order != 0];
+
+	*picture = *xr_back_buffer_texture();
+	picture->physical = core.depth_buffer;
+	picture->format_word = (picture->format_word & ~0xFF00UL) | (order ? 0x4100UL : 0x1200UL);
+	return picture;
+}
+
+void xr_picture_pass(struct xr_texture *to, const struct xr_texture *from, const long part[4], const struct xr_2d_state *with,
+	unsigned long color)
+{
+	struct xr_2d_state state = *with;
+	float left = 0.0f, top = 0.0f, right = 1.0f, bottom = 1.0f;
+
+	if (!core.in_frame || core.scissor_empty || !to || !to->linear)
+		return;
+	state.texture = from ? from : xr_back_buffer_texture();
+	xr_picture_begin(to);
+	if (!from)
+	{
+		left = (float)part[0] / (float)core.width;
+		top = (float)part[1] / (float)core.height;
+		right = (float)part[2] / (float)core.width;
+		bottom = (float)part[3] / (float)core.height;
+		if (left > 0.0f || top > 0.0f || right < 1.0f || bottom < 1.0f)
+		{
+			struct xr_2d_state black;
+
+			xr_2d_state_default(&black);
+			black.blend = XR_BLEND_OPAQUE;
+			xr_2d_rectangle(&black, 0.0f, 0.0f, (float)to->width, (float)to->height, 0.0f, 0.0f, 1.0f, 1.0f, 0xFF000000UL);
+		}
+	}
+	/* (a pixel's coordinate is its middle's: half a pixel of to on) */
+	xr_2d_rectangle(&state, left * (float)to->width, top * (float)to->height, right * (float)to->width, bottom * (float)to->height,
+		left + 0.5f / (float)to->width, top + 0.5f / (float)to->height, right + 0.5f / (float)to->width,
+		bottom + 0.5f / (float)to->height, color);
+	xr_picture_end(to);
+}
+
 void xr_grade_picture(const long part[4], float saturation, float contrast)
 {
 	const float width = (float)core.width, height = (float)core.height;
@@ -1646,7 +1719,6 @@ void xr_grade_picture(const long part[4], float saturation, float contrast)
 	const float lift = 2.0f * ((float)pow(2.0, 1.0 - contrast) - 1.0f);
 	const float part_of = lift > 0.0f ? lift : 1.0f + lift;
 	const unsigned long lifted = (unsigned long)((part_of < 0.0f ? 0.0f : part_of > 1.0f ? 1.0f : part_of) * 255.0f + 0.5f);
-	static struct xr_texture picture;
 	struct xr_2d_state state;
 	/* stage 0: R0 = the texel's luminance (a dot product, by the weights of build_saturation_matrix), its alpha;
 	stage 1: R1 = R0 * (1 - saturation) + the texel * saturation; stage 2: T1 = R1 * the lift (or what is left of one);
@@ -1663,16 +1735,8 @@ void xr_grade_picture(const long part[4], float saturation, float contrast)
 	stages.final0 = lift > 0.0f ? 0x0C00090DUL : 0x0C0D0900UL;
 	stages.final1 = 0x00001C80UL;
 	/* The back buffer drawn onto itself, a texel to a pixel: each is read before it is written, and once. */
-	picture.physical = core.back_buffer;
-	picture.format_word = xr_texture_linear_word(XR_FORMAT_A8R8G8B8);
-	picture.format = XR_FORMAT_A8R8G8B8;
-	picture.width = (unsigned short)core.width;
-	picture.height = (unsigned short)core.height;
-	picture.pitch = core.pitch;
-	picture.levels = picture.linear = picture.wrapped = picture.in_use = 1;
-	push_surface(core.back_buffer, core.pitch, core.width, core.height);     /* (what was drawn is in memory first) */
 	xr_2d_state_default(&state);
-	state.texture = &picture;
+	state.texture = xr_back_buffer_texture();
 	state.blend = XR_BLEND_OPAQUE;
 	state.filter = XR_FILTER_POINT;
 	state.stages = &stages;

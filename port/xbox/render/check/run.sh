@@ -24,6 +24,9 @@ char *port_xbox_getenv(const char *name);
 #define NX_PICTURE_COLUMNS 36
 #define NX_PICTURE_ROWS 20
 const unsigned long *nx_gpu_picture(void);
+void nx_gpu_count_begin(void);
+void nx_gpu_count_end(unsigned long slot);
+int nx_gpu_count(unsigned long slot, unsigned long *pixels);
 #endif
 STUB
 printf "#define PAGE_READWRITE 4\n#define PAGE_WRITECOMBINE 0x400\n" > stub/windows.h
@@ -52,6 +55,9 @@ clang "${FLAGS[@]}" "$render/check/exposure_check.c" "$render/xr_exposure.c" -o 
 # the glows' pixel stages (xr_glow.c) against the engine's formulas
 clang "${FLAGS[@]}" "$render/check/glow_check.c" "$render/xr_glow.c" -o glow_check.exe
 ./glow_check.exe
+# the ambient occlusion's passes (xr_ao.h) over a made scene
+clang "${FLAGS[@]}" -O2 "$render/check/ao_check.c" -o ao_check.exe
+./ao_check.exe
 # the part of the picture active camouflage copies (xr_game.c; what the check does not call stays unresolved)
 clang "${FLAGS[@]}" -Wno-unused-function "$render/check/camo_check.c" -o camo_check.exe -Xlinker -force:unresolved > camo_check.log 2>&1 || { cat camo_check.log; exit 1; }
 ./camo_check.exe

@@ -1283,7 +1283,7 @@ static void check_shadows(void)
 		mesh.index_count = open ? 30 : 36;
 		frame++;
 		xr_game_shadows_view(1);
-		xr_shadows_note(&mesh);
+		xr_shadows_note(&mesh, 1);
 		stencil_put[XR_STENCIL_COUNT_UP] = stencil_put[XR_STENCIL_COUNT_DOWN] = nx_gpu_put;
 		xr_game_shadows();
 		for (p = stencil_put[XR_STENCIL_COUNT_UP]; p < stencil_put[XR_STENCIL_COUNT_DOWN];)

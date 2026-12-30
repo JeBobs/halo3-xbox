@@ -1,0 +1,15 @@
+!!VP1.1
+# XR_2D_TAPS.VP
+#
+# The 2D vertex program (xr_2d.vp) for a linear texture read at four places around each pixel, one a stage (xr_2d.c, places): what
+# makes the glow's small pictures (xr_game.c, "the glow") and the ambient occlusion (xr_ao.h). Its constants are xr_2d.vp's, c[3]
+# the texture's size in texels, and c[5] to c[8] the four places' distances in texels (their z and w 0).
+MUL R0, v[OPOS], c[0];
+ADD o[HPOS], R0, c[1];
+MUL o[COL0], v[COL0], c[2];
+MUL R1, v[TEX0], c[3];
+ADD o[TEX0], R1, c[5];
+ADD o[TEX1], R1, c[6];
+ADD o[TEX2], R1, c[7];
+ADD o[TEX3], R1, c[8];
+END

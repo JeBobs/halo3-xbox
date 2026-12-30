@@ -350,14 +350,6 @@ long xbox_probe_ticks(long time, long ticks)
 		phase = now_phase;
 		snprintf(text, sizeof(text), "halo3-xbox: probe: tick %ld phase %ld\n", time + (scene_number > 0 ? scene_number * 100000L : 0L), phase);
 		nx_print(text);
-		{
-			extern const float *xr_view_eye(void);
-			const float *eye = xr_view_eye();
-
-			snprintf(text, sizeof(text), "halo3-xbox: probe: eye %ld %ld %ld/100\n", (long)(eye[0] * 100.0f), (long)(eye[1] * 100.0f),
-				(long)(eye[2] * 100.0f));
-			nx_print(text);
-		}
 	}
 	return 0;
 }
