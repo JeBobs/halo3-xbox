@@ -7,7 +7,7 @@ Put the two files in a folder of their own on the console (E:\\Apps\\Halo 3 Upda
 import importlib.util, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-S = Path(__file__).resolve().parent; R = S.parents[3]; H = R / "build-xbox-rxdk/updater"; B = R / "port/xbox/third_party/bearssl"
+S = Path(__file__).absolute().parent; R = S.parents[3]; H = R / "build-xbox-rxdk/updater"; B = R / "port/xbox/third_party/bearssl"
 pc = "--pc" in sys.argv; O = H / ("pc" if pc else "obj"); O.mkdir(parents=True, exist_ok=True)
 sp = importlib.util.spec_from_file_location("lx", R / "port/xbox/build/link-xbox-rxdk.py"); lx = importlib.util.module_from_spec(sp); sp.loader.exec_module(lx)
 flags = ["-target", "x86_64-pc-windows-msvc", "-O2", "-D_CRT_SECURE_NO_WARNINGS"]

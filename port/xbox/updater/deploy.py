@@ -9,7 +9,7 @@
 It stops at the first thing that fails; until the last step of the upload the players still get the build before."""
 import argparse, filecmp, io, os, re, shlex, shutil, subprocess, sys, tarfile, time, zipfile
 from pathlib import Path
-HERE = Path(__file__).resolve().parent; REPO = HERE.parents[2]; SERVICE = HERE / "service"
+HERE = Path(__file__).absolute().parent; REPO = HERE.parents[2]; SERVICE = HERE / "service"
 sys.path.insert(0, str(SERVICE))
 import updates
 
