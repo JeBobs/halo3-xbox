@@ -7,7 +7,8 @@ A Halo 3 level has some tens of them, baked where its designers put a sample, an
 each place (the game follows the object from cluster to cluster: c_dynamic_cubemap_sample). The converter keeps none in
 the map (a cube takes the Xbox 360's tiles there); they come in a file beside it, maps\<map>.h3c (port/xbox/tools/
 h3x_cubes.py: 32 or 16 texels a side, DXT1, the same picture once), which is read whole into the room
-kept for it after the texture cache (xr_texture.c) when a level's first object asks. No file: no reflections.
+kept for it after the texture cache (xr_texture.c) when a level's first object asks. No file: no reflections. A place
+without a cube map has the game's default one, as on the Xbox 360.
 */
 
 #include <xboxkrnl/xboxkrnl.h>
@@ -20,6 +21,7 @@ kept for it after the texture cache (xr_texture.c) when a level's first object a
 
 #define CUBES_MAGIC 0x31433348UL   /* 'H3C1' */
 #define CUBES_MAXIMUM 512
+#define CUBES_DEFAULT 0xFFFFFFFFUL   /* the place of the cube for those without */
 
 /* the file: this, `entries` pairs of (BSP << 16 | the cluster's cubemap_bitmap_index) and which cube, the cubes */
 struct cubes_header
@@ -90,7 +92,7 @@ static void cubes_load(void)
 
 const struct xr_texture *xr_cube_find(long bsp, long index)
 {
-	const unsigned long key = (unsigned long)bsp << 16 | ((unsigned long)index & 0xFFFFUL);
+	const unsigned long key = bsp < 0 || index < 0 ? CUBES_DEFAULT : (unsigned long)bsp << 16 | ((unsigned long)index & 0xFFFFUL);
 	unsigned long entry;
 
 	if (cubes.generation != xbox_map_generation() + 1)
@@ -98,8 +100,6 @@ const struct xr_texture *xr_cube_find(long bsp, long index)
 		cubes.generation = xbox_map_generation() + 1;
 		cubes_load();
 	}
-	if (bsp < 0 || index < 0)
-		return NULL;
 	for (entry = 0; entry < cubes.header.entries; entry++)
 	{
 		if (cubes.entries[entry][0] == key && cubes.entries[entry][1] < cubes.header.cubes)
@@ -108,5 +108,5 @@ const struct xr_texture *xr_cube_find(long bsp, long index)
 			return &cubes.texture;
 		}
 	}
-	return NULL;
+	return key == CUBES_DEFAULT ? NULL : xr_cube_find(-1, -1);
 }

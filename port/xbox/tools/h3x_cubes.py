@@ -14,8 +14,10 @@ A retail texel is linear light: (rgb / 255) ^ 2.2 * alpha / 255 * 256, a cube's 
 as the light does (xr_game.c, "the specular", has the two numbers' product). The game's shaders turn the direction's y
 over before they look a cube up; here the cubes are turned instead, so the console looks the world's direction up.
 
+A place without one has the game's default (the rasterizer globals' third default texture: the main menu has no other).
+
 Layout (little-endian): 'H3C1', places, cubes, side, levels, bytes a face (a multiple of 128); each place's BSP << 16 |
-the image in that BSP's cube map tag, and its cube; the cubes, each its faces +x -x +y -y +z -z with their levels.
+the image in that BSP's cube map tag (EVERYWHERE: the default), and its cube; the cubes, each its faces +x -x +y -y +z -z with their levels.
 """
 import argparse
 import os
@@ -33,6 +35,7 @@ ROOM = 384 * 1024           # xr_texture.c, CUBE_SPACE_BYTES
 SIZES = ((32, 2), (16, 1))  # side, levels
 RANGE, CURVE = 4.0, 0.8     # xr_game.c, REFLECTION_GAIN
 PLACES = 512                # xr_cubes.c, CUBES_MAXIMUM
+EVERYWHERE = 0xFFFFFFFF     # xr_cubes.c, CUBES_DEFAULT
 DXT1, DXT5 = 18, 20
 AS_16 = {51: DXT1, 52: 19, 53: DXT5}   # the formats the Xbox 360 filters at 16 bits, by their plain ones
 
@@ -126,19 +129,24 @@ def convert(path, maps_dir):
     owners = {}   # the cube map tag: its BSPs
     for bsp in range(bsps.count):
         owners.setdefault(m.u32(bsps.offset(bsp) + 0x54) & 0xFFFF, []).append(bsp)
+    rasterizer = next(i for i, group in m.tag_groups.items() if group == "rasg")
+    defaults = m.block(m.at(m.tag_addresses[rasterizer], 12), 20)
+    default = m.u32(defaults.offset(2) + 16) & 0xFFFF   # (render_method_submit_set_lightmap_texture)
     retail = resources.Retail(m, resources.Sources(m, maps_dir, None))
     parts = {(p.segment, p.tier): p for p in resources.collect_parts(m)[0]}
     found, places = {}, {}   # a cube's texels: its index and faces
     for texture in textures.collect(m):
-        if texture.type != 2 or texture.tag not in owners:
+        if texture.type != 2 or not (texture.tag in owners or texture.tag == default):
             continue
         faces = read_cube(retail, parts, texture)
         if faces is None or len(faces[0].planes) != 4:
             continue
         key = b"".join(bytes(plane) for face in faces for plane in face.planes)
         index = found.setdefault(key, (len(found), faces))[0]
-        for bsp in owners[texture.tag]:
+        for bsp in owners.get(texture.tag, []):
             places[bsp << 16 | texture.image] = index
+        if texture.tag == default and texture.image == 0:
+            places[EVERYWHERE] = index
     if len(places) > PLACES:
         raise SystemExit(f"h3x_cubes.py: {len(places)} places, more than the console's {PLACES}")
     sizes = [s for s in SIZES if len(found) * 6 * face_bytes(*s) <= ROOM]
