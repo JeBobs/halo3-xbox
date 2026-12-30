@@ -534,6 +534,47 @@ static void report(void)
 	nx_cpu_free(sorted);
 }
 
+/* HALO3_XBOX_COUNTERS=1: what the processor waits for, by its own two event counters (the P6 family's: Intel's SDM,
+volume 3): each report counts the next pair of events over its period, in everything that runs. Divide by the period's
+"clocks" (not counted while the processor sleeps). A console's processor only: the emulator does not count. */
+static const struct { const char *name; unsigned long event; } counter_events[] =
+{
+	{ "clocks", 0x0079 }, { "instructions", 0x00C0 },
+	{ "clocks waiting for code", 0x0086 }, { "misses of the code TLB", 0x0085 },
+	{ "clocks with data misses open (each counted)", 0x0048 }, { "clocks stalled for resources", 0x00A2 },
+	{ "code asked of L2", 0x0F28 }, { "data asked of L2", 0x0F29 },
+	{ "lines into L2", 0x0024 }, { "code from memory", 0x0068 },
+	{ "branches", 0x00C4 }, { "branches guessed wrong", 0x00C5 },
+};
+static int counter_pair = -1;
+
+static void counters_next(void)
+{
+	unsigned long low, high, selected[2], index;
+	char text[200];
+
+	if (counter_pair < 0)
+		return;
+	text[0] = 0;
+	for (index = 0; index < 2; index++)
+	{
+		__asm__ __volatile__("rdpmc" : "=a"(low), "=d"(high) : "c"(index));
+		snprintf(text + strlen(text), sizeof(text) - strlen(text), "%s %s %lu thousand", index ? "," : "",
+			counter_events[counter_pair * 2 + index].name, (unsigned long)((((unsigned long long)(high & 0xFF) << 32) | low) / 1000));
+	}
+	nx_print("halo3-xbox: counters:");
+	nx_print(text);
+	nx_print("\n");
+	counter_pair = (counter_pair + 1) % (int)(sizeof(counter_events) / sizeof(counter_events[0]) / 2);
+	for (index = 0; index < 2; index++)     /* (USR, OS; bit 22 of the first enables both) */
+		selected[index] = counter_events[counter_pair * 2 + index].event | 0x30000UL | (index ? 0 : 0x400000UL);
+	__asm__ __volatile__("wrmsr" : : "a"(0), "d"(0), "c"(0x186));
+	for (index = 0; index < 2; index++)
+		__asm__ __volatile__("wrmsr" : : "a"(0), "d"(0), "c"(0xC1 + index));
+	__asm__ __volatile__("wrmsr" : : "a"(selected[1]), "d"(0), "c"(0x187));
+	__asm__ __volatile__("wrmsr" : : "a"(selected[0]), "d"(0), "c"(0x186));
+}
+
 static unsigned long __stdcall profile_thread_main(void *parameter)
 {
 	LARGE_INTEGER interval;
@@ -551,6 +592,7 @@ static unsigned long __stdcall profile_thread_main(void *parameter)
 			sample((int)index);
 		if (nx_microseconds() >= report_at)
 		{
+			counters_next();
 			report();
 			report_at = nx_microseconds() + (unsigned long long)period_seconds * 1000000ULL;
 		}
@@ -583,6 +625,9 @@ void nx_profile_start(void)
 	if (setting && setting[0] == '1')
 		stacks = calloc(STACK_TABLE_SIZE, sizeof(stacks[0]));
 	nx_profile_detail = stacks != NULL;
+	setting = port_xbox_getenv("HALO3_XBOX_COUNTERS");
+	if (setting && setting[0] == '1')
+		counter_pair = 0;
 	nx_profile_register("main");
 	thread = nx_create_thread(32 * 1024, profile_thread_main, NULL, 0, NULL);
 	if (thread)
@@ -598,3 +643,22 @@ void nx_profile_start(void)
 	}
 	nx_print(text);
 }
+
+#ifdef HALO3_PROFILE_GENERATE
+/* The program that records the compiler's profile (build/xbox.cmake, tools/profile_raw.py): the ends of its tables, which
+the link sorts $A, $M, $Z, and the name that would bring the compiler's own library in. */
+int __llvm_profile_runtime;
+#pragma section(".lprfd$A", read, write)
+#pragma section(".lprfd$Z", read, write)
+#pragma section(".lprfc$A", read, write)
+#pragma section(".lprfc$Z", read, write)
+#pragma section(".lprfn$A", read)
+#pragma section(".lprfn$Z", read)
+#define PROFILE_END(section, name) __declspec(allocate(section)) __attribute__((used)) name = 1
+PROFILE_END(".lprfd$A", unsigned long long h3prof_data_a);
+PROFILE_END(".lprfd$Z", unsigned long long h3prof_data_z);
+PROFILE_END(".lprfc$A", unsigned long long h3prof_counters_a);
+PROFILE_END(".lprfc$Z", unsigned long long h3prof_counters_z);
+PROFILE_END(".lprfn$A", const unsigned long long h3prof_names_a);
+PROFILE_END(".lprfn$Z", const unsigned long long h3prof_names_z);
+#endif

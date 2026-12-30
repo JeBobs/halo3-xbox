@@ -55,7 +55,7 @@ def main():
         if at < 0:
             continue
         body = line[at + 8:].strip()
-        if "ticks" in body:
+        if re.match(r"\d+ ticks", body):
             threads = {}
             for m in re.finditer(r"(\d+) ([^:;]+): (\d+) running, (\d+) returning, (\d+) waiting(?:, (\d+) ms, (\d+) switches)?", body):
                 threads[int(m.group(1))] = (m.group(2), int(m.group(3)), int(m.group(4)), int(m.group(5)),
