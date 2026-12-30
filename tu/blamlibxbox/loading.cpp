@@ -157,7 +157,7 @@ extern "C" bool loading_get_next_scenario_path(s_next_scenario_path *result)
             next_scenario_path_set(&path, name, 0);
     }
     else if (is_mainmenu && !loading_bink_playing()) {
-        char map_name[256];
+        char map_name[260] = ""; // (as long as the cache's path: 260 bytes are copied below)
         int campaign;
         int map;
         loading_get_campaign_map(&campaign, &map);
