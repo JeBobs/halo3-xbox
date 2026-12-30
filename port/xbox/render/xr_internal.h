@@ -372,11 +372,11 @@ float xr_depth_scale(void);
 int xr_depth_reversed(void);
 /* the scissor has nothing inside: draws are skipped */
 int xr_scissor_empty(void);
-/* the frame as drawn so far, part[] of it (left, top, right, bottom, in pixels), into the whole of a linear 32-bit texture
-of the cache */
-void xr_copy_picture(struct xr_texture *to, const long part[4]);
-/* the part made greyer where it is: saturation 1 as it is, 0 grey */
-void xr_saturate_picture(const long part[4], float saturation);
+/* another linear 32-bit texture, or the frame as drawn so far (from: NULL), part[] of it (left, top, right, bottom, in pixels),
+into the whole of a linear 32-bit texture of the cache */
+void xr_copy_picture(struct xr_texture *to, const struct xr_texture *from, const long part[4]);
+/* the part made greyer where it is (saturation 1 as it is, 0 grey), and its luminance to the power contrast */
+void xr_grade_picture(const long part[4], float saturation, float contrast);
 
 /* The physical address of [memory, memory + bytes) when it is one run of
 physical memory the GPU can read (below the 64 MB the retail kernel gives

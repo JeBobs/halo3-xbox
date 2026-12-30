@@ -180,6 +180,7 @@
 #include "rasterizer/rasterizer_render_globals_types.h"
 extern "C" void xr_game_set_window(long x0, long y0, long x1, long y1, long screen_width, long screen_height);
 extern "C" void xr_game_screen_filter(const float *channels, const float *filter, const float *floor);
+extern "C" void xr_game_screen_bloom(float own);
 extern "C" int xr_game_sky_is_gradient(void);
 extern "C" int xr_game_sky_layers(void);               // (HALO3_XBOX_SKY=layers: port/xbox/render/SKY.md)
 extern "C" const void *port_xbox_sky_materials;        // (render_mesh.cpp's hook)
@@ -2644,6 +2645,12 @@ static bool port_xbox_adapt_exposure(c_player_view *view, float exposure[2])
         const char *text = getenv("HALO3_XBOX_EXPOSURE");
         wanted = text && *text == '0' ? 0 : 1;
     }
+    if (game_is_ui_shell())
+    {
+        // (the menu's exposure is one of its own, which its light has: only the rest of its camera's effects, the bloom)
+        values.surface = -1;
+        view->setup_camera_fx_parameters(0.0f);
+    }
     if (!wanted || game_is_ui_shell() || !global_scenario || global_scenario->lightmap.index == NONE || !(baked_exposure > 0.0f))
         return false;
     const float baked = (float)(log((double)baked_exposure) / 0.69314718056);
@@ -2838,7 +2845,7 @@ void c_player_view::render()
         const char *text = getenv("HALO3_XBOX_DYNAMIC_LIGHTS");
         dynamic_lights = text && *text == '0' ? 0 : 1;
     }
-    if (dynamic_lights && !game_is_ui_shell())
+    if (dynamic_lights)
     {
         const float range = view_known ? (float)pow(2.0, (double)(view_stops[1] - view_stops[0])) : 1.0f;
         lights->build_simple_light_draw_list(user_index, range);
@@ -3086,7 +3093,7 @@ void c_player_view::render()
 #ifdef PORT_XBOX_RENDER
         // The last full-screen pass, reduced to what the NV2A renderer can do to a frame it has already drawn into the
         // back buffer: the screen effect's colour filter and floor, as blended rectangles over the view
-        // (xr_game_screen_filter). DROPPED of that pass: saturation and hue (they need the frame as a texture), depth
+        // (xr_game_screen_filter). DROPPED of that pass: hue, most bloom, depth
         // of field, motion blur, the antialiasing resolve.
         if (render_objects_allow_ui())
         {
@@ -3095,6 +3102,9 @@ void c_player_view::render()
             xr_game_set_window(view_window->x0 + view_offset->x, view_window->y0 + view_offset->y,
                 view_window->x1 + view_offset->x, view_window->y1 + view_offset->y, c_rasterizer::render_globals.width,
                 c_rasterizer::render_globals.height);
+            const c_camera_fx_values &fx = camera_settings->values;
+            xr_game_screen_bloom(fx.bloom_threshold * fx.bloom_brightness *
+                (fx.color_balance.green + fx.color_contrast.green + fx.color_saturation.green));
             xr_game_screen_filter(screen_effect.channels, &screen_effect.color_filter.red, &screen_effect.color_floor.red);
         }
 #else

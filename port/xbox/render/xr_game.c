@@ -758,12 +758,60 @@ void xr_game_sky_gradient(float forward_up)
 
 /* ---------- the screen effect */
 
+void xr_game_screen_bloom(float own)
+{
+	/* The engine adds the picture to itself at three sizes, a quarter to a sixty-fourth of its own, each blurred over some five
+	texels: a glow of a few pixels, and one of most of the screen, which reaches into what stands dark before a bright sky. */
+	static const unsigned short sizes[4][2] = { { 160, 120 }, { 40, 30 }, { 10, 8 }, { 5, 4 } };
+	/* Two lights b (the picture's own round a place) and x add up to (x + own b) ^ (1 / 2.2) on the display. Laid over it by
+	XR_BLEND_SCREEN, these parts of own b's come near that where x is b, and where it is black in the widest one's light. */
+	static const float strengths[4] = { 0.0f, 0.13f, 0.0f, 0.46f };
+	static struct xr_texture *pictures[4];
+	const struct xr_viewport *viewport = xr_viewport();
+	const long part[4] = { viewport->left, viewport->top, viewport->right, viewport->bottom };
+	struct xr_2d_state state;
+	int i;
+
+	if (own < 0.3f || !xr_in_frame() || xr_scissor_empty())
+		return;
+	for (i = 0; i < 4; i++)
+		if (!pictures[i])
+			pictures[i] = xr_texture_create_evictable(sizes[i][0], sizes[i][1], 1, XR_FORMAT_A8R8G8B8, &pictures[i]);
+	for (i = 0; i < 4; i++)
+	{
+		const long all[4] = { 0, 0, i ? sizes[i - 1][0] : 0, i ? sizes[i - 1][1] : 0 };
+
+		if (!pictures[i])
+			return;
+		xr_copy_picture(pictures[i], i ? pictures[i - 1] : NULL, i ? all : part);
+	}
+	xr_2d_state_default(&state);
+	state.space = XR_SPACE_PIXELS;
+	state.blend = XR_BLEND_SCREEN;
+	for (i = 0; i < 4; i++)
+	{
+		const unsigned long grey = (unsigned long)(strengths[i] * (float)pow(own < 1.0f ? own : 1.0f, 1.0 / 2.2) * 255.0f + 0.5f);
+
+		if (!grey)
+			continue;
+		state.texture = pictures[i];
+		xr_2d_rectangle(&state, (float)part[0], (float)part[1], (float)part[2], (float)part[3], 0.0f, 0.0f, 1.0f, 1.0f,
+			0xFF000000UL | grey * 0x010101UL);
+	}
+}
+
+/* The Xbox 360's Direct3D turned the finished picture into the television's own curve (BT.709: port/sdk/d3d/null_device.cpp),
+which takes more off a dark value than off a bright one. The light of the levels was fitted without it; where one light becomes
+three channels, as under a filter, it shows as a deeper colour: what the filter leaves of a channel against its strongest one,
+to about this power (from 0.1 to 0.4 of the display's range, where the main menu lies; nearer 1.2 above) */
+#define TELEVISION 1.4
+
 void xr_game_screen_filter(const float *channels, const float *filter, const float *floor)
 {
 	static float logged[6];
 	const struct xr_viewport *viewport = xr_viewport();
 	struct xr_2d_state state;
-	float scale, brightness, saturation, multiply[3], subtract[3], largest = 0.0f, changed = 0.0f;
+	float scale, brightness, saturation, contrast, mean, strongest = 0.0f, multiply[3], subtract[3], largest = 0.0f, changed = 0.0f;
 	unsigned long color;
 	int channel, step;
 
@@ -773,16 +821,29 @@ void xr_game_screen_filter(const float *channels, const float *filter, const flo
 	the square of the brightness come off. The effect's light intensity is a boost of the camera's exposure, in stops
 	(c_player_view::setup_camera_fx_parameters). All of it was done to light, before the display's curve: the frame here
 	is what the display shows, so the factor is the 2.2th root of the light's.
-	ponytail: the effect's contrast (channels 6 and 7: a power of the luminance), its hue and a saturation over one are not
-	applied: the pixel stages have no power, and no retail level was seen to ask for the others. */
+	The contrast is a power of the luminance the filter leaves (final_composite: dot(blend, 1/3) ^ contrast / itself): of the
+	picture's own, applied before it, times that of the filter's mean.
+	ponytail: the effect's hue and a saturation over one are not applied; no retail level was seen to ask for them. */
 	brightness = channels[5];
 	saturation = 1.0f + channels[3] - channels[4];
+	contrast = 1.0f + channels[6] - channels[7];
+	contrast = contrast < 0.5f ? 0.5f : contrast > 2.0f ? 2.0f : contrast;
 	scale = (brightness * brightness * 10.0f + 1.0f) * (float)pow(2.0, channels[0]);
+	mean = 0.0f;
 	for (channel = 0; channel < 3; channel++)
 	{
 		const float pinned = filter[channel] < 0.0f ? 0.0f : filter[channel] > 1.0f ? 1.0f : filter[channel];
 
-		multiply[channel] = pinned > 0.0f ? (float)pow(pinned * scale, 1.0 / 2.2) : 0.0f;
+		mean += scale / 3.0f * pinned;
+		strongest = pinned > strongest ? pinned : strongest;
+	}
+	if (mean > 0.0001f)
+		scale *= (float)pow(mean, contrast - 1.0f);
+	for (channel = 0; channel < 3; channel++)
+	{
+		const float pinned = filter[channel] < 0.0f ? 0.0f : filter[channel] > 1.0f ? 1.0f : filter[channel];
+
+		multiply[channel] = pinned > 0.0f ? (float)(pow(scale * strongest, 1.0 / 2.2) * pow(pinned / strongest, TELEVISION / 2.2)) : 0.0f;
 		subtract[channel] = floor[channel] + brightness * brightness;
 		if (multiply[channel] > largest)
 			largest = multiply[channel];
@@ -792,19 +853,18 @@ void xr_game_screen_filter(const float *channels, const float *filter, const flo
 	if (changed > 0.0004f)
 	{
 		/* (each value in thousandths: the log has no floats) */
-		xr_log("game: screen effect: the frame times (%ld %ld %ld)/1000 less (%ld %ld %ld)/1000; light intensity %ld/1000; saturation %ld/1000; contrast %ld/1000, hue %ld (not applied)",
+		xr_log("game: screen effect: the frame times (%ld %ld %ld)/1000 less (%ld %ld %ld)/1000; light intensity %ld/1000; saturation %ld/1000; contrast %ld/1000; hue %ld (not applied)",
 			(long)(multiply[0] * 1000.0f), (long)(multiply[1] * 1000.0f), (long)(multiply[2] * 1000.0f),
 			(long)(subtract[0] * 1000.0f), (long)(subtract[1] * 1000.0f), (long)(subtract[2] * 1000.0f),
 			(long)(channels[0] * 1000.0f), (long)(saturation * 1000.0f),
-			(long)((1.0f + channels[6] - channels[7]) * 1000.0f), (long)(channels[2] - channels[1]));
+			(long)(contrast * 1000.0f), (long)(channels[2] - channels[1]));
 		memcpy(logged, multiply, sizeof(multiply));
 		memcpy(logged + 3, subtract, sizeof(subtract));
 	}
-	if (saturation < 0.996f)
 	{
 		const long part[4] = { viewport->left, viewport->top, viewport->right, viewport->bottom };
 
-		xr_saturate_picture(part, saturation > 0.0f ? saturation : 0.0f);
+		xr_grade_picture(part, saturation, contrast);
 	}
 	xr_2d_state_default(&state);
 	state.space = XR_SPACE_PIXELS;
@@ -1849,7 +1909,7 @@ void xr_game_camera_end(void)
 	state.cover = 1;
 	xr_2d_rectangle(&state, (float)part[0], (float)part[1], (float)part[2], (float)part[3], 0.0f, 0.0f, 1.0f, 1.0f, 0xFFFFFFFFUL);
 	if (second_camera.picture)
-		xr_copy_picture(second_camera.picture, part);
+		xr_copy_picture(second_camera.picture, NULL, part);
 	xr_clear(XR_CLEAR_COLOR | XR_CLEAR_DEPTH | XR_CLEAR_STENCIL, 0xFF000000UL, 1.0f, 0);
 }
 
@@ -1923,7 +1983,7 @@ static void camo_copy(const float *view_projection)
 		camo.setup.corner[axis] = (float)part[axis];
 		camo.setup.scale[axis] = (float)side / (float)length;
 	}
-	xr_copy_picture(camo.picture, part);
+	xr_copy_picture(camo.picture, NULL, part);
 	game.camo_copies++;
 }
 

@@ -41,6 +41,7 @@
 #include "rasterizer/rasterizer_vertex_types.h"
 #include "render_methods/render_method.h"
 #include "math/real_math_types.h"
+#include "math/spherical_harmonics.h"
 #include "render_methods/render_method_definitions.h"
 #include "tag_files/tag_types.h"
 #include "render/shader_extern_info_types.h"
@@ -756,11 +757,12 @@ static float port_xbox_object_scale0 = 1.0f;
 extern "C" { const simple_light *port_xbox_lights = 0; long port_xbox_light_count = 0; }
 
 // What they add to an object's light at a place, as the Xbox 360's shader has it (simple_lights.fx: the falling off, the cone,
-// the cosine), in the spherical harmonics that the object is shaded by: a cosine lobe is a quarter and half the cosine.
-// ponytail: worked out at the object's first node for all of it; by the part's middle if a light beside a ship shows it
+// the cosine), in the spherical harmonics that the object is shaded by: all nine, or a strong light takes light away from the
+// sides that face off it.
+// ponytail: worked out at one place, the object's middle, for all of it; by the part's middle if a light beside a ship shows it
 static void port_xbox_object_add_lights(float light[3], float sh[3][9], const float place[3])
 {
-    float added[3][4];
+    float added[3][9];
     bool any = false;
     memset(added, 0, sizeof(added));
     for (long i = 0; i < port_xbox_light_count; i++)
@@ -784,12 +786,13 @@ static void port_xbox_object_add_lights(float light[3], float sh[3][9], const fl
         if (!(color[0] + color[1] + color[2] > 0.01f))
             continue;
         any = true;
+        // (times pi: the terms' own reckoning, xr_game.c's E(n), has the cosine lobe over it)
+        const real_vector3d way = { toward[0] * inverse, toward[1] * inverse, toward[2] * inverse };
+        float terms[16];
+        sh_eval_direction(terms, 3, &way);
         for (long channel = 0; channel < 3; channel++)
-        {
-            added[channel][0] += 0.25f * color[channel];
-            for (long axis = 0; axis < 3; axis++)
-                added[channel][1 + axis] += 0.5f * color[channel] * toward[axis] * inverse;
-        }
+            for (long i = 0; i < 9; i++)
+                added[channel][i] += 3.1415927f * color[channel] * terms[i];
     }
     if (!any)
         return;
@@ -799,12 +802,9 @@ static void port_xbox_object_add_lights(float light[3], float sh[3][9], const fl
         // (light is E / (2 * 0.282095 scale0), as the display has it: the terms to that E, then the lights')
         const float constant = 2.0f * port_xbox_object_scale0 * powf(light[channel], 2.2f);
         const float whole = sh[channel][0] > 1.0e-6f ? constant / sh[channel][0] : 0.0f;
+        sh[channel][0] = constant + added[channel][0];
         for (long i = 1; i < 9; i++)
-            sh[channel][i] *= whole;
-        sh[channel][0] = constant + added[channel][0] / 0.282095f;
-        sh[channel][3] -= added[channel][1] / 0.325735f;
-        sh[channel][1] -= added[channel][2] / 0.325735f;
-        sh[channel][2] += added[channel][3] / 0.325735f;
+            sh[channel][i] = sh[channel][i] * whole + added[channel][i];
         const float value = sh[channel][0] / (2.0f * port_xbox_object_scale0);
         light[channel] = port_xbox_gamma(value < most ? value : most);
     }
@@ -2420,9 +2420,14 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
         // (before the dynamic lights: a shadow does not turn with a muzzle's flash)
         if (xr_shadow_marking && draw.object_light_set && g_render_first_person_active == 0)
             port_xbox_object_shadow_light(draw.object_sh, draw.shadow_light);
-        if (port_xbox_light_count > 0 && draw.object_light_set && draw.nodes)
+        if (port_xbox_light_count > 0 && draw.object_light_set && draw.nodes && draw.compression)
         {
-            const float place[3] = { draw.nodes[3], draw.nodes[7], draw.nodes[11] };
+            // (the middle of the model's bounds, as its first node carries it)
+            const float *node = port_xbox_nodes, *bounds = draw.compression;
+            float place[3];
+            for (long row = 0; row < 3; row++, node += 4)
+                place[row] = node[0] * (bounds[4] + 0.5f * bounds[0]) + node[1] * (bounds[5] + 0.5f * bounds[1]) +
+                    node[2] * (bounds[6] + 0.5f * bounds[2]) + node[3];
             port_xbox_object_add_lights(draw.object_light, draw.object_sh, place);
         }
         // (the game fades from the cube map it last had to the one here: the nearer of the two)

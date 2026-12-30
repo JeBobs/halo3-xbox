@@ -500,8 +500,13 @@ each). The Xbox 360 applied them in its last full-screen pass as one colour matr
 (rasterizer_set_hue_saturation_constants): this renderer multiplies the frame by the filter (with the light
 intensity's and the brightness's scales) and takes the floor off it, as two blended rectangles over the window last given to
 xr_game_set_window. Less saturation is one more pass, over the picture as a
-texture; contrast and hue are not applied. */
+texture, and so is the contrast; hue is not applied. */
 void xr_game_screen_filter(const float *channels, const float *filter, const float *floor);
+/* The camera's bloom, before the screen effect: own, how much of its light a place gives off round it, whatever its
+brightness (the camera effects' inherent bloom times the bloom's strength, over its three sizes).
+ponytail: only from 0.3 on, which is the main menu (0.54: a veil over all of it); the levels have 0.03 to 0.24, for a
+full-screen pass; and nothing more for what is brighter than the camera's bloom point, which the frame here cannot hold */
+void xr_game_screen_bloom(float own);
 
 /* A level's sky as a gradient (HALO3_XBOX_SKY=gradient, the console's default; "model" draws the map's sky object,
 which the converted maps no longer carry): from the horizon's colour up to the zenith's, behind everything else of

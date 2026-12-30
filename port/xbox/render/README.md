@@ -184,8 +184,8 @@ By the user's decisions (no HDR) and because their results only fed the Xbox 360
 | `player_view_render_lightmap_shadows` | Shadow maps. On 128 MB `xr_game_shadows` draws stencil shadows here, if they are on. |
 | `setup_targets_static_lighting` (four places), `rasterizer_main_setup_hdr_render_targets` (three), `resolve_frame_buffers`, `player_view_resolve_depth_of_field_source`, `player_view_draw_static_lighting_composite`, the exposure constants and render target before the HUD's damage arrows | The two-exposure HDR targets and their resolves. NO HDR. |
 | `render_objects_submit_patchy_fog` | A full-screen volume effect. |
-| `c_screen_postprocess::postprocess_player_view` | Bloom, the exposures' combination, the tone curve. NO HDR. |
-| `screen_postprocess_render_view` | The last full-screen pass into the display buffer: screen effects, depth of field, motion blur, the antialiasing resolve. The frame is already in the back buffer. |
+| `c_screen_postprocess::postprocess_player_view` | Bloom, the exposures' combination, the tone curve. NO HDR. (The main menu's bloom, two sizes of it: `xr_game_screen_bloom`.) |
+| `screen_postprocess_render_view` | The last full-screen pass into the display buffer: screen effects, depth of field, motion blur, the antialiasing resolve. The frame is already in the back buffer; `xr_game_screen_filter` lays the effects' saturation, colour and contrast over it. |
 
 Kept though they draw nothing here yet (shadow device only): the decorators, the particles and decals inside the
 albedo and lighting stages, `player_view_render_first_person_effects`, `render_objects_render_game_engine`, the HUD's

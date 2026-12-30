@@ -534,6 +534,23 @@ static __forceinline void player_tuning_select_from_tag(long tuning_tag, long pl
 extern "C" int __cdecl port_config_splitscreen_full_quality(void);
 #endif
 extern "C" char *port_xbox_getenv(const char *name);
+#include "game/game_state_accessors.h"
+// The game's settings for that many players on the screen (the level's own 'perf' tag, else the default one, else the table)
+static const s_player_tuning *port_xbox_tuning(long players)
+{
+    const s_player_tuning *tuning = &g_game_tuning_players[players - 1];
+    if (!g_main_render_force_default_tuning) {
+        long tuning_tag = global_scenario->game_tuning.index;
+        if (tuning_tag == -1) {
+            long rasterizer_globals_tag = global_game_globals->rasterizer_globals_ref.index;
+            if (rasterizer_globals_tag != -1)
+                tuning_tag = ((const c_rasterizer_globals *)tag_get('rasg', rasterizer_globals_tag))->m_default_performance_template.index;
+        }
+        if (tuning_tag != -1)
+            player_tuning_select_from_tag(tuning_tag, players, &tuning);
+    }
+    return tuning;
+}
 // (build 86) The level's decorators (ferns, vines and the like: render_structure.cpp's render_decorators, which the
 // console's renderer draws since build 86) at the distance the game gives them with three players on the screen, 0.3 of
 // one player's; the four-player tuning the console takes for the rest (HALO3_XBOX_DETAIL_PLAYERS) draws none. Each copy
@@ -554,22 +571,7 @@ static void port_xbox_decorator_distance(long players_playing)
     }
     if (players_playing < decorators || players_playing > 4)
         players_playing = decorators;
-    const s_player_tuning *tuning = &g_game_tuning_players[players_playing - 1];
-    if (!g_main_render_force_default_tuning) {
-        long tuning_tag = global_scenario->game_tuning.index;
-        if (tuning_tag != -1) {
-            player_tuning_select_from_tag(tuning_tag, players_playing, &tuning);
-        } else {
-            long rasterizer_globals_tag = global_game_globals->rasterizer_globals_ref.index;
-            const c_rasterizer_globals *rasterizer_globals = rasterizer_globals_tag != -1
-                ? (const c_rasterizer_globals *)tag_get('rasg', rasterizer_globals_tag)
-                : NULL;
-            long default_tuning_tag = rasterizer_globals ? rasterizer_globals->m_default_performance_template.index : -1;
-            if (default_tuning_tag != -1)
-                player_tuning_select_from_tag(default_tuning_tag, players_playing, &tuning);
-        }
-    }
-    g_player_render_tuning.decorator_distance_scale = tuning->decorator_distance_scale;
+    g_player_render_tuning.decorator_distance_scale = port_xbox_tuning(players_playing)->decorator_distance_scale;
 }
 extern "C" void main_render_update_timing_config(void)
 {
@@ -620,6 +622,10 @@ extern "C" void main_render_update_timing_config(void)
     }
     memcpy(&main_render_timing_settings(), tuning, sizeof(*tuning));
     port_xbox_decorator_distance(players_playing);
+    // (the dynamic lights that last: the four-player settings fade every one of them out. The menu's lobbies are lit by theirs.
+    // A level's lamps are in its baked light too, and drawing them again took 14 ms of 72 a frame on Tsavo Highway's start)
+    if (game_is_ui_shell())
+        g_player_render_tuning.simple_lighting_pass = port_xbox_tuning(players_playing)->simple_lighting_pass;
 }
 inline bool c_pvs_cluster_iterator::valid_cluster_reference() const
 {

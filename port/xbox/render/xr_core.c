@@ -23,6 +23,7 @@ scaling to every program from two constants it kept for the viewport; our
 programs do it themselves from constants each path loads (xr_2d.c).
 */
 
+#include <math.h>
 #include <xboxkrnl/xboxkrnl.h>
 #include <windows.h>
 
@@ -1602,9 +1603,9 @@ static void push_surface(unsigned long physical, unsigned long pitch, unsigned l
 	xr_push_end(p);
 }
 
-void xr_copy_picture(struct xr_texture *to, const long part[4])
+void xr_copy_picture(struct xr_texture *to, const struct xr_texture *from, const long part[4])
 {
-	const float width = (float)core.width, height = (float)core.height;
+	const float width = (float)(from ? from->width : core.width), height = (float)(from ? from->height : core.height);
 	static struct xr_texture picture;
 	struct xr_2d_state state;
 
@@ -1612,11 +1613,14 @@ void xr_copy_picture(struct xr_texture *to, const long part[4])
 		(to->format != XR_FORMAT_X8R8G8B8 && to->format != XR_FORMAT_A8R8G8B8))
 		return;
 	/* (the back buffer as a texture of the same kind) */
-	picture = *to;
-	picture.physical = core.back_buffer;
-	picture.width = (unsigned short)core.width;
-	picture.height = (unsigned short)core.height;
-	picture.pitch = core.pitch;
+	picture = from ? *from : *to;
+	if (!from)
+	{
+		picture.physical = core.back_buffer;
+		picture.width = (unsigned short)core.width;
+		picture.height = (unsigned short)core.height;
+		picture.pitch = core.pitch;
+	}
 	push_surface(to->physical, to->pitch, to->width, to->height);
 	push_window_clip(0, 0, to->width, to->height);
 	xr_2d_state_default(&state);
@@ -1630,23 +1634,30 @@ void xr_copy_picture(struct xr_texture *to, const long part[4])
 	xr_texture_touch(to);
 }
 
-void xr_saturate_picture(const long part[4], float saturation)
+void xr_grade_picture(const long part[4], float saturation, float contrast)
 {
 	const float width = (float)core.width, height = (float)core.height;
-	const unsigned long keep = (unsigned long)(saturation * 255.0f + 0.5f);
+	const unsigned long keep = (unsigned long)((saturation < 0.0f ? 0.0f : saturation > 1.0f ? 1.0f : saturation) * 255.0f + 0.5f);
+	/* The contrast is a power of the luminance, l ^ contrast / l times the colour. There is no power here: 1 + lift * (1 - l)
+	has the same middle and the same ends (0.02 off at most from a power of 0.8 to 1.2). */
+	const float lift = 2.0f * ((float)pow(2.0, 1.0 - contrast) - 1.0f);
+	const float part_of = lift > 0.0f ? lift : 1.0f + lift;
+	const unsigned long lifted = (unsigned long)((part_of < 0.0f ? 0.0f : part_of > 1.0f ? 1.0f : part_of) * 255.0f + 0.5f);
 	static struct xr_texture picture;
 	struct xr_2d_state state;
 	/* stage 0: R0 = the texel's luminance (a dot product, by the weights of build_saturation_matrix), its alpha;
-	stage 1: R0 * (1 - saturation) + the texel * saturation */
-	struct xr_glow_setup stages = { 2, { { 0x08010000UL, 0x18140000UL, 0x000020C0UL, 0x000000C0UL },
-		{ 0x0C010802UL, 0, 0x00000C00UL, 0 } } };
+	stage 1: R1 = R0 * (1 - saturation) + the texel * saturation; stage 2: T1 = R1 * the lift (or what is left of one);
+	last: R1 + (1 - R0) * T1, or R1 * R0 + (1 - R0) * T1 */
+	struct xr_glow_setup stages = { 3, { { 0x08010000UL, 0x18140000UL, 0x000020C0UL, 0x000000C0UL },
+		{ 0x0C010802UL, 0, 0x00000D00UL, 0 }, { 0x0D010000UL, 0, 0x00000090UL, 0 } } };
 
-	if (!core.in_frame || core.scissor_empty || keep >= 255UL)
+	if (!core.in_frame || core.scissor_empty || (keep >= 255UL && lift < 0.01f && lift > -0.01f))
 		return;
 	stages.factors[0][0] = 0xFF36B612UL;
 	stages.factors[0][1] = 0xFF000000UL | (255UL - keep) * 0x010101UL;
 	stages.factors[1][1] = 0xFF000000UL | keep * 0x010101UL;
-	stages.final0 = 0x0000000CUL;
+	stages.factors[0][2] = 0xFF000000UL | lifted * 0x010101UL;
+	stages.final0 = lift > 0.0f ? 0x0C00090DUL : 0x0C0D0900UL;
 	stages.final1 = 0x00001C80UL;
 	/* The back buffer drawn onto itself, a texel to a pixel: each is read before it is written, and once. */
 	picture.physical = core.back_buffer;

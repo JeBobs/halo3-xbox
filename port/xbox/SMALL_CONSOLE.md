@@ -1102,7 +1102,8 @@ black in its own albedo.
 
 - **The cube maps** are in a file beside the map, `maps/<map>.h3c` (`h3x_cubes.py`): 32 texels a side, two levels, DXT1,
   26 to 361 KB a map. They stay in memory while the map is played, in 384 KB set aside at start. Without the file
-  objects have highlights only.
+  objects have highlights only. A place without a cube of its own mirrors the engine's default one, as on the Xbox 360
+  (the rasterizer globals' default texture 2, the last of every file): the main menu has no other.
 - **The mirror's colour** goes from the material's normal_specular_tint, seen face on, to its glancing_specular_tint,
   seen along the surface (two_lobe_phong). A material with four change colours leaves no combiner stage for that and has
   one colour, as at a slant of 0.4.
@@ -1630,6 +1631,23 @@ emulator has the console's. The stop's report now gives what all the required pa
   those without looking at every vertex near a light, each part and every 96 of its indices have a box: a steady light on Guardian cost
   more than 20 ms a frame without them and costs 2 with. The boxes are 23 KB. Placement, cone and cost were seen on the console with
   two lights held still; the game's own on six levels only in the emulator, which has no pictures.
+- **Lights that last** (lamps) are drawn in the menu and its lobbies only. How many the game draws is in its settings by the number
+  of players (`simple_lighting_pass` of the 'perf' tag), and the four-player settings the console takes for the rest fade them all
+  out: the lobbies' figures were black without their lamps. In a level the lamps are in the baked light too; drawing them again
+  took 14 ms of 72 a frame at the start of Tsavo Highway. An object takes a light at the middle of its model, not at its feet, and
+  with all nine terms: with four, a strong lamp took light away from the far side.
+
+## The main menu as the Xbox 360 shows it (2026-12-30)
+
+- **Its light is converted like the levels'**, at the one exposure its camera fx tag holds (0).
+- **Its camera effects were never applied.** The exposure's hook leaves the menu before `setup_camera_fx_parameters`, so the
+  start-up's values stood: a bloom of 0.18 instead of the tag's 0.54, which is the veil over the whole picture.
+- **The bloom** (`xr_game_screen_bloom`) is two of the engine's three sizes, copies of the frame at 40x30 and 5x4 laid over it by
+  "screen", and only for the light a picture gives off itself from 0.3 on: the menu, no level.
+- **The screen effect** has its saturation, colour and contrast. DROPPED: hue.
+- **The blue** is what a television shows. The Xbox 360 converts its ramp to the display's: none for VGA, BT.709 for an HDTV, which
+  the menu's well-known pictures were taken on. `TELEVISION` in `xr_game.c` is that, for the effect's colour alone.
+- 30 frames a second on the 64 MB console, in the menu and in the lobbies.
 
 ## Consoles with less memory than ours, and a section's own pages first (2026-12-29)
 

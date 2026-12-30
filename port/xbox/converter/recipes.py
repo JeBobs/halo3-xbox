@@ -131,9 +131,8 @@ def map_options(console, name):
     recipe."""
     raises = [f"@look/raises/{name}.{console}.args"] if name in _RAISES.get(console, ()) else []
     # ("Bicubic Sharper" at its usual strength, tools64/h3x_sharper.py)
-    # (not the main menu's: its light goes with its surfaces' colours as they are; with --linear-colours=display alone its
-    # ground was white)
-    light = _LIGHT + _LIGHT_OWN.get(name, []) + _MATERIALS[console] if name != "mainmenu" else []
+    # (the main menu's too: its camera fx holds one exposure, which the light is baked at)
+    light = _LIGHT + _LIGHT_OWN.get(name, []) + (_MATERIALS[console] if name != "mainmenu" else [])
     # (what is small on the screen is drawn with fewer triangles, tools/h3x_lod.py)
     levels = ["--detail-levels"] if name != "mainmenu" else []
     return raises + _recipe(console, name) + light + levels + (["--sharper=0.5"] if console == 64 else [])

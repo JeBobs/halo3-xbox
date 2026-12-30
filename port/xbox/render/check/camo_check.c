@@ -17,7 +17,7 @@ int xr_mesh_draw(const struct xr_mesh *mesh) { return mesh->camo != NULL; }
 unsigned long xr_texture_width(const struct xr_texture *t) { return t->width; }
 unsigned long xr_texture_height(const struct xr_texture *t) { return t->height; }
 void xr_log(const char *format, ...) { (void)format; }
-void xr_copy_picture(struct xr_texture *to, const long part[4]) { (void)to; copies++; memcpy(copied, part, sizeof(copied)); }
+void xr_copy_picture(struct xr_texture *to, const struct xr_texture *from, const long part[4]) { (void)to; (void)from; copies++; memcpy(copied, part, sizeof(copied)); }
 struct xr_texture *xr_texture_create_evictable(unsigned long width, unsigned long height, unsigned long levels, int format,
 	struct xr_texture **owner)
 {
