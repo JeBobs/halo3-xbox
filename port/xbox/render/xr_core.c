@@ -194,6 +194,7 @@ static struct
 	unsigned long fog_constant;
 	int fog_constant_known;
 	unsigned long final1, final_sent0, final_sent1;
+	int final_own;                          /* a set-up that ends in its own way: the fog leaves it as it is */
 } state;
 
 /* (mpvis: h3_tintgain.py) The terrain's first product, 4 * T0 * T2 (XR_COMBINE_TERRAIN's first stage, the layers'
@@ -232,6 +233,7 @@ static void forget_state(void)
 	state.fog_mode = XR_FOG_NONE;
 	state.final1 = 0x00001C80UL;
 	state.final_sent0 = state.final_sent1 = UNKNOWN;
+	state.final_own = 0;
 }
 
 /* ---------- (build 84) the fog in the final combiner
@@ -257,6 +259,7 @@ static unsigned long *push_final(unsigned long *p, unsigned long final1)
 	state.final1 = final1;
 	state.final_sent0 = final0;
 	state.final_sent1 = final1;
+	state.final_own = 0;
 	return xr_push2(p, NV097_SET_COMBINER_SPECULAR_FOG_CW0, final0, final1);
 }
 
@@ -274,7 +277,7 @@ void xr_state_fog(int mode, unsigned long constant)
 		state.fog_constant_known = 1;
 	}
 	state.fog_mode = mode;
-	if (state.final_sent0 != fog_final0[mode] || state.final_sent1 != state.final1)
+	if (!state.final_own && (state.final_sent0 != fog_final0[mode] || state.final_sent1 != state.final1))
 	{
 		p = xr_push_begin(3);
 		xr_push_end(push_final(p, state.final1));
@@ -2151,6 +2154,7 @@ void xr_state_combiners(unsigned long id, unsigned long count, const unsigned lo
 		state.final1 = final1;
 		state.final_sent0 = final0;
 		state.final_sent1 = final1;
+		state.final_own = 1;
 		p = xr_push2(p, NV097_SET_COMBINER_SPECULAR_FOG_CW0, final0, final1);
 	}
 	xr_push_end(p);
