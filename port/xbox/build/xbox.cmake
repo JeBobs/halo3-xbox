@@ -69,7 +69,7 @@ target_compile_definitions(halo3_game PRIVATE ${halo3_xbox_renames} HALO3_VMX_IN
 # are one 52-byte matrix) or four integer moves for each 16 bytes. The game only runs on threads, whose SSE registers
 # the kernel keeps; the console layer (port/xbox/src), part of which runs in interrupts, does without this.
 # -ffunction-sections: a function a section, so that the link leaves out those nothing calls (/opt:ref) and puts the
-# ones a frame runs side by side (/order, port/xbox/build/function-order.txt).
+# ones a frame runs side by side (tools/order_sections.py, port/xbox/build/function-order.txt).
 target_compile_options(halo3_game PRIVATE "SHELL:-Xclang -target-feature -Xclang -slow-unaligned-mem-16"
   -ffunction-sections)
 target_compile_options(halo3_game PRIVATE -fbuiltin
@@ -170,7 +170,7 @@ target_compile_definitions(halo3_xbox PRIVATE ${halo3_nxdk_defines} PORT_XBOX=1)
 # -mno-implicit-float: no SSE register behind the code's back (structure copies, zeroed locals). Some of this runs
 # from interrupts and deferred calls (controllers, sound, the copy routines), where the
 # kernel has not saved the interrupted thread's floating-point state.
-# (build 94) -ffunction-sections: as for the game's units above (/opt:ref and /order in link-xbox-rxdk.py)
+# (build 94) -ffunction-sections: as for the game's units above (/opt:ref in link-xbox-rxdk.py, tools/order_sections.py)
 target_compile_options(halo3_xbox PRIVATE ${halo3_nxdk_flags} -fms-extensions -mno-implicit-float -ffunction-sections)
 # Control D of port/xbox/tests: the whole executable with a hello loop as its first act (nx_crash.c).
 option(HALO3_XBOX_CONTROL "Build the start-up control: the executable prints hello and runs nothing else" OFF)
@@ -198,9 +198,8 @@ target_compile_options(halo3_bearssl PRIVATE ${halo3_nxdk_flags} -mno-implicit-f
 target_include_directories(halo3_bearssl PRIVATE "${HALO3_XBOX}/third_party/bearssl/inc"
                            "${HALO3_XBOX}/third_party/bearssl/src" ${halo3_nxdk_includes})
 target_include_directories(halo3_bearssl SYSTEM PRIVATE ${halo3_nxdk_system_includes})
-# -O2 avoids -O3 unroll/inline bloat on 1,097 Halo 3 units (better PIII 16 KB I-cache & smaller XBE);
 # -fdata-sections lets MSVC link.exe /opt:ref strip dead static/global arrays across all targets.
-target_compile_options(halo3_game PRIVATE -O2 -fdata-sections)
+target_compile_options(halo3_game PRIVATE -fdata-sections)
 target_compile_options(halo3_sdk PRIVATE -fdata-sections)
 target_compile_options(halo3_runtime PRIVATE -fdata-sections)
 target_compile_options(halo3_data PRIVATE -fdata-sections)
@@ -209,3 +208,30 @@ set_target_properties(halo3_game halo3_sdk halo3_data halo3_xbox halo3_bearssl h
                       PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded")
 # (built with the console layer, so the scripts that build "halo3_xbox" build it too)
 target_sources(halo3_xbox PRIVATE $<TARGET_OBJECTS:halo3_bearssl>)
+# The console's processor waits for code from memory 4 clocks in 10 in a full scene (its own counters, 2026-12-30: 16 KB of
+# first cache, 128 KB of second for code and data, 32 pages of addresses). So the code is made small and what runs is put
+# together, by the compiler's profile (tools/profile_raw.py has how it is recorded): how often each way through the code
+# ran in a tour of levels. At the heaviest place of Halo's last run on the console: 22.7 frames a second, 18.0 with -O2 and
+# no profile; and 1.1 MB less code in memory (SMALL_CONSOLE.md, "The code laid out by a recording").
+# -Os: smaller code everywhere; what is called most is still copied into its callers, but not up to the compiler's 3,000
+# instructions. -hot-cold-split: the ways that never ran leave their functions, and with the functions that never ran
+# leave the console's memory (tools/order_sections.py, tools/lent_range.py).
+# HALO3_XBOX_PROFILE: a profile, "generate" for the program that records one, or nothing.
+set(HALO3_XBOX_PROFILE "${CMAKE_CURRENT_LIST_DIR}/halo3.profdata" CACHE STRING "The compiler's profile, or generate")
+# (a static function goes by its file's name, whatever folder the project is in)
+set(halo3_profile_flags -Os "SHELL:-mllvm -static-func-full-module-prefix=false" "SHELL:-mllvm -hot-cold-split=true"
+  "SHELL:-mllvm -hot-callsite-threshold=250")
+if(HALO3_XBOX_PROFILE STREQUAL "generate")
+  list(APPEND halo3_profile_flags -fprofile-generate "SHELL:-mllvm -disable-vp=true")
+  target_compile_definitions(halo3_xbox PRIVATE HALO3_PROFILE_GENERATE=1)
+elseif(HALO3_XBOX_PROFILE)
+  # (a new recording compiles everything again)
+  file(SHA1 "${HALO3_XBOX_PROFILE}" halo3_profile_sum)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${HALO3_XBOX_PROFILE}")
+  # (code changed since the recording is compiled without: no warning for each function)
+  list(APPEND halo3_profile_flags "-fprofile-use=${HALO3_XBOX_PROFILE}" -DHALO3_PROFILE_SUM=${halo3_profile_sum}
+    -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
+endif()
+foreach(target halo3_game halo3_runtime halo3_xbox)
+  target_compile_options(${target} PRIVATE ${halo3_profile_flags})
+endforeach()

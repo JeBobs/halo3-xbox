@@ -4,13 +4,15 @@ src/nx_pager.c) which of its zeroed data is its own: the longest run of it witho
 that memory's zeroes to the map's pages, and a library's stays where it is: a device may reach it by its physical address
 (the USB drivers'). And which pages of its code can leave memory until they run (xbox_lent_code): those that hold only the
 game's own functions (the units of halo3_game, the console's overrides of them and BearSSL's) that the order file, the
-functions seen to run, does not name.
+functions seen to run, does not name; and, by the same file, those that only one kind of game runs.
 (--test: its own check)"""
 import os
 import re
 import struct
 import sys
 import time
+
+from order_sections import groups, plain
 
 PAGE = 4096
 CODE_PAGES = 2048  # LENT_CODE_PAGES, src/nx_pager.c
@@ -34,24 +36,36 @@ def own_run(lines, begin, end):
     return best
 
 
+# (the order file's groups whose pages leave the memory while a kind of game plays: campaign's, multiplayer's and the menu's)
+KINDS = ("ef", "g")
+
+
 def cold_pages(lines, begin, end, base, objects, order):
-    """a bit for each 4 KB from base: in [begin, end), and wholly the game's own functions that the order file does not name"""
+    """three maps, one after the other, of a bit for each 4 KB from base: in [begin, end), and wholly the game's own functions
+    that the order file does not name; that only a campaign level runs; that only multiplayer or the menu does"""
     game, other = set(), set()
     for line in objects:
         path = line.strip().strip('"').replace("\\", "/")
         (game if re.search("/halo3_(game|bearssl)[.]dir/|/xbe/obj/", path) else other).add(os.path.basename(path))
-    # (the order file has a C function's name without the first underscore)
-    seen = {line.strip() for line in order}
-    cold = bytearray(CODE_PAGES // 8)
-    symbols = symbols_in(lines, begin, end)
-    first = None
-    for address, name, owner in symbols + [(end, "", "")]:
-        if owner in game - other and name not in seen and not (name[0] == "_" and name[1:] in seen):
-            first = address if first is None else first
-        elif first is not None:
-            for page in range((first - base + PAGE - 1) // PAGE, min((address - base) // PAGE, CODE_PAGES)):
-                cold[page >> 3] |= 1 << (page & 7)
-            first = None
+    # (a name in two files' groups: the first's, whose pages stay)
+    seen = {}
+    for name, letter in sorted(groups(order).items(), key=lambda item: item[1]):
+        seen.setdefault(name.split(";")[-1], letter)
+    game -= other
+
+    def kind(name, owner):
+        letter = seen.get(plain(name))
+        return -1 if owner not in game else 0 if letter is None else next((i + 1 for i, k in enumerate(KINDS) if letter in k), -1)
+
+    cold = bytearray(len(KINDS) * CODE_PAGES // 8 + CODE_PAGES // 8)
+    first, now = begin, -1
+    for address, name, owner in symbols_in(lines, begin, end) + [(end, "", "")]:
+        new = kind(name, owner) if name else -1
+        if new != now:
+            if now >= 0:
+                for page in range((first - base + PAGE - 1) // PAGE, min((address - base) // PAGE, CODE_PAGES)):
+                    cold[now * CODE_PAGES + page >> 3] |= 1 << (page & 7)
+            first, now = address, new
     return cold
 
 
@@ -90,8 +104,10 @@ def patch(exe, map_path, objects, order):
         data[offset:offset + len(empty)] = value
     with open_soon(exe, "r+b") as f:
         f.write(data)
-    print(f"[rxdk] the program's own zeroed data: {begin:08x}-{end:08x} ({(end - begin) >> 10} KB); whole pages of "
-          f"the game's code not seen to run: {int.from_bytes(cold, 'little').bit_count() * PAGE >> 10} KB")
+    size = CODE_PAGES // 8
+    never, campaign, others = (int.from_bytes(cold[i * size:][:size], "little").bit_count() * PAGE >> 10 for i in range(3))
+    print(f"[rxdk] the program's own zeroed data: {begin:08x}-{end:08x} ({(end - begin) >> 10} KB); whole pages of the game's "
+          f"code not seen to run: {never} KB, that only campaign runs: {campaign} KB, only multiplayer or the menu: {others} KB")
 
 
 def test():
@@ -111,7 +127,9 @@ def test():
  0001:00000400       _last      00014400 f   game.obj""".splitlines()
     objects = ['"a\\halo3_game.dir\\game.obj"', '"a\\halo3_xbox.dir\\nx.obj"']
     # (0x12000 and 0x13000 are cold's and colder's alone, 0x15000 last's)
-    assert int.from_bytes(cold_pages(code, 0x11000, 0x16000, 0x10000, objects, ["seen"]), "little") == 0b101100
+    order = ["# a", "other.c;seen", "# e", "last"]
+    never, campaign, others = (cold_pages(code, 0x11000, 0x16000, 0x10000, objects, order)[i * CODE_PAGES // 8] for i in range(3))
+    assert (never, campaign, others) == (0b001100, 0b100000, 0)
     print("lent_range: ok")
 
 

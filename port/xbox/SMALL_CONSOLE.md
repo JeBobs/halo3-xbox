@@ -1416,9 +1416,8 @@ An Xbox title is in memory whole from its first instruction, and half of this on
 tools and rare cases. On the 64 MB console the pager now treats it as a system with paging would (`src/nx_pager.c`, "THE
 PROGRAM'S OWN ZEROES, LENT"; `HALO3_XBOX_LEND_CODE=0` turns it off):
 
-- `build/function-order.txt` names the functions seen to run, and the link puts them first. Now 9,959 of them: the ones the
-  sampling profiler saw, the upstream port's list, and every function that ran in the emulator in a tour of all 23 maps at
-  both memory sizes (`tools/function_order.py`, from xemu's list of the code it translated).
+- `build/function-order.txt` names the functions seen to run, and the link puts them first (since 2026-12-30 from the
+  compiler's profile: the next chapter).
 - `tools/lent_range.py` writes into the program which 4 KB pages hold only other functions, of the game's own units and
   BearSSL's. Not the console layer's or a library's: those run in the disk's path and in interrupts, where a page cannot be read.
 - Those pages' accessed bits are cleared at the start. At a map's load the ones that still have not run go to the end of the
@@ -1429,6 +1428,34 @@ PROGRAM'S OWN ZEROES, LENT"; `HALO3_XBOX_LEND_CODE=0` turns it off):
 In the emulator, two minutes of a level's tour at 64 MB, with and without: 1.8 MB more for the map's pages. Sierra 117:
 8,044 reads since the map against 14,425. The Covenant: 9,979 against 13,796. With the old list of 2,005 functions, 3 MB of
 code were lent and 348 pages of it came back in a tour of three multiplayer maps, the slowest in 8.5 ms.
+
+## The code laid out by a recording (2026-12-30)
+
+The processor's own counters on the 64 MB console (`HALO3_XBOX_COUNTERS=1`, `src/nx_profile.c`), in the heaviest place of
+Halo's last run: 42% of the time it waits for code to arrive, and finishes 0.3 instructions a clock. Its first cache holds
+16 KB of code, its second 128 KB of code and data, its table 32 code pages' addresses. 80% of the time went to code on 290
+pages, which would fit on 114. So, as Microsoft's own titles were laid out with BBT:
+
+- **A recording** (`build/halo3.profdata`): how often each way through the code ran, in 19 tours of levels, multiplayer maps
+  and the menu in the emulator. The compiler lays the usual way of a function in a line and moves the ways that never ran
+  into a function of their own (`name.cold.N`); everything is compiled for size (`build/xbox.cmake`, the last block).
+- **The order** (`build/function-order.txt`, `tools/function_order.py`, from the same recordings): the functions of 80% of
+  the counts, then up to 97%, up to 99.95%, the rest that ran; the campaign's own; multiplayer's and the menu's own.
+- **The link** sorts by section names (`tools/order_sections.py`). Its `/order` places only functions other files can call:
+  the static ones, 14% of the console's time, had stayed megabytes away from their callers, without a word.
+- **The other kind of game's code is not in memory** (64 MB, `src/nx_pager.c`): a level load sends the pages only
+  multiplayer or the menu ran to the swap file, a multiplayer map's the campaign's, and reads its own back in one go. Game
+  code in memory: 5.2 MB before; about 4.0 in a campaign level now and 3.2 in a multiplayer map.
+
+On the console, that place held for 72 seconds, two runs of each program: 16.8 and 19.2 frames a second before, 23.0 and
+22.4 now; on the way there 10.3 and 10.4, 12.2 and 12.9. Waiting for code: 42% of the time before, 26 now; instructions:
+0.30 a clock and 0.34; misses of the code's addresses: a third of before. The program: 8.76 MB and 7.76.
+
+To record again, when much of the game's code has changed (what changed since is compiled without a recording, and its
+functions count as they did): build with `-DHALO3_XBOX_PROFILE=generate` in the project's own folder (functions of an
+unnamed namespace go by their file's path), run it in xemu on 128 MB (its tables take 4 MB), read them from xemu's monitor
+with `tools/profile_raw.py`, then `llvm-profdata merge --sparse` and `tools/function_order.py`. A place the tours did not
+visit is code that "never ran": it works, and costs a disk read the first time.
 
 ## Saving, and two faults it brought out (2026-12-26)
 

@@ -480,7 +480,11 @@ def compile_override_and_extras(
             if ov.is_file():
                 unit = ov
             obj = here / "obj" / f"extra_{unit.name}.obj"
-            if not obj.is_file() or obj.stat().st_mtime < unit.stat().st_mtime or obj.stat().st_mtime < port_abi.stat().st_mtime:
+            recipe_path = Path(str(obj) + ".recipe")
+            recipe = f"{unit}|flags={' '.join(ps_flags)}"
+            old_recipe = recipe_path.read_text(encoding="utf-8") if recipe_path.is_file() else ""
+            if (not obj.is_file() or old_recipe != recipe or obj.stat().st_mtime < unit.stat().st_mtime
+                    or obj.stat().st_mtime < port_abi.stat().st_mtime):
                 cmd = [
                     "clang++",
                     "--target=i386-pc-windows-msvc",
@@ -496,6 +500,7 @@ def compile_override_and_extras(
                     "-o", str(obj),
                 ]
                 run_checked(cmd, f"compile extra {unit.name}")
+                recipe_path.write_text(recipe, encoding="utf-8")
             extra_objs.append(obj)
 
     return subst, extra_objs
@@ -655,10 +660,9 @@ def main() -> int:
     rsp = out / "objects.rsp"
     rsp.write_text("\n".join(f'"{o}"' for o in all_objs) + "\n", encoding="utf-8")
 
-    order_flags: list[str] = []
     order_file = repo / "port" / "xbox" / "build" / "function-order.txt"
-    if order_file.is_file() and order_file.stat().st_size > 0:
-        order_flags = [f"/order:@{order_file}", "/ignore:4037"]
+    run_checked([sys.executable, str(repo / "port" / "xbox" / "tools" / "order_sections.py"), str(rsp), str(order_file)],
+        "order_sections.py")
 
     base_link = [
         linker, "/nologo", "/subsystem:windows", "/fixed:no", "/base:0x00010000",
@@ -666,8 +670,10 @@ def main() -> int:
         "/stack:0x80000", "/opt:ref", "/opt:noicf", "/incremental:no",
         "/ignore:4078", "/ignore:4254",
         f"/libpath:{rxdk / 'lib'}",
-        *order_flags, *KERNEL_ALTERNATES,
+        *KERNEL_ALTERNATES,
     ]
+    if not is_lld:      # (no list of the sections for debuggers among the constants)
+        base_link.append("/nocoffgrpinfo")
     if is_lld:
         base_link.insert(1, "/merge:.edata=.edataxb")
         base_link.insert(1, "/errorlimit:0")
