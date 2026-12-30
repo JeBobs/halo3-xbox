@@ -1855,7 +1855,9 @@ static const s_port_xbox_material_look *port_xbox_material_look(const c_render_m
     // (albedo options 0 default, 1 detail blend, 2 constant colour: their colour is the template's albedo_color)
     if ((settings & 1) && (albedo == 0 || albedo == 1 || albedo == 2))
         look->gamma = true;
-    if ((settings & 1) && lit_model && diffuse)
+    // (every material model multiplies the light by it: glass, whose coefficient may be nothing, is its reflection alone.
+    // Not organism, 6: its skin and eyes make up for it with the light from under the surface, which is not drawn here)
+    if ((settings & 1) && model != 6 && diffuse)
         look->diffuse = port_xbox_gamma(diffuse->i < 0.0f ? 0.0f : diffuse->i > 1.0f ? 1.0f : diffuse->i);
     if ((settings & 2) && (albedo == 0 || albedo == 7))
     {
