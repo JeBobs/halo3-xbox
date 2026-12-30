@@ -1,0 +1,5 @@
+# the settings with the secrets, the signing key, the store
+.env
+/data/
+/keys/
+__pycache__/
