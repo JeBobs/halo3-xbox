@@ -366,9 +366,9 @@ struct xr_viewport
 	float min_depth, max_depth;
 };
 const struct xr_viewport *xr_viewport(void);
-/* the depth buffer's largest value, as a float (24 bits) */
+/* the depth buffer's largest value, as a float */
 float xr_depth_scale(void);
-/* the depth buffer holds 1 at the near plane and 0 at the far one */
+/* the depth buffer holds its largest value at the near plane and 0 at the far one */
 int xr_depth_reversed(void);
 /* the scissor has nothing inside: draws are skipped */
 int xr_scissor_empty(void);

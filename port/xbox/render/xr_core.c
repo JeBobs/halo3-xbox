@@ -45,6 +45,9 @@ tests, which nothing asks for yet) */
 surface (2): the Halo CE device's back buffer */
 #define SURFACE_FORMAT_LINEAR_A8R8G8B8_Z24S8 (8UL | (2UL << 4) | 0x100UL)
 #define DEPTH_SCALE 16777215.0f
+/* the same of a float depth buffer: the SDK's D3DZ_MAX_F24S8. A float loses nothing by it, and xemu, which keeps a
+float depth as 24-bit integers of this range, has every depth at 0 with a smaller one */
+#define FLOAT_DEPTH_SCALE 1.0e30f
 
 #define UNKNOWN 0xfffffffeUL
 
@@ -1480,12 +1483,10 @@ const struct xr_viewport *xr_viewport(void)
 
 float xr_depth_scale(void)
 {
-	if (rx_gpu_float_z_enabled())
-		return 1.0f;
-	return DEPTH_SCALE;
+	return rx_gpu_float_z_enabled() ? FLOAT_DEPTH_SCALE : DEPTH_SCALE;
 }
 
-/* A float depth buffer holds the game's own depth, 1 near and 0 far: a float is finest about 0, which is where a
+/* A float depth buffer holds the game's own depth, its largest near and 0 far: a float is finest about 0, which is where a
 perspective's depth is coarsest. xr_clear's depth and the viewport's stay 0 near and 1 far either way. */
 int xr_depth_reversed(void)
 {
@@ -1644,7 +1645,7 @@ void xr_clear(unsigned long flags, unsigned long color, float depth, unsigned lo
 		depth = 1.0f;
 	/* (F24 is a float without its sign: 8 bits of exponent, 16 of mantissa, as D3DDevice_Clear packs it) */
 	fill_depth = xr_depth_reversed()
-		? ((xr_float_bits(1.0f - depth) << 1) & 0xFFFFFF00UL)
+		? ((xr_float_bits((1.0f - depth) * FLOAT_DEPTH_SCALE) << 1) & 0xFFFFFF00UL)
 		: ((unsigned long)(depth * DEPTH_SCALE) << 8);
 	/* the rectangle's ends are its last column and line; it is within the
 	surface (the console clears past a surface's end, where the emulator

@@ -79,9 +79,9 @@ static int cull, depth;
 int xr_in_frame(void) { return 1; }
 int xr_scissor_empty(void) { return 0; }
 const struct xr_viewport *xr_viewport(void) { return &viewport; }
-/* 1: a float depth buffer, 1 at the near plane and 0 at the far one */
+/* 1: a float depth buffer, its largest value at the near plane and 0 at the far one */
 static int depth_reversed;
-float xr_depth_scale(void) { return depth_reversed ? 1.0f : 16777215.0f; }
+float xr_depth_scale(void) { return depth_reversed ? 1.0e30f : 16777215.0f; }
 int xr_depth_reversed(void) { return depth_reversed; }
 unsigned long xr_frame_count(void) { return frame; }
 unsigned long xr_screen_width(void) { return 640; }
@@ -438,7 +438,7 @@ static void expect(const struct xr_mesh *mesh, unsigned long index, struct expec
 	out->y = -clip[1] / clip[3] * half_height + viewport.top + half_height + 0.53125;
 	/* the near plane (clip depth 1) at 0, the far one at the buffer's largest value; a reversed buffer keeps the
 	clip depth */
-	out->depth = depth_reversed ? clip[2] / clip[3] : (1.0 - clip[2] / clip[3]) * 16777215.0;
+	out->depth = (depth_reversed ? clip[2] / clip[3] : 1.0 - clip[2] / clip[3]) * xr_depth_scale();
 	out->u = t[0];
 	out->v = t[1];
 }
