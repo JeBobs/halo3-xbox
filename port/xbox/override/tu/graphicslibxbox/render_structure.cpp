@@ -70,6 +70,14 @@
 #include "scenario/scenario.h"
 #include "structures/structure_bsp_tag.h"
 #include "render/lighting_interface.h"
+#include "geometry/geometry_sampling_types.h"
+#include "geometry/geometry_sampling.h"
+#include "objects/object_header.h"
+#include "objects/objects.h"
+#include "objects/object_definitions.h"
+#include "models/model_types.h"
+#include "models/render_model_definitions.h"
+#include "visibility/visible_items_types.h"
 #include "cache/cache_file_tag_resource_runtime_interface.h"
 #include "cache/geometry_storage.h"
 #include "structures/structure_runtime_resources.h"
@@ -1743,7 +1751,8 @@ unsigned char g_breakable_surface_stencil_ref;
 //   1  a buffer of lightmap coordinates of the instance's own (two 16-bit numbers a vertex), for the level's lightmap;
 //   2  a buffer of light a vertex (static_per_vertex_lighting): 20 bytes a vertex, of which the console's map
 //      converter makes the second word the lightmap's colour (h3x_lightmap.py; blue, green, red, alpha at byte 4);
-//   3  one light for the whole instance (a probe: 36 half floats, the first of each colour's nine its constant term).
+//   3  one light for the whole instance (a probe: 36 half floats, the first of each colour's nine its constant term), or,
+//      for one that the lightmap has nothing for, the engine's default: the probe in the sky's model.
 // The scale is the level lightmap's (coefficients_map_scale[0]).
 extern "C" {
 const void *xr_copy(const void *data, unsigned long bytes);   // where to draw a buffer from: port/xbox/render/xr_copies.c
@@ -1760,6 +1769,20 @@ port_xbox_instance_light_data port_xbox_instance_light;
 float port_xbox_area_light(float scale0);     // (render_mesh.cpp)
 }
 
+// (c_lighting_interface::setup_default_lighting's: the first visible sky's, else the sampler's)
+static void port_xbox_default_light(float color[3])
+{
+    const long sky_index = c_visible_items::m_items.skies.count != 0 ? c_visible_items::m_items.skies.entries[0] : NONE;
+    const long object = sky_index != NONE ? OBJECT_GET(sky_index, object_datum, _object_mask_all)->definition_index : NONE;
+    const long model = object != NONE ? ((const s_object_definition *)tag_get('obje', object))->model.index : NONE;
+    const long render_model = model != NONE ? ((const s_model_definition *)tag_get('hlmt', model))->render_model_index : NONE;
+    const render_model_definition *sky = render_model != NONE ? (const render_model_definition *)tag_get('mode', render_model) : NULL;
+    const s_geometry_sample &other = c_geometry_sampler::m_default_lightprobe_sample;
+    color[0] = sky ? sky->ravi_red[0] : other.red[0];
+    color[1] = sky ? sky->ravi_green[0] : other.green[0];
+    color[2] = sky ? sky->ravi_blue[0] : other.blue[0];
+}
+
 static void port_xbox_instance_light_set(const s_scenario_lightmap_bsp_data *structure_lighting, const s_render_geometry *object_lighting,
     long instance_index, const structure_instanced_geometry_instance *instance)
 {
@@ -1768,6 +1791,8 @@ static void port_xbox_instance_light_set(const s_scenario_lightmap_bsp_data *str
     if (!structure_lighting || instance_index < 0 || instance_index >= structure_lighting->instanced_geometry_lighting.count)
         return;
     light->scale0 = structure_lighting->coefficients_map_scale[0].scale;
+    port_xbox_default_light(light->color);
+    light->kind = 3;
     const s_structure_lighting_cluster *cluster =
         &((const s_structure_lighting_cluster *)structure_lighting->instanced_geometry_lighting.address)[instance_index];
     const c_rasterizer_vertex_buffer *buffer = NULL;
@@ -1805,7 +1830,7 @@ static void port_xbox_instance_light_set(const s_scenario_lightmap_bsp_data *str
         if (buffer && buffer->get_d3d_buffer())
             light->kind = 1;
     }
-    if (light->kind)
+    if (light->kind != 3)
     {
         light->stride = buffer->get_vertex_stride();
         light->count = buffer->get_vertex_count();
@@ -1813,7 +1838,7 @@ static void port_xbox_instance_light_set(const s_scenario_lightmap_bsp_data *str
         light->vertices = xr_copy((const void *)((size_t)buffer->get_d3d_buffer()->Format.BaseAddress << 2),
             light->count * (light->stride < 4 ? 4 : light->stride));
         if (!light->vertices)
-            light->kind = 0;
+            light->kind = 3;
     }
 }
 
