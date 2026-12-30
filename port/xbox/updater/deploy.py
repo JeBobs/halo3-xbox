@@ -38,7 +38,7 @@ def compile_game():
     step("compiling the game")
     build = REPO / "build-xbox-rxdk"
     subprocess.run(["ninja"], cwd=build, check=True, stdout=subprocess.DEVNULL)
-    subprocess.run([sys.executable, str(REPO / "port/xbox/build/link-xbox-rxdk.py"), "--retail", "local/reference/default.pe", "--force-multiple"], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([sys.executable, str(REPO / "port/xbox/build/link-xbox-rxdk.py"), "--retail", "local/reference/default.pe"], cwd=REPO, check=True, stdout=subprocess.DEVNULL)
     program = build / "xbe/default.xbe"
     if program.stat().st_mtime < time.time() - 600:
         sys.exit("the program was not linked anew")

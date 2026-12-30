@@ -23,7 +23,7 @@ def strip_one(group, declaration, stride, vertex_type):
     """(the shape decided for a buffer of random vertices, its retail bytes, its new bytes)"""
     data = random.Random(declaration).randbytes(COUNT * stride)
     buffer = NS(kind="vertex", index=0, declaration=declaration, count=COUNT, stride=stride, size=len(data), offset=0,
-                uses=[(0, vertex_type)])
+                uses=[(0, vertex_type)], fresh=None)
     shape = geometry.Shape(buffer)
     geometry._decide(NS(group=group, structures=[1]), shape, frozenset(geometry.CLASSES), (1,))
     strip = NS(method="strip", resource=0, new_size=shape.size, shapes=[shape], geometry=NS(name="test", group=group))

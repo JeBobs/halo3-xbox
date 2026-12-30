@@ -2,7 +2,7 @@
 # Pentium III (SSE1, x87 for doubles), linked natively on Windows via lld-link
 # and imagebld.exe (port/xbox/build/link-xbox-rxdk.py).
 #
-#   cmake -S port/build -B build-xbox-rxdk -G Ninja --toolchain port/build/toolchains/i686-xbox-rxdk.cmake
+#   cmake -S port/build -B build-xbox-rxdk -G Ninja --toolchain toolchains/i686-xbox-rxdk.cmake
 #   ninja -C build-xbox-rxdk halo3_xbox halo3_runtime
 set(CMAKE_SYSTEM_NAME Windows)
 set(CMAKE_SYSTEM_PROCESSOR x86)

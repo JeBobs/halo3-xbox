@@ -112,7 +112,7 @@ def launch(env: dict, seconds: float) -> None:
 
 def build() -> None:
     link = [sys.executable, REPO / "port/xbox/build/link-xbox-rxdk.py", "--build-dir", BUILD,
-            "--retail", REPO / "local/reference/default.pe", "--force-multiple"]
+            "--retail", REPO / "local/reference/default.pe"]
     for command, folder in ((["ninja"], BUILD), (link, REPO)):
         if subprocess.run([str(c) for c in command], cwd=folder).returncode:
             raise SystemExit("ERROR: the build failed; nothing was uploaded")

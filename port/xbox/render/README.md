@@ -7,8 +7,9 @@ keeps its state in; a hooked game function hands the renderer what it has in han
 game recorded about that device.
 
 The user's decisions it is built to (RENDERER.md, "Decisions"): one ordinary 8-bit frame straight to the back buffer
-(no HDR targets, tone curve, bloom or exposure), no shadows, 640x480, and none of the game's render surfaces is ever
-read as a texture (they have no memory).
+(no HDR targets, tone curve or bloom), 640x480, and none of the game's render surfaces is ever
+read as a texture (they have no memory). The game's own exposure scales the light (`xr_exposure.c`); shadows are an option
+on 128 MB (`xr_shadows.h`).
 
 ## Status
 
@@ -17,7 +18,7 @@ read as a texture (they have no memory).
 | Core, 2D path, textures, stand-in font, test screen | **Run on xemu** (the user's, and the hidden test rig's: xemu 0.8.139 on Mesa's Direct3D 12 driver in WSL). Every cell of the test screen is as the table below says, seen in the rig's screenshots. Not run on a console. |
 | The game's bitmaps (`xr_bitmap.c`), the game-side interface (`xr_game.c`), the frame and 2D hooks | **Run on the rig**: the retail main menu's text, highlight bar and logos draw correctly. |
 | The mesh path: `xr_mesh.c`, the two mesh vertex programs, `xr_game_draw_mesh`, the hooks of `render.cpp`, `render_mesh.cpp` and `render_objects.cpp` | **Run on the rig (2026-11-30)**: the test screen's three cubes turn, and the main menu's 3D backdrop draws (the sky, the cloud layers, the fleet, the structures, with their textures; what has no diffuse map the renderer can find is a plain grey). Two things had kept it black, both found on the rig: see "What the rig found". Its arithmetic also passes the check on the build machine (`check/run.sh`). Not run on a console. |
-| The game's HUD geometry, lighting (lightmaps), fog, water, decals, particles | Not written. |
+| The HUD, lightmaps, exposure, terrain, fog, skies, water ([WATER.md](WATER.md)), particles ([PARTICLES.md](PARTICLES.md)), trails and beams, dynamic lights, glows, reflections, lens flares, active camouflage, shadows (128 MB, an option) | **Run on the console** and in xemu. |
 
 ### What the rig found
 
@@ -173,18 +174,17 @@ in a middle grey if opaque and left out if blended (so is any whose texture is n
 
 ### What the forward pass drops
 
-By the user's decisions (no HDR, no shadows) and because their results only fed the Xbox 360's render targets. In
+By the user's decisions (no HDR) and because their results only fed the Xbox 360's render targets. In
 `c_player_view::render`, in order:
 
 | Dropped | Why |
 |---|---|
 | The water's ripple simulation (`ripple_apply`, `ripple_slope`); later the water itself (`water_renderer_draw_composite`, `rasterizer_render_water`, `c_water_renderer::render_shading`) | Passes into and out of render targets. Water is to come back as a plain semi-transparent surface. |
-| `render_objects_compute_screen_effect`, `setup_camera_fx_parameters` | Screen effects' settings and the exposure: inputs of the post-processing only. NO HDR. |
-| `build_simple_light_draw_list`, `render_objects_build_lighting` | Dynamic lights. No lighting yet. |
-| The atmosphere constants (`populate_atmosphere_parameters`, `render_objects_set_*atmosphere_constants`) | Fog, as shader constants. No fog yet. |
-| `player_view_render_distortion` (both places) | Refraction offsets into a buffer of their own. |
-| `submit_occlusion_tests` (both), `render_lens_flares` | The lens flares read occlusion tests back from the GPU. Later, with the NV2A's own tests. |
-| `player_view_render_lightmap_shadows` | NO SHADOWS. |
+| `render_objects_compute_screen_effect` | Screen effects' settings: inputs of the post-processing only. NO HDR. (The exposure is worked out by the game from a picture `xr_game_meter` measures.) |
+| The atmosphere constants (`populate_atmosphere_parameters`, `render_objects_set_*atmosphere_constants`) | Shader constants; `xr_fog.c` reads the atmosphere's tag itself. |
+| `player_view_render_distortion` (both places) | Refraction offsets into a buffer of their own. Active camouflage takes the picture behind it instead (`xr_game.c`). |
+| `submit_occlusion_tests` (both), `render_lens_flares` | They read occlusion tests back from the GPU. `port_xbox_lens_flares_render` draws the same flares, hidden by a line through the level. |
+| `player_view_render_lightmap_shadows` | Shadow maps. On 128 MB `xr_game_shadows` draws stencil shadows here, if they are on. |
 | `setup_targets_static_lighting` (four places), `rasterizer_main_setup_hdr_render_targets` (three), `resolve_frame_buffers`, `player_view_resolve_depth_of_field_source`, `player_view_draw_static_lighting_composite`, the exposure constants and render target before the HUD's damage arrows | The two-exposure HDR targets and their resolves. NO HDR. |
 | `render_objects_submit_patchy_fog` | A full-screen volume effect. |
 | `c_screen_postprocess::postprocess_player_view` | Bloom, the exposures' combination, the tone curve. NO HDR. |

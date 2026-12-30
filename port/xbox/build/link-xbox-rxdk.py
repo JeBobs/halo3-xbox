@@ -580,7 +580,6 @@ def main() -> int:
     ap.add_argument("--title", default=None, help="XBE title string")
     ap.add_argument("--title-id", default="4D5307E6", help="Hex XBE Title ID")
     ap.add_argument("--deploy", default=None, help="Copy default.xbe and halo3.map into this FTP/game folder")
-    ap.add_argument("--force-multiple", action="store_true", help="Pass /force:multiple (only if needed for game overrides)")
     args = ap.parse_args()
 
     repo = Path(os.path.abspath(__file__)).parents[3]
@@ -746,7 +745,7 @@ def main() -> int:
     map_file = out / "halo3.map"
     xbe = here / "default.xbe"
     final_cmd = [*base_link]
-    if args.force_multiple:
+    if args.retail:     # (the units under override/ replace the game's own: the first definition is the one)
         final_cmd.append("/force:multiple")
     final_cmd += [f"/map:{map_file}", f"/out:{exe}", f"@{rsp}", str(stubs_obj), *libs]
     run_checked(final_cmd, f"final {Path(linker).name} ({len(all_objs) + 1} objects)")
