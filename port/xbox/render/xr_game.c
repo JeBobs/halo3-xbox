@@ -70,8 +70,6 @@ static struct
 	/* the view and projection the game last set up (xr_game_set_view_projection) */
 	float view_projection[16];
 	int view_projection_set;
-	/* the exposure the last screen effect asked of the materials (up to two), and what this frame's are drawn with */
-	float exposure_materials, exposure_applied;
 	/* (build 86) the level's decorators drawn: groups and copies, since the last statistics line */
 	unsigned long decorator_groups, decorator_copies, decorator_culled;
 } game;
@@ -235,8 +233,6 @@ void xr_game_frame_begin(void)
 		return;
 	/* what the pager moved since the last frame, before any texture is asked for */
 	xr_bitmap_frame_begin();
-	game.exposure_applied = game.exposure_materials > 0.0f ? game.exposure_materials : 1.0f;
-	game.exposure_materials = 0.0f;
 	game.lit_last = game.lit_frame;
 	game.lit_frame = 0;
 	/* The game clears its own targets through the device it thinks it has;
@@ -767,59 +763,26 @@ void xr_game_screen_filter(const float *channels, const float *filter, const flo
 	static float logged[6];
 	const struct xr_viewport *viewport = xr_viewport();
 	struct xr_2d_state state;
-	float scale, exposure, brightness, boost, multiply[3], subtract[3], largest = 0.0f, changed = 0.0f;
+	float scale, brightness, saturation, multiply[3], subtract[3], largest = 0.0f, changed = 0.0f;
 	unsigned long color;
 	int channel, step;
 
 	if (!xr_in_frame() || !channels || !filter || !floor)
 		return;
-	/* as rasterizer_set_hue_saturation_constants and its caller have them: the filter (0 to 1) times a brightness
-	scale and the exposure scale; the floor and the square of the brightness come off */
+	/* As rasterizer_set_hue_saturation_constants has them: the filter (0 to 1) times a brightness scale; the floor and
+	the square of the brightness come off. The effect's light intensity is a boost of the camera's exposure, in stops
+	(c_player_view::setup_camera_fx_parameters). All of it was done to light, before the display's curve: the frame here
+	is what the display shows, so the factor is the 2.2th root of the light's.
+	ponytail: the effect's contrast (channels 6 and 7: a power of the luminance), its hue and a saturation over one are not
+	applied: the pixel stages have no power, and no retail level was seen to ask for the others. */
 	brightness = channels[5];
-	scale = brightness * brightness * 10.0f + 1.0f;
-	exposure = channels[6] + 1.0f - channels[7];
-	exposure = exposure < 0.01f ? 0.01f : exposure > 10.0f ? 10.0f : exposure;
-	/* The effect's light intensity is a boost of the camera's exposure, in stops (c_player_view::
-	setup_camera_fx_parameters): the main menu's filter is a dark blue over a view exposed far up. This renderer has
-	no exposure of its own, so the boost is all of it: two to its power, held to a sixteenth and to four. The next
-	frame's materials are drawn brighter by up to two of it (their colour constants: the frame buffer's eight bits
-	keep their steps that way); what is left multiplies the frame here with the filter. */
-	boost = 1.0f;
-	for (step = 0; step < 4 && channels[0] - (float)step >= 1.0f; step++)
-		boost *= 2.0f;
-	{
-		const float part = channels[0] - (float)step;
-
-		if (channels[0] < 0.0f)
-			boost = channels[0] < -4.0f ? 0.0625f : 1.0f / (1.0f - channels[0] * 0.75f);
-		else if (step < 4)
-			boost *= 1.0f + part * (0.414f + 0.586f * part) * (part > 0.0f ? 1.0f : 0.0f) * (part < 1.0f ? 1.0f : 0.0f);
-	}
-	/* A STAND-IN, until the renderer has the levels' baked lighting and an exposure: a filter that darkens (the
-	main menu's is 0.06, 0.10, 0.24) was made for a view lit and exposed well above one; the view here is its
-	surfaces' plain colours, a third or so. So a dark filter is brought up until its largest channel is one, by up
-	to four: the menu's blue then has the brightness it has on the Xbox 360. */
-	{
-		float filter_largest = 0.0f;
-
-		for (channel = 0; channel < 3; channel++)
-		{
-			const float pinned = (filter[channel] < 0.0f ? 0.0f : filter[channel] > 1.0f ? 1.0f : filter[channel]) * scale * exposure;
-
-			if (pinned > filter_largest)
-				filter_largest = pinned;
-		}
-		if (filter_largest > 0.0f && filter_largest < 1.0f)
-			boost *= filter_largest < 0.25f ? 4.0f : 1.0f / filter_largest;
-	}
-	boost = boost > 4.0f ? 4.0f : boost;
-	game.exposure_materials = boost > 2.0f ? 2.0f : boost;
-	boost /= game.exposure_applied > 0.0f ? game.exposure_applied : 1.0f;
+	saturation = 1.0f + channels[3] - channels[4];
+	scale = (brightness * brightness * 10.0f + 1.0f) * (float)pow(2.0, channels[0]);
 	for (channel = 0; channel < 3; channel++)
 	{
 		const float pinned = filter[channel] < 0.0f ? 0.0f : filter[channel] > 1.0f ? 1.0f : filter[channel];
 
-		multiply[channel] = pinned * scale * exposure * boost;
+		multiply[channel] = pinned > 0.0f ? (float)pow(pinned * scale, 1.0 / 2.2) : 0.0f;
 		subtract[channel] = floor[channel] + brightness * brightness;
 		if (multiply[channel] > largest)
 			largest = multiply[channel];
@@ -829,13 +792,19 @@ void xr_game_screen_filter(const float *channels, const float *filter, const flo
 	if (changed > 0.0004f)
 	{
 		/* (each value in thousandths: the log has no floats) */
-		xr_log("game: screen effect: the frame times (%ld %ld %ld)/1000 less (%ld %ld %ld)/1000; light intensity %ld/1000 (materials times %ld/1000); saturation %ld/1000, hue %ld (not applied)",
+		xr_log("game: screen effect: the frame times (%ld %ld %ld)/1000 less (%ld %ld %ld)/1000; light intensity %ld/1000; saturation %ld/1000; contrast %ld/1000, hue %ld (not applied)",
 			(long)(multiply[0] * 1000.0f), (long)(multiply[1] * 1000.0f), (long)(multiply[2] * 1000.0f),
 			(long)(subtract[0] * 1000.0f), (long)(subtract[1] * 1000.0f), (long)(subtract[2] * 1000.0f),
-			(long)(channels[0] * 1000.0f), (long)(game.exposure_applied * 1000.0f),
-			(long)((1.0f + channels[3] - channels[4]) * 1000.0f), (long)(channels[2] - channels[1]));
+			(long)(channels[0] * 1000.0f), (long)(saturation * 1000.0f),
+			(long)((1.0f + channels[6] - channels[7]) * 1000.0f), (long)(channels[2] - channels[1]));
 		memcpy(logged, multiply, sizeof(multiply));
 		memcpy(logged + 3, subtract, sizeof(subtract));
+	}
+	if (saturation < 0.996f)
+	{
+		const long part[4] = { viewport->left, viewport->top, viewport->right, viewport->bottom };
+
+		xr_saturate_picture(part, saturation > 0.0f ? saturation : 0.0f);
 	}
 	xr_2d_state_default(&state);
 	state.space = XR_SPACE_PIXELS;
@@ -1724,8 +1693,7 @@ static void draw_glows(const struct xr_game_mesh *source, struct xr_mesh *mesh)
 		/* (what adds light goes over the picture as the display shows the sum of two lights) */
 		mesh->blend = glow->blend_mode == XR_BLEND_ADDITIVE ? XR_BLEND_SCREEN : (int)glow->blend_mode;
 		mesh->glow_scale = game.material_scale[solid ? XR_GAME_MATERIALS_OPAQUE : glow->blend_mode == XR_BLEND_ADDITIVE ?
-			XR_GAME_MATERIALS_ADDED : XR_GAME_MATERIALS_BLENDED] * (game.exposure_applied > 0.0f ? game.exposure_applied : 1.0f) *
-			shot_glow * dimmed * (layer >= 0.0f ? layer : 1.0f);
+			XR_GAME_MATERIALS_ADDED : XR_GAME_MATERIALS_BLENDED] * shot_glow * dimmed * (layer >= 0.0f ? layer : 1.0f);
 		mesh->depth = !source->depth_test ? XR_DEPTH_OFF : solid && source->depth_write && layer < 0.0f ? XR_DEPTH_READ_WRITE :
 			XR_DEPTH_READ;
 		if (xr_mesh_draw(mesh))
@@ -1841,7 +1809,6 @@ static struct
 	const void *header;
 	struct xr_texture *picture;
 	int drawing;
-	float exposure_applied;   /* the player's view's */
 } second_camera;
 
 int xr_game_camera_begin(const void *texture_header, long width, long height, long screen_width, long screen_height)
@@ -1860,10 +1827,6 @@ int xr_game_camera_begin(const void *texture_header, long width, long height, lo
 	}
 	second_camera.header = texture_header;
 	second_camera.drawing = 1;
-	/* (the player's materials are drawn brighter by what xr_game_screen_filter then takes off the frame: this picture does not
-	go through that) */
-	second_camera.exposure_applied = game.exposure_applied;
-	game.exposure_applied = 1.0f;
 	xr_game_set_window(0, 0, width, height, screen_width, screen_height);
 	xr_clear(XR_CLEAR_COLOR | XR_CLEAR_DEPTH | XR_CLEAR_STENCIL, 0, 1.0f, 0);
 	xr_game_atmosphere(NULL, 0, NULL, NULL, 1.0f);
@@ -1879,7 +1842,6 @@ void xr_game_camera_end(void)
 	if (!second_camera.drawing)
 		return;
 	second_camera.drawing = 0;
-	game.exposure_applied = second_camera.exposure_applied;
 	/* (the materials wrote what they liked into the alpha) */
 	xr_clear(XR_CLEAR_ALPHA, 0, 1.0f, 0);
 	xr_2d_state_default(&state);
@@ -2223,8 +2185,7 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 	scale = family < 0 ? 1.0f : game.material_scale[family];
 	/* (the multiplying blends darken what is behind them and are not exposed; the others take the view's exposure) */
 	if (family >= 0)
-		scale *= (game.exposure_applied > 0.0f ? game.exposure_applied : 1.0f) *
-			(source->illum_kind ? shot_glow : family == XR_GAME_MATERIALS_ADDED ? view_light : shot_light);
+		scale *= source->illum_kind ? shot_glow : family == XR_GAME_MATERIALS_ADDED ? view_light : shot_light;
 	/* the material's own colour: what the game's reading of a surface multiplies the map by */
 	tint[0] = tint[1] = tint[2] = 1.0f;
 	if (source->color_set)
@@ -2751,7 +2712,7 @@ void xr_game_draw_decorators(const struct xr_game_decorators *group)
 	if (!game.material_scale_set)
 		xr_game_set_material_scale(-1, 1.0f);
 	scale = game.material_scale[XR_GAME_MATERIALS_OPAQUE];
-	scale *= (game.exposure_applied > 0.0f ? game.exposure_applied : 1.0f) * shot_light;
+	scale *= shot_light;
 	shade = 1.0f;
 	if (group->render_type == 5)
 	{

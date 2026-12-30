@@ -1630,6 +1630,43 @@ void xr_copy_picture(struct xr_texture *to, const long part[4])
 	xr_texture_touch(to);
 }
 
+void xr_saturate_picture(const long part[4], float saturation)
+{
+	const float width = (float)core.width, height = (float)core.height;
+	const unsigned long keep = (unsigned long)(saturation * 255.0f + 0.5f);
+	static struct xr_texture picture;
+	struct xr_2d_state state;
+	/* stage 0: R0 = the texel's luminance (a dot product, by the weights of build_saturation_matrix), its alpha;
+	stage 1: R0 * (1 - saturation) + the texel * saturation */
+	struct xr_glow_setup stages = { 2, { { 0x08010000UL, 0x18140000UL, 0x000020C0UL, 0x000000C0UL },
+		{ 0x0C010802UL, 0, 0x00000C00UL, 0 } } };
+
+	if (!core.in_frame || core.scissor_empty || keep >= 255UL)
+		return;
+	stages.factors[0][0] = 0xFF36B612UL;
+	stages.factors[0][1] = 0xFF000000UL | (255UL - keep) * 0x010101UL;
+	stages.factors[1][1] = 0xFF000000UL | keep * 0x010101UL;
+	stages.final0 = 0x0000000CUL;
+	stages.final1 = 0x00001C80UL;
+	/* The back buffer drawn onto itself, a texel to a pixel: each is read before it is written, and once. */
+	picture.physical = core.back_buffer;
+	picture.format_word = xr_texture_linear_word(XR_FORMAT_A8R8G8B8);
+	picture.format = XR_FORMAT_A8R8G8B8;
+	picture.width = (unsigned short)core.width;
+	picture.height = (unsigned short)core.height;
+	picture.pitch = core.pitch;
+	picture.levels = picture.linear = picture.wrapped = picture.in_use = 1;
+	push_surface(core.back_buffer, core.pitch, core.width, core.height);     /* (what was drawn is in memory first) */
+	xr_2d_state_default(&state);
+	state.texture = &picture;
+	state.blend = XR_BLEND_OPAQUE;
+	state.filter = XR_FILTER_POINT;
+	state.stages = &stages;
+	/* (half a texel: the middle of each) */
+	xr_2d_rectangle(&state, (float)part[0], (float)part[1], (float)part[2], (float)part[3], ((float)part[0] + 0.5f) / width,
+		((float)part[1] + 0.5f) / height, ((float)part[2] + 0.5f) / width, ((float)part[3] + 0.5f) / height, 0xFFFFFFFFUL);
+}
+
 void xr_clear(unsigned long flags, unsigned long color, float depth, unsigned long stencil)
 {
 	const struct xr_viewport *viewport = &core.viewport;

@@ -495,11 +495,12 @@ void xr_game_strips_draw(void);
 
 /* The view's screen effect, over what has been drawn of the view so far and before its interface: the game's
 render_objects_screen_effect_settings (eight channels: light intensity, primary and secondary hue, saturation,
-desaturation, brightness, exposure offset and bias; then the colour filter and the colour floor, three floats
+desaturation, brightness, more and less contrast; then the colour filter and the colour floor, three floats
 each). The Xbox 360 applied them in its last full-screen pass as one colour matrix
-(rasterizer_set_hue_saturation_constants): this renderer multiplies the frame by the filter (with the exposure and
-brightness scales) and takes the floor off it, as two blended rectangles over the window last given to
-xr_game_set_window. Saturation and hue are not applied. */
+(rasterizer_set_hue_saturation_constants): this renderer multiplies the frame by the filter (with the light
+intensity's and the brightness's scales) and takes the floor off it, as two blended rectangles over the window last given to
+xr_game_set_window. Less saturation is one more pass, over the picture as a
+texture; contrast and hue are not applied. */
 void xr_game_screen_filter(const float *channels, const float *filter, const float *floor);
 
 /* A level's sky as a gradient (HALO3_XBOX_SKY=gradient, the console's default; "model" draws the map's sky object,

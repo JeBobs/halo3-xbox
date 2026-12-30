@@ -211,6 +211,11 @@ int xr_texture_cache_cube_space(unsigned char **memory, unsigned long *physical,
 	return cube_space.bytes != 0;
 }
 
+unsigned long xr_texture_linear_word(int format)
+{
+	return FORMAT_WORD_BASE | ((unsigned long)formats[format].linear << 8) | (1UL << 16);
+}
+
 unsigned long xr_texture_cube_word(unsigned long side, unsigned long levels)
 {
 	return FORMAT_WORD_BASE | 4UL | ((unsigned long)formats[XR_FORMAT_DXT1].swizzled << 8) | (levels << 16) |

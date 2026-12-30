@@ -375,6 +375,8 @@ int xr_scissor_empty(void);
 /* the frame as drawn so far, part[] of it (left, top, right, bottom, in pixels), into the whole of a linear 32-bit texture
 of the cache */
 void xr_copy_picture(struct xr_texture *to, const long part[4]);
+/* the part made greyer where it is: saturation 1 as it is, 0 grey */
+void xr_saturate_picture(const long part[4], float saturation);
 
 /* The physical address of [memory, memory + bytes) when it is one run of
 physical memory the GPU can read (below the 64 MB the retail kernel gives
@@ -482,6 +484,7 @@ void xr_texture_touch(struct xr_texture *texture);
 each one after another */
 int xr_texture_cache_cube_space(unsigned char **memory, unsigned long *physical, unsigned long *bytes);
 unsigned long xr_texture_cube_word(unsigned long side, unsigned long levels);
+unsigned long xr_texture_linear_word(int format);
 /* the level's cube map of a cluster (structure_bsp_tag.h, cubemap_bitmap_index) of a BSP; NULL: none (xr_cubes.c). The
 same texture each time, at another address: bind it before asking for another */
 const struct xr_texture *xr_cube_find(long bsp, long index);
