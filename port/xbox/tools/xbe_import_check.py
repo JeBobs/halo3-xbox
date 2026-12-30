@@ -6,7 +6,7 @@ Every pointer the linker makes for a function that is declared as imported but d
 lld's /opt:ref does not follow these pointers: a function reached only through one is left out and its pointer
 holds the image's base address, so the first call runs the program's own header. (Build 94 shipped with four such
 pointers, iswalpha, iswspace, wcstol and wcstoul: the first text with a <tag> in it stopped the console.)
-link-xbox.sh names those functions to the linker; this check stops the build if one is missed.
+The RXDK's link has no such rule; run this by hand on the linker's program and map after changing the link's options.
 
 Exit status 1 and the names on standard output when a pointer leads nowhere."""
 import re

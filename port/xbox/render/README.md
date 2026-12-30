@@ -79,16 +79,13 @@ Subfolders (not globbed):
   it `port/data/texture_convert.h` by relative path.
 - They call, from the console layer: `nx_gpu_*`, `nx_print`, `nx_log_quiet`, `nx_print_screen_hidden`,
   `nx_microseconds`, `nx_physical_alloc`, `nx_physical_address`, `xbox_pool_contains`,
-  `xbox_pool_physical_address`; from pbkit `pb_show_front_screen`; from upstream's port layer
+  `xbox_pool_physical_address`; from upstream's port layer
   `port_d3d_texture_get_source` (port/sdk/d3d/xgraphics.cpp), `xenos_texture_get_layout` and
-  `xenos_tiled_offset_2d` (port/data/texture_convert.cpp); from the kernel and nxdk `Sleep`, `NtYieldExecution`,
+  `xenos_tiled_offset_2d` (port/data/texture_convert.cpp); from the kernel and the C library `Sleep`, `NtYieldExecution`,
   `snprintf`, `vsnprintf`, `mem*`, `strlen`.
 - `port_vk_memory_streamed` (the game's pager reporting a rewritten resource page) forwards to
   `xr_game_memory_streamed` (done in `port/xbox/src/xbox_zero.c`).
-- Compile check used here (never the project's build): every `.c` with the flags of `port/xbox/src/nx_gpu.c` from
-  `build-xbox/build.ninja` plus `-Wall -Wextra`; every hook unit with its own unit's DEFINES / INCLUDES / FLAGS from
-  the same file, composed as `port/xbox/build/link-xbox.sh` composes an override (with a header overlay of the same
-  kind); all inside `localhost/halo3-xbox-build`, objects in `build-xbox-render/`. No warnings from our files.
+- `port/xbox/build/xbox.cmake` compiles them; the README's "Building" section has the steps.
 
 ### Threads
 
@@ -132,8 +129,9 @@ also holds the start (the test textures made, and under the emulator its shaders
 
 ## Hooks
 
-Each file under `hooks/tu/` replaces the unit of the same path: copy it to `port/xbox/override/tu/<same path>`, where
-`link-xbox.sh` picks it up ahead of `port/probe/tu` and `tu`. Every change is under `#ifdef PORT_XBOX_RENDER`
+The units in use are those under `port/xbox/override/tu`, which `link-xbox-rxdk.py` picks up ahead of `port/probe/tu` and
+`tu`. `hooks/tu/` holds the renderer's first ones, which the table below describes; they are not built, and the ones in
+use have gone on since. Every change is under `#ifdef PORT_XBOX_RENDER`
 (defined in the file) and declares the few `xr_game_*` functions it calls itself, so no header of ours has to be on
 a game unit's include path.
 
@@ -146,8 +144,7 @@ a game unit's include path.
 | `hooks/tu/graphicslibxbox/render_mesh.cpp` | `port/probe/tu/graphicslibxbox/render_mesh.cpp` | `render_mesh_part` hands the part to `xr_game_draw_mesh` and does nothing else: no `render_method_submit` (the material's Xbox 360 shaders, constants and textures), no vertex streams, no `DrawIndexedPrimitive` on the shadow device. It decides whether the part is drawn at this entry point (below), reads the material's diffuse map, blend mode and alpha test, the compression (vertex constants 12 to 14) from the shadow device's constants, the cull mode and depth state from its render states, and sets the player view's window; the view and projection are the ones `render.cpp`'s hook gave. `render_mesh_submit_rigid_matrix` and `render_mesh_submit_skinning` also remember the nodes they are given. Parts submitted while a texture camera renders (`g_texture_camera_render_active`) are not drawn. `c_decal::render` and `render_dynamic_mesh` are unchanged (shadow device only). 237 lines. |
 | `hooks/tu/graphicslibxbox/render_objects.cpp` | `port/probe/tu/graphicslibxbox/render_objects.cpp` | `c_player_view::render` as one forward pass: the stages listed under "What the forward pass drops" are compiled out; the albedo stage, the static lighting stage, the transparents, the game engine's drawing, the first person effects and the 2D on top stay, in the game's order. `g_render_hiz_stencil_enabled` starts false, so `render_method_submit_draw_mesh_part` never replays a recorded command buffer and always reaches `render_mesh_part`. 84 lines. |
 
-All five are in `port/xbox/override/tu/graphicslibxbox` (identical copies; a hook changed here has to be copied
-there again). They can be wired in one at a time, with two dependencies: the `render_mesh.cpp` hook needs the view
+All five began in `port/xbox/override/tu/graphicslibxbox` as identical copies. They can be wired in one at a time, with two dependencies: the `render_mesh.cpp` hook needs the view
 and projection from the `render.cpp` hook (without it no mesh is drawn: "the game set no transform"), and it needs
 `g_render_hiz_stencil_enabled` false (the `render_objects.cpp` hook's second change), or the opaque passes replay
 recorded command buffers and never reach it. With that flag cleared some other way (as the shell override clears

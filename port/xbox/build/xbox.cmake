@@ -8,7 +8,7 @@
 #                the console's own (port/xbox/render).
 # halo3_xbox     the console layer (port/xbox/src: memory, video, GPU push buffer, input, sound, network, crash
 #                screen; after JackTulli/halo-ce-universal port/xbox) and the renderer (port/xbox/render).
-# The XBE is linked by port/xbox/build/link-xbox.sh.
+# The XBE is linked by port/xbox/build/link-xbox-rxdk.py.
 
 set(HALO3_XBOX "${HALO3_PORT}/xbox")
 if(DEFINED ENV{RXDK_LIBS})
@@ -181,9 +181,9 @@ target_include_directories(halo3_xbox PRIVATE "${HALO3_XBOX}/rxdk" "${HALO3_XBOX
                            ${halo3_nxdk_includes} "${HALO3_XBOX}/third_party/bearssl/inc")
 
 # --- halo3_bearssl: TLS for the console's HTTPS (port/xbox/src/nx_tls.c; port/xbox/third_party/bearssl/README.md) ---
-# For the Pentium III over nxdk's C library: none of BearSSL's x86 extensions or system services (nx_tls.c gives it
+# For the Pentium III over the RXDK's C library: none of BearSSL's x86 extensions or system services (nx_tls.c gives it
 # the clock and the entropy), each function and datum in a section of its own so that the link (/opt:ref) keeps only
-# what nx_tls.c reaches. link-xbox.sh links its objects with the console layer's.
+# what nx_tls.c reaches. link-xbox-rxdk.py links its objects with the console layer's.
 file(GLOB halo3_bearssl_sources CONFIGURE_DEPENDS "${HALO3_XBOX}/third_party/bearssl/src/*.c"
      "${HALO3_XBOX}/third_party/bearssl/src/*/*.c")
 add_library(halo3_bearssl OBJECT ${halo3_bearssl_sources})

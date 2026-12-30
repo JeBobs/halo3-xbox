@@ -4,7 +4,7 @@ Native Windows RXDK linker for halo3-xbox.
 
 Supports two modes:
   1. --smoke: links standalone RXDK smoke-test XBE (halo3_xbox + rx_smoke_main.cpp).
-  2. --retail <default.pe>: full Halo 3 game link (mirroring port/xbox/build/link-xbox.sh):
+  2. --retail <default.pe>: full Halo 3 game link:
        Step 0: Collect CMake objects (excluding sdk-replaced-units.txt).
        Step 1: Recompile TU & header overrides (port/xbox/override ahead of port/probe).
        Step 2: Compile probe extras (port/probe/extra, overridden by port/xbox/override/extra).
