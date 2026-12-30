@@ -20,6 +20,10 @@ palette entry): good enough for textures a sixteenth of their size, not for full
 
 from array import array
 
+import h3x_fast
+
+FAST = h3x_fast.wanted()        # (many blocks at a time, the same bytes)
+
 # what a format decodes to: (kind, channels, bits a channel)
 FORMATS = {
     2: ("raw", 1, 8), 10: ("raw", 2, 8), 6: ("raw", 4, 8), 50: ("raw", 4, 8),
@@ -122,6 +126,10 @@ def decode(texture_format, width, height, linear, signs=(0, 0, 0, 0)):
     if kind == "4444":
         words = array("H", bytes(linear[:width * height * 2]))
         return Image(width, height, [[(w >> (4 * c)) & 15 for w in words] for c in range(4)], 4)
+    if FAST:
+        planes = h3x_fast.decode(kind, channels, width, height, linear)
+        if planes is not None:
+            return Image(width, height, planes, 8)
     bw = (width + 3) // 4
     size = 16 if kind in ("dxt3", "dxt5", "dxn") else 8
 
@@ -353,6 +361,10 @@ def encode(texture_format, image):
         return words.tobytes()
     if kind == "4444":
         return array("H", [a | b << 4 | c << 8 | d << 12 for a, b, c, d in zip(*planes)]).tobytes()
+    if FAST:
+        data = h3x_fast.encode(kind, channels, w, h, planes)
+        if data is not None:
+            return data
     bw, bh = (w + 3) // 4, (h + 3) // 4
     out = bytearray()
     for by in range(bh):

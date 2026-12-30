@@ -55,6 +55,7 @@ import h3x_textures  # noqa: E402
 import h3x_albedo  # noqa: E402  (build 98: ../tools, as h3x_display and h3x_tint)
 import h3x_tagpack  # noqa: E402
 import h3x_trim
+import h3x_many  # noqa: E402
 import h3x_objcut  # objects cut out (fit64; build 104: ../tools, as h3x_albedo)  # noqa: E402
 import h3x_particles  # noqa: E402  (the particles' palettes, port/xbox/tools)
 from h3x_map import HEADER_SIZE, MAXIMUM_FILE_SIZE, PAGE, MapError, MapFile  # noqa: E402
@@ -439,6 +440,17 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
     shine = h3x_albedo.shine(m, textures, parts, retail, options, log)
     tag_patches += h3x_tint.patches(m, options, log)    # (build 96)
     palettes = h3x_particles.find(m, textures) if options.layout == "console" else {}
+    # (h3x_many.py) with --jobs above 1 the textures are made by several processes first, and only put in place here
+    work, segments = [], set()
+    for cut in cuts:
+        segment = cut.texture.record["segment"]
+        primary, secondary = by_segment.get((segment, 0)), by_segment.get((segment, 1))
+        if not cut.method or cut.method == "none" or cut.resource in dropped or cut.resource in composites or \
+                cut.resource in palettes or primary is None or segment in segments:
+            continue
+        segments.add(segment)
+        work.append((cut, lambda part=primary: retail.part(part), (lambda part=secondary: retail.part(part)) if secondary else None))
+    made = h3x_many.textures(work, options, log)
     for cut in cuts:
         if cut.resource in dropped:
             cut.method, cut.reason, cut.new_primary = "none", "", 0
@@ -488,7 +500,9 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
                 gone.add(id(secondary))
             tag_patches += h3x_cut.patches(m, cut, fixups)
             continue
-        primary.data = h3x_cut.build(cut, retail.part(primary), retail.part(secondary) if secondary else None)
+        primary.data = made.pop(id(cut), None)
+        if primary.data is None:
+            primary.data = h3x_cut.build(cut, retail.part(primary), retail.part(secondary) if secondary else None)
         primary.length = len(primary.data)
         if secondary is not None:
             gone.add(id(secondary))

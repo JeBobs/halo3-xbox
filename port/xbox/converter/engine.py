@@ -4,8 +4,9 @@ original Xbox.
     1. the salt from the disc's default.xex (xex_salt.py)
     2. the shared maps out of the disc (shared, campaign, mainmenu)
     3. each map converted (port/xbox/tools/h3x_resources.py, the recipes of recipes.py) and its sound bank made
-       (h3x_sound.py), one map at a time, each in a process of its own; a finished map is kept in the work folder
-       with a stamp, so a run that stops can be started again and goes on where it was
+       (h3x_sound.py) beside it, each in a process of its own, several maps at once (lanes.py: one for every two
+       processors, as far as the memory and the disk go); a finished map is kept in the work folder with a stamp, so a
+       run that stops can be started again and goes on where it was
     4. the disc: the console program (default.xbe), its settings (halo3-xbox.txt), the retail files every disc
        carries and the converted maps, written as an XISO (xiso_write.py) and/or copied into a folder
 """
@@ -40,6 +41,7 @@ sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 
 import disc_source  # noqa: E402
+import lanes        # noqa: E402
 import recipes      # noqa: E402
 import xex_salt     # noqa: E402
 import xiso_write   # noqa: E402
@@ -53,15 +55,21 @@ RETAIL_DIGEST_MAGIC = b"H3XD"
 TITLE_ID = 0x4D5307E6
 MB = 1 << 20
 
-# about how long each step takes on a 4-core PC (seconds), for the time left before a run has measured its own
+# about how long each step takes with two processes for the map (seconds, on a laptop's Core i7-7500U), for the time left
+# before a run has measured its own
 REFERENCE_SECONDS = {
-    "mainmenu": 150, "riverworld": 120, "chill": 250, "snowbound": 150, "isolation": 260, "construct": 190,
-    "salvation": 200, "guardian": 230, "cyberdyne": 220, "shrine": 290, "deadlock": 210, "zanzibar": 240,
+    "mainmenu": 30, "riverworld": 75, "chill": 150, "snowbound": 90, "isolation": 155, "construct": 115,
+    "salvation": 120, "guardian": 140, "cyberdyne": 130, "shrine": 175, "deadlock": 125, "zanzibar": 145,
     "005_intro": 240, "010_jungle": 850, "020_base": 520, "030_outskirts": 480, "040_voi": 560, "050_floodvoi": 600,
     "070_waste": 800, "100_citadel": 900, "110_hc": 700, "120_halo": 650, "130_epilogue": 300,
 }
 BANK_SECONDS_PER_RETAIL_MB = 0.35
-PACK_SECONDS = {"lossy": 110, "lossless": 15}   # h3x_animpack.py after each map (codec 10 / codec 9)
+PACK_SECONDS = {"lossy": 50, "lossless": 10}    # h3x_animpack.py after each map (codec 10 / codec 9)
+CAMPAIGN_PACK_SECONDS = 130                     # ... after a 64 MB console's campaign level (codec 10, long cutscenes)
+# the most memory (MB) that making a map takes with its sound bank beside it, and what each process of its pools adds:
+# measured with two processes, multiplayer maps took up to 1490 and campaign levels up to 2150; a level's skies take 640 each
+MAP_MEMORY_MB = {"multiplayer": (1000, 250), "campaign": (1400, 650)}
+WORKER_PRIORITY = 0x00004000                    # Windows: BELOW_NORMAL_PRIORITY_CLASS (the PC stays usable meanwhile)
 
 
 class ConvertError(Exception):
@@ -76,7 +84,7 @@ class Job:
     """What to make."""
 
     def __init__(self, source, console=128, cpu=733, campaign=True, multiplayer=True, iso=None, folder=None,
-                 work=None, keep_work=True, jobs=None):
+                 work=None, keep_work=True, jobs=None, at_once=None):
         self.source = source
         self.console = console
         self.cpu = cpu if console == 128 else 733
@@ -86,7 +94,8 @@ class Job:
         self.folder = folder
         self.work = work
         self.keep_work = keep_work
-        self.jobs = jobs or max(1, min(4, os.cpu_count() or 1))
+        self.jobs = jobs            # processes for each map's pools; None: the processors shared between the maps
+        self.at_once = at_once      # maps at once; None: as many as this computer has room for
 
     def maps(self):
         return recipes.maps_for(self.console, self.campaign, self.multiplayer)
@@ -123,17 +132,33 @@ def drive_of(path):
         return path
 
 
-def space_needed(job, disc=None):
-    """{folder: bytes} that a run needs free (work folder, disc image's folder, hard-disk folder)."""
+def map_memory(name, processes=lanes.CORES_PER_MAP):
+    tool, each = MAP_MEMORY_MB["campaign" if name in dict(recipes.CAMPAIGN) else "multiplayer"]
+    return tool + each * processes
+
+
+def maps_at_once(job):
+    """How many maps this computer makes at once: the job's own number, else what lanes.py works out."""
+    maps = job.maps()
+    return max(1, min(job.at_once, len(maps))) if job.at_once else lanes.maps_at_once([map_memory(m) for m in maps])
+
+
+def lane_bytes(job, disc, count):
+    """The disk space of `count` maps in work: each one's retail map and the copies of the new one between the steps."""
+    each = [(disc.size(f"maps/{m}.map") if disc is not None and disc.has(f"maps/{m}.map") else 520 * MB)
+            * (m not in recipes.SHARED_MAPS) + 2 * recipes.SIZES_MB[m][0] * MB for m in job.maps()]
+    return sum(sorted(each, reverse=True)[:count])
+
+
+def space_needed(job, disc=None, count=1):
+    """{folder: bytes} that a run needs free (work folder, disc image's folder, hard-disk folder), with `count` maps
+    in work at once."""
     maps = job.maps()
     converted = sum(sum(recipes.SIZES_MB[m]) for m in maps) * MB
     retail_files = 300 * MB + (8 * 1024 * 1024 + 2 * MB)   # default.xex, shared.map, fonts, pictures; the program
     shared = 800 * MB
-    largest_level = 520 * MB
     if disc is not None:
         shared = sum(disc.size(f"maps/{m}.map") for m in recipes.SHARED_MAPS if disc.has(f"maps/{m}.map"))
-        largest_level = max([disc.size(f"maps/{m}.map") for m in maps
-                             if m not in recipes.SHARED_MAPS and disc.has(f"maps/{m}.map")] or [0])
     work = job.work or default_work_folder(job)
     need = {}
 
@@ -142,7 +167,7 @@ def space_needed(job, disc=None):
         need.setdefault(key, [folder, 0])
         need[key][1] += amount
 
-    add(work, converted + shared + largest_level + 200 * MB)
+    add(work, converted + shared + lane_bytes(job, disc, count) + 100 * MB)
     if job.iso:
         add(os.path.dirname(os.path.abspath(job.iso)), converted + retail_files)
     if job.folder:
@@ -173,9 +198,22 @@ def prebuilt_library(name):
         return None
 
 
-def sound_library():
-    """The sound decoder library of the package, or None (h3x_sound.py then builds one with the C compiler)."""
-    return prebuilt_library("h3x_sound_dsp")
+def sound_library(folder):
+    """The sound decoder library: the package's, else built into folder with the C compiler (as h3x_sound.py does, but
+    once, before several maps want it at the same time). None if neither (h3x_sound.py then says why)."""
+    path = prebuilt_library("h3x_sound_dsp")
+    if path:
+        return path
+    audio = os.path.join(ROOT, "..", "sdk", "audio")
+    sources = [os.path.join(TOOLS, "h3x_sound_dsp.c"), os.path.join(audio, "xma_decoder.c")]
+    out = os.path.join(folder, "h3x_sound_dsp" + LIBRARY_SUFFIX)
+    try:
+        if not os.path.exists(out) or any(os.path.getmtime(s) > os.path.getmtime(out) for s in sources):
+            subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-DPORT_MS_ABI=", "-I", audio, "-o", out] + sources + ["-lm"],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return out
+    except (OSError, subprocess.CalledProcessError):
+        return None
 
 
 def built_library(folder, name, include, more=()):
@@ -227,35 +265,42 @@ def format_seconds(seconds):
 
 class Converter:
     """Runs a Job; report(event, **fields) is called from the converter's thread:
-        log(text), step(text, index, count), progress(fraction, seconds_left), done(outputs), failed(message)."""
+        log(text), step(text, index, count): what goes on now, index of the count maps done;
+        progress(fraction, seconds_left), done(outputs), failed(message)."""
 
     def __init__(self, job, report=None):
         self.job = job
         self.report = report or (lambda event, **fields: None)
         self._cancel = threading.Event()
-        self._process = None
+        self._processes = set()     # the tools that run now
+        self._lock = threading.Lock()
         self.work = os.path.abspath(job.work or default_work_folder(job))
         self.retail_dir = os.path.join(self.work, "retail")
         self.maps_dir = os.path.join(self.work, f"maps-{job.console}mb")
         self.banks_dir = os.path.join(self.work, "banks")
         self.logs_dir = os.path.join(self.work, "logs")
         self.started = None
-        self.weights = []        # [(name, seconds expected)]
+        self.total_weight = 0.0  # seconds expected, all steps
         self.done_weight = 0.0
+        self.disc_weight = 0.0   # (writing the disc and the folder, after the maps)
         self.measured = []       # (expected, actual) of finished steps
         self.step_started = None
         self.step_weight = 0.0
-        self.deflate_lib = None
-        self.texels_lib = None
-        self.order_lib = None
+        self.runner = None       # lanes.Runner while the maps are made
+        self.count = 1           # maps at once
+        self.shown = 0.0         # the fraction shown last
+        self.cores = lanes.processors()
+        self.deflate_lib = self.sound_lib = self.texels_lib = self.lod_lib = self.order_lib = None
 
     # --- control ------------------------------------------------------------------------------------------
 
     def cancel(self):
         self._cancel.set()
-        process = self._process
-        if process is not None and process.poll() is None:
-            _kill_tree(process)
+        with self._lock:
+            running = list(self._processes)
+        for process in running:
+            if process.poll() is None:
+                _kill_tree(process)
 
     def cancelled(self):
         return self._cancel.is_set()
@@ -273,18 +318,28 @@ class Converter:
         """Actual / expected seconds so far (this PC against the reference)."""
         expected = sum(e for e, _ in self.measured)
         actual = sum(a for _, a in self.measured)
-        if expected < 60:
-            return 1.0
-        return max(0.2, min(10.0, actual / expected))
+        rate = actual / expected if expected >= 60 else lanes.slowdown(self.count)
+        runner = self.runner
+        if runner is not None:      # (a map that takes longer than that shows it before it is done)
+            rate = max([rate] + [(time.time() - t.started) / t.weight for t in list(runner.running)
+                                 if t.started and t.weight])
+        return max(0.2, min(10.0, rate))
 
     def _progress(self):
-        total = sum(w for _, w in self.weights) or 1.0
+        total, rate, now = self.total_weight or 1.0, self._rate(), time.time()
         inside = 0.0
         if self.step_started is not None and self.step_weight:
-            inside = min(0.95, (time.time() - self.step_started) / (self.step_weight * self._rate())) * self.step_weight
-        fraction = min(1.0, (self.done_weight + inside) / total)
-        left = (total - self.done_weight - inside) * self._rate()
-        self.report("progress", fraction=fraction, seconds_left=left)
+            inside = min(0.95, (now - self.step_started) / (self.step_weight * rate)) * self.step_weight
+        runner = self.runner
+        if runner is None:
+            left = (total - self.done_weight - inside) * rate
+        else:
+            for task in list(runner.running):
+                if task.started and task.weight:
+                    inside += min(0.95, (now - task.started) / (task.weight * rate)) * task.weight
+            left = runner.seconds_left(rate) + self.disc_weight * rate
+        self.shown = max(self.shown, min(1.0, (self.done_weight + inside) / total))    # (the bar never goes back)
+        self.report("progress", fraction=self.shown, seconds_left=left)
 
     def _ticker(self):
         while not self._finished.wait(1.0):
@@ -294,13 +349,14 @@ class Converter:
         self.step_started = time.time()
         self.step_weight = weight
 
-    def _end(self, weight, skipped=False):
-        if not skipped and self.step_started is not None and weight >= 30:
-            self.measured.append((weight, time.time() - self.step_started))
+    def _end(self, weight):
         self.done_weight += weight
         self.step_started = None
         self.step_weight = 0.0
         self._progress()
+
+    def _step(self, text, index=0, count=0):
+        self.report("step", text=text, index=index, count=count)
 
     # --- the run -----------------------------------------------------------------------------------------
 
@@ -337,13 +393,17 @@ class Converter:
             os.makedirs(folder, exist_ok=True)
         self.prepare_libraries()
 
-        self.report("step", text="Reading your Halo 3 disc", index=0, count=0)
+        self._step("Reading your Halo 3 disc")
         disc = disc_source.Disc(job.source)
         maps = job.maps()
         missing = [m for m in maps + recipes.SHARED_MAPS if not disc.has(f"maps/{m}.map")]
         if missing:
             raise ConvertError("These maps are not on your Halo 3 disc: " + ", ".join(missing))
-        for folder, amount in space_needed(job, disc).items():
+        self.count = maps_at_once(job)
+        while self.count > 1 and not all(free is None or free >= amount for free, amount in (
+                (free_bytes(folder), amount) for folder, amount in space_needed(job, disc, self.count).items())):
+            self.count -= 1     # (fewer maps at once need less room for the files between the steps)
+        for folder, amount in space_needed(job, disc, self.count).items():
             free = free_bytes(folder)
             if free is not None and free < amount:
                 raise ConvertError(f"Not enough free space: {amount / 2**30:.1f} GB is needed on the drive of {folder} "
@@ -358,55 +418,59 @@ class Converter:
             f.write(salt)
         self.log(f"Halo 3 disc: {job.source} ({disc.kind}, {len(disc.index)} files)")
         self.log(f"Console: {job.console} MB, program {recipes.PROGRAMS[(job.console, job.cpu)]}; "
-                 f"{len(maps)} maps; {job.jobs} processes")
-
-        # the steps and their expected times
-        self.weights = [("shared", 30.0)]
-        for m in maps:
-            pack = PACK_SECONDS["lossy" if recipes.animation_options(job.console, m) else "lossless"]
-            self.weights.append((f"map {m}", float(REFERENCE_SECONDS.get(m, 400) + pack)))
-            self.weights.append((f"bank {m}", max(10.0, disc.size(f"maps/{m}.map") / MB * BANK_SECONDS_PER_RETAIL_MB)))
-        self.weights.append(("disc", 60.0 * ((1 if job.iso else 0) + (1 if job.folder else 0))))
-        weight = dict(self.weights)
+                 f"{len(maps)} maps, up to {self.count} at once")
+        found = lanes.memory()
+        self.log(f"This computer: {self.cores} processors" +
+                 (f", {found[0] / 1024:.0f} GB of memory, {found[1] / 1024:.0f} GB of it free" if found else ""))
 
         # 1. the shared maps
-        self.report("step", text="Copying the shared maps off your disc", index=0, count=len(maps))
-        self._begin(weight["shared"])
+        shutil.rmtree(os.path.join(self.work, "tmp"), ignore_errors=True)
+        tasks = [lanes.Task(m, self._expected(disc, m), map_memory(m), lambda t: self._make(disc, t, salt_path)) for m in maps]
+        shared = 30.0
+        self.disc_weight = 60.0 * ((1 if job.iso else 0) + (1 if job.folder else 0))
+        self.total_weight = shared + sum(t.weight for t in tasks) + self.disc_weight
+        self._step("Copying the shared maps off your disc", 0, len(maps))
+        self._begin(shared)
         for m in recipes.SHARED_MAPS:
             self.check()
             self._extract(disc, m)
-        self._end(weight["shared"])
+        self._end(shared)
 
-        # 2. every map and its bank
-        for i, m in enumerate(maps, 1):
-            self.check()
-            name = recipes.NAMES.get(m, m)
-            self.report("step", text=f"Converting {name}", index=i, count=len(maps))
-            made = self._convert_map(disc, m, salt_path, weight[f"map {m}"])
-            self.report("step", text=f"Making the sound of {name}", index=i, count=len(maps))
-            self._make_bank(disc, m, weight[f"bank {m}"])
-            if m not in recipes.SHARED_MAPS:
-                _remove(os.path.join(self.retail_dir, f"{m}.map"))
-            if made:
-                self._keep_retail_digest(disc, m)
+        # 2. every map and its bank, several at once
+        def changed():
+            names = [recipes.NAMES.get(t.name, t.name) for t in runner.running if t.weight]
+            if names and names != self._shown:
+                self._shown = names
+                some = names if len(names) < 5 else names[:3] + [f"{len(names) - 3} more"]
+                text = ", ".join(some[:-1]) + " and " + some[-1] if len(some) > 1 else some[0]
+                self._step(f"Converting {text}", len([t for t in runner.finished if t.error is None]), len(maps))
+
+        self._shown = None
+        room = None if job.at_once else lanes.memory_for_maps()
+        self.runner = runner = lanes.Runner(tasks, self.count, room, self.cancelled, changed, self.log)
+        try:
+            runner.run()
+        finally:
+            self.runner = None
+        self.check()
 
         # 3. the disc
         files = self._disc_files(disc, program, maps)
         outputs = []
-        self._begin(weight["disc"])
+        self._begin(self.disc_weight)
         if job.folder:
-            self.report("step", text="Writing the hard-disk folder", index=len(maps), count=len(maps))
+            self._step("Writing the hard-disk folder", len(maps), len(maps))
             self._write_folder(files, job.folder)
             outputs.append(job.folder)
         if job.iso:
-            self.report("step", text="Writing the disc image", index=len(maps), count=len(maps))
+            self._step("Writing the disc image", len(maps), len(maps))
             os.makedirs(os.path.dirname(os.path.abspath(job.iso)), exist_ok=True)
             part = job.iso + ".part"
             size = xiso_write.write_xiso(part, files, cancelled=self.cancelled)
             os.replace(part, job.iso)
             self.log(f"disc image: {job.iso} ({size / 2**30:.2f} GB)")
             outputs.append(job.iso)
-        self._end(weight["disc"])
+        self._end(self.disc_weight)
 
         # 4. what is left of the work
         shutil.rmtree(self.retail_dir, ignore_errors=True)
@@ -416,7 +480,73 @@ class Converter:
 
     # --- the steps ---------------------------------------------------------------------------------------
 
+    def _seconds(self, name):
+        """The seconds expected of a map's steps: (the conversion, the packing after it)."""
+        pack = PACK_SECONDS["lossy" if recipes.animation_options(self.job.console, name) else "lossless"]
+        if self.job.console == 64 and name in dict(recipes.CAMPAIGN):
+            pack = CAMPAIGN_PACK_SECONDS
+        return float(REFERENCE_SECONDS.get(name, 400)), float(pack)
+
+    def _bank_seconds(self, disc, name):
+        return max(10.0, disc.size(f"maps/{name}.map") / MB * BANK_SECONDS_PER_RETAIL_MB)
+
+    def _expected(self, disc, name):
+        """The seconds expected of a map and its bank; 0 for what the last run left finished."""
+        out, stamp = self._map_stamp(name)
+        convert = 0.0 if self._is_done(out, stamp) else sum(self._seconds(name))
+        bank = 0.0 if self._is_done(*self._bank_stamp(name)) else self._bank_seconds(disc, name)
+        return max(convert, bank) if self.cores >= lanes.CORES_PER_MAP else convert + bank
+
+    def _make(self, disc, task, salt_path):
+        """A map and, beside it, its sound bank (with one processor: after it). In a thread of its own."""
+        m, beside = task.name, self.cores >= lanes.CORES_PER_MAP
+        self.check()
+        if task.weight and m not in recipes.SHARED_MAPS:
+            self._extract(disc, m)      # (once, before both want it)
+        trouble = []
+
+        def bank():
+            try:
+                self._make_bank(disc, m)
+            except BaseException as e:
+                trouble.append(e)
+
+        thread = threading.Thread(target=bank, daemon=True)
+        if beside:
+            thread.start()
+        try:
+            made = self._convert_map(disc, m, salt_path)
+        finally:
+            if beside:
+                thread.join()
+        if not beside:
+            bank()
+        if trouble:
+            raise trouble[0]
+        if m not in recipes.SHARED_MAPS:
+            _remove(os.path.join(self.retail_dir, f"{m}.map"))
+        if made:
+            self._keep_retail_digest(disc, m)
+        with self._lock:
+            self.done_weight += task.weight
+
+    def _processes_each(self, name):
+        """The processes for a map's pools: its share of the processors, more when fewer maps are left, as far as its share of
+        the free memory goes."""
+        runner = self.runner
+        if self.job.jobs:
+            return self.job.jobs
+        maps = max(1, len([t for t in runner.running if t.weight])) if runner is not None else 1
+        count, free = min(lanes.MOST_PROCESSES, self.cores // maps), lanes.memory_for_maps()
+        while free is not None and count > 1 and map_memory(name, count) > free // maps:
+            count -= 1
+        return max(1, count)
+
+    def _temp(self, name):
+        return os.path.join(self.work, "tmp", name)
+
     def prepare_libraries(self):
+        self.sound_lib = sound_library(self.work)
         self.deflate_lib = deflate_library(self.work)
         # (the filter that makes a 64 MB map's textures smaller, h3x_sharper.py)
         self.texels_lib = built_library(self.work, "h3x_texels", "stb")
@@ -469,21 +599,31 @@ class Converter:
         with open(path + ".json", "w", encoding="utf-8") as f:
             json.dump(stamp, f)
 
-    def _convert_map(self, disc, name, salt_path, weight):
+    def _map_stamp(self, name):
+        return (os.path.join(self.maps_dir, f"{name}.map"),
+                self._stamp("map", name, recipes.map_options(self.job.console, name)))
+
+    def _bank_stamp(self, name):
+        stamp = self._stamp("bank", name, recipes.sound_options(name))
+        stamp.pop("console")
+        return os.path.join(self.banks_dir, f"{name}.h3s"), stamp
+
+    def _convert_map(self, disc, name, salt_path):
         options = recipes.map_options(self.job.console, name)
-        out = os.path.join(self.maps_dir, f"{name}.map")
-        stamp = self._stamp("map", name, options)
+        out, stamp = self._map_stamp(name)
         if self._is_done(out, stamp):
             self.log(f"{name}: kept from the last run")
-            self._end(weight, skipped=True)
             return False
-        self._begin(weight)
-        retail = self._extract(disc, name)
-        temp = os.path.join(self.work, "tmp")
+        temp = self._temp(name)
         shutil.rmtree(temp, ignore_errors=True)
         os.makedirs(temp)
+        begun = time.time()
+        expected = self._seconds(name)
+        retail = self._extract(disc, name)
         made = os.path.join(temp, f"{name}.map")
-        args = [retail, made, "--jobs", str(self.job.jobs), "--maps-dir", self.retail_dir, "--salt-file", salt_path]
+        processes = self._processes_each(name)
+        self.log(f"{name}: started ({processes} process{'es' if processes > 1 else ''})")
+        args = [retail, made, "--jobs", str(processes), "--maps-dir", self.retail_dir, "--salt-file", salt_path]
         args += options + ["--report", os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.report.txt")]
         self._run_tool(recipes.map_tool(self.job.console, name), args,
                        os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.log"),
@@ -492,15 +632,19 @@ class Converter:
             raise ConvertError(f"{recipes.NAMES.get(name, name)}: the converter made no map (see the log)")
         # the animations packed smaller (codec 9 without loss, codec 10 within 0.1 degree: builds 88 and 89)
         packed = os.path.join(temp, f"{name}.packed.map")
-        args = [made, packed, "--jobs", str(self.job.jobs), "--salt-file", salt_path] + recipes.animation_options(self.job.console, name) + [
+        self.measured.append((expected[0], time.time() - begun))
+        packing = time.time()
+        args = [made, packed, "--salt-file", salt_path, "--jobs", str(self._processes_each(name))]
+        args += recipes.animation_options(self.job.console, name) + [
             "--report", os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.animations.txt")]
         self._run_tool("h3x_animpack", args, os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.animations.log"))
         if not os.path.exists(packed):
             raise ConvertError(f"{recipes.NAMES.get(name, name)}: the animation packer made no map (see the log)")
+        _remove(made)       # (each step's map goes when the next one has it: several maps in work take room)
         # the last step: the console's byte order, so that it converts nothing while it loads
         if self.order_lib:
             ordered = os.path.join(temp, f"{name}.ordered.map")
-            self._run_tool("h3x_order", [packed, ordered, "--jobs", str(self.job.jobs), "--salt-file", salt_path],
+            self._run_tool("h3x_order", [packed, ordered, "--jobs", str(self._processes_each(name)), "--salt-file", salt_path],
                            os.path.join(self.logs_dir, f"{name}.{self.job.console}mb.order.log"))
             if not os.path.exists(ordered):
                 raise ConvertError(f"{recipes.NAMES.get(name, name)}: the byte-order step made no map (see the log)")
@@ -508,8 +652,8 @@ class Converter:
         os.replace(packed, out)
         shutil.rmtree(temp, ignore_errors=True)
         self._mark_done(out, stamp)
-        self.log(f"{name}: {os.path.getsize(out) / MB:.1f} MB")
-        self._end(weight)
+        self.measured.append((expected[1], time.time() - packing))
+        self.log(f"{name}: {os.path.getsize(out) / MB:.1f} MB, made in {format_seconds(time.time() - begun)}")
         return True
 
     def _make_cubes(self, disc, name):
@@ -526,16 +670,12 @@ class Converter:
         os.replace(part, out)
         self._mark_done(out, stamp)
 
-    def _make_bank(self, disc, name, weight):
+    def _make_bank(self, disc, name):
         self._make_cubes(disc, name)
         options = recipes.sound_options(name)
-        out = os.path.join(self.banks_dir, f"{name}.h3s")
-        stamp = self._stamp("bank", name, options)
-        stamp.pop("console")
+        out, stamp = self._bank_stamp(name)
         if self._is_done(out, stamp):
-            self._end(weight, skipped=True)
             return
-        self._begin(weight)
         retail = self._extract(disc, name)
         part = out + ".part"
         _remove(part)
@@ -546,7 +686,6 @@ class Converter:
             raise ConvertError(f"{recipes.NAMES.get(name, name)}: the sound converter made no bank (see the log)")
         os.replace(part, out)
         self._mark_done(out, stamp)
-        self._end(weight)
 
     def _run_tool(self, tool, args, log_path, environment=None):
         self.check()
@@ -554,9 +693,9 @@ class Converter:
         env.update(environment or {})
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
-        library = sound_library()
-        if library:
-            env["H3X_SOUND_LIB"] = library
+        env.setdefault("OPENBLAS_NUM_THREADS", "1")     # (numpy's: the maps and their pools share the processors out)
+        if self.sound_lib:
+            env["H3X_SOUND_LIB"] = self.sound_lib
         else:
             env.setdefault("H3X_SOUND_BUILD", self.work)
         if self.deflate_lib:
@@ -570,18 +709,22 @@ class Converter:
         command = worker_command(tool, args)
         kwargs = {}
         if sys.platform == "win32":
-            kwargs["creationflags"] = 0x08000000   # CREATE_NO_WINDOW
+            kwargs["creationflags"] = 0x08000000 | WORKER_PRIORITY   # CREATE_NO_WINDOW
         else:
             kwargs["start_new_session"] = True
         with open(log_path, "w", encoding="utf-8", errors="replace") as log:
             log.write(" ".join(command) + "\n\n")
         env["H3X_WORKER_LOG"] = log_path
-        self._process = subprocess.Popen(command, cwd=TOOLS, env=env, stdin=subprocess.DEVNULL,
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
+        with self._lock:
+            self.check()        # (under the lock: cancel() stops every process that is in the set)
+            process = subprocess.Popen(command, cwd=TOOLS, env=env, stdin=subprocess.DEVNULL,
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kwargs)
+            self._processes.add(process)
         try:
-            status = self._process.wait()
+            status = process.wait()
         finally:
-            self._process = None
+            with self._lock:
+                self._processes.discard(process)
         self.check()
         if status != 0:
             tail = _tail(log_path, 12)

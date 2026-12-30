@@ -12,10 +12,15 @@ No game data comes with the converter. It reads everything from your copy of Hal
 
 - **Halo 3 for Xbox 360**: a disc image (`.iso`) of your disc, or a folder with the disc's files
   (`default.xex` and the `maps` folder).
-- **Free disk space**: about 7.5 GB for the whole game as a disc image (10.5 GB with the hard-disk folder as
-  well), or 3 GB for a multiplayer disc (the 64 MB console's). The converter says how much it needs before it
-  starts.
-- **Time**: about 2 to 3 hours for the whole game on a 4-core PC, and about an hour for multiplayer only.
+- **A 64-bit PC** with Windows 7, 8, 10 or 11, Linux, or a Mac. Windows 7 needs Service Pack 1 and Microsoft's update
+  KB2533623 (or KB3063858, which replaced it); one that was kept up to date has both. 4 GB of memory make one map at a
+  time; each further one takes 1 to 3 GB more.
+- **Free disk space**: about 8 GB for the whole game as a disc image (11 GB with the hard-disk folder as
+  well), or 3 GB for a multiplayer disc. Many maps at once need more: about 12 GB with eight. The converter says how much
+  it needs before it starts.
+- **Time**: a little under two hours for the whole game on a laptop with two cores (a Core i7-7500U; worked out from the maps
+  timed on it), about 20 minutes for multiplayer only. A PC with more cores makes more maps at once: eight cores and 16 GB of
+  memory should need about half an hour.
   You can use the PC meanwhile. If you stop it, the maps already converted are kept, and the next run goes on
   from there.
 
@@ -30,8 +35,9 @@ program is not signed, so Windows may say it "protected your PC": click **More i
 python3 Halo3XboxConverter.py
 ```
 
-It needs Python 3.9 or newer with Tk (Debian and Ubuntu: `sudo apt install python3-tk`; macOS: the python.org
-installer has it). The two small native libraries come built for Linux. On macOS the converter builds them the
+It needs Python 3.8 or newer with Tk (Debian and Ubuntu: `sudo apt install python3-tk`; macOS: the python.org
+installer has it). numpy, where it is installed, makes the textures several times faster; the maps are the same without it.
+The small native libraries come built for Linux. On macOS the converter builds them the
 first time with the Xcode command line tools (`xcode-select --install`).
 
 ## In the window
@@ -50,6 +56,9 @@ first time with the Xcode command line tools (`xcode-select --install`).
    - **Disc image**: an `.iso` for xemu, or to burn to a DVD.
    - **Folder for the console's hard disk**: copy it to the console by FTP (for example to `E:\Games\Halo 3`)
      and start `default.xbe` from your dashboard.
+   - **Maps at once**: leave it on Automatic. Since 1.16.0 the converter makes several maps side by side: one for every two
+     processors, or three for every four cores where a core has one thread, as far as the free memory and disk space go.
+     A smaller number leaves more of the PC for other things.
    - **Work folder**: the converted maps are kept here, so a second disc (the other output, or after a stop)
      takes minutes, not hours.
 
@@ -66,11 +75,21 @@ Halo3XboxConverter.exe --cli halo3.iso --folder "Halo 3 Xbox" --console 64 --log
 ```
 
 Options: `--console 128|64`, `--cpu 733|933|1100|1400`, `--iso FILE`, `--folder DIR`, `--work DIR`,
-`--no-campaign`, `--no-multiplayer`, `--jobs N` (processes for the texture work; default: up to 4),
+`--no-campaign`, `--no-multiplayer`, `--at-once N` (maps converted at once), `--jobs N` (processes for each map's
+own pools; default: the processors shared between the maps),
 `--discard-work` (delete the work folder at the end). The Windows program has no console, so give it `--log`
 to see its messages.
 
 ## How it works
+
+Several maps are made at once ([lanes.py](lanes.py)), the longest first, each with its sound bank made beside it. Inside a map
+its textures, skies, lightmaps, animations and pages go to a pool of processes ([h3x_many.py](../tools/h3x_many.py)). A map that
+fails beside others gets a second try by itself, in case the memory or the disk was full. The tools run at a lower priority than
+your other programs. How many maps and processes there are changes nothing in the maps.
+
+The slowest work, unpacking and packing the textures' blocks, is done many blocks at a time with numpy
+([h3x_fast.py](../tools/h3x_fast.py)), with the same bytes as the plain Python it stands for:
+[h3x_fastcheck.py](../tools/h3x_fastcheck.py) compares the two, and `H3X_PLAIN=1` in the environment keeps the plain code.
 
 For each map the converter runs the repository's own tools with the options the tested discs were made with
 ([recipes.py](recipes.py)):
@@ -136,5 +155,7 @@ libraries (`port/xbox/lib`: `h3x_sound_dsp` from [h3x_sound_dsp.c](../tools/h3x_
 `port/sdk/audio/xma_decoder.c`, `h3x_deflate` from [h3x_deflate.c](../tools/h3x_deflate.c) with the zlib
 sources, `h3x_texels` from [h3x_texels.c](../tools/h3x_texels.c) with [stb](../tools/stb)'s headers, built with
 `-ffp-contract=off`, `h3x_lod` from [h3x_lod.c](../tools/h3x_lod.c), built the same way, and `h3x_order` from [h3x_order.cpp](../tools/h3x_order.cpp) with two files of `port/data`, built
-as `build_library` in [h3x_order.py](../tools/h3x_order.py) does). The Windows package is a PyInstaller folder (`--windowed --collect-all tkinterdnd2 --collect-data
-sv_ttk`, with `port/` added as data). `tkinterdnd2` (drag and drop) and `sv_ttk` (the dark theme) are optional.
+as `build_library` in [h3x_order.py](../tools/h3x_order.py) does). The Windows package is made with Python 3.8 and numpy 1.24, the last ones for Windows 7, and carries the
+Universal C Runtime of the Windows SDK, which Windows 7 has only with an update. It is a PyInstaller folder
+(`--windowed --collect-all tkinterdnd2 --collect-data sv_ttk --hidden-import numpy`, with `port/` added as data).
+`tkinterdnd2` (drag and drop) and `sv_ttk` (the dark theme) are optional.

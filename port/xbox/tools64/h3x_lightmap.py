@@ -60,6 +60,7 @@ import struct
 import zlib
 
 import h3x_cut
+import h3x_fast
 import h3x_native
 import h3x_pixels as pixels
 import h3x_textures
@@ -140,6 +141,8 @@ def write_png(path, width, height, rows):
 
 def constant_term(a, b, scale):
     """Layers 0 and 1 (h3x_pixels images, DXT5) -> three planes of coefficient 0 and a plane of cover (0 or 1)."""
+    if h3x_fast.wanted():
+        return h3x_fast.constant_term(a.planes, b.planes, scale / (255.0 * 255.0))
     out = []
     alpha = [x * y for x, y in zip(a.planes[3], b.planes[3])]
     factor = scale / (255.0 * 255.0)
@@ -150,6 +153,8 @@ def constant_term(a, b, scale):
 
 def reduce(planes, cover, width, height, shift):
     """Each 2^shift square of texels becomes one: the mean of those a surface uses."""
+    if h3x_fast.wanted():
+        return h3x_fast.reduce(planes, cover, width, height, shift)
     step = 1 << shift
     w, h = width >> shift, height >> shift
     new_cover = [0] * (w * h)
@@ -171,6 +176,8 @@ def reduce(planes, cover, width, height, shift):
 
 def fill(planes, cover, width, height, passes=4):
     """Texels no surface uses take the mean of their used neighbours, a ring at a time."""
+    if h3x_fast.wanted():
+        return h3x_fast.fill(planes, cover, width, height, passes)
     for _ in range(passes):
         grown = list(cover)
         new = [list(p) for p in planes]
@@ -190,6 +197,8 @@ def fill(planes, cover, width, height, passes=4):
 
 
 def halve_light(planes, width, height):
+    if h3x_fast.wanted():
+        return h3x_fast.halve_light(planes, width, height)
     w, h = max(width >> 1, 1), max(height >> 1, 1)
     out = []
     for plane in planes:
@@ -248,6 +257,12 @@ def lightmap_exposure_k(values, k_percentile, exposure, options, log):
     return k
 
 
+def _layer(width, height, data, lists):
+    """A layer of a lightmap -> an h3x_pixels image, its planes arrays where numpy is there and nothing needs lists"""
+    planes = h3x_fast.layer(data, width, height) if h3x_fast.wanted() and not lists else None
+    return pixels.decode(20, width, height, data) if planes is None else pixels.Image(width, height, planes)
+
+
 def bake_image(texture, primary, scale, options, log, label, exposure=None, scales=None, normals=None):
     """One image of a coefficients bitmap -> (the texture's bytes in the console's layout, width, height, levels,
     format word, k, the picture's rows). normals (--lightmap-normals): (width, height, {texel: [x, y, z, n]}) from
@@ -258,11 +273,11 @@ def bake_image(texture, primary, scale, options, log, label, exposure=None, scal
         raise MapError(f"{t.tag_name}: not a lightmap this tool knows ({t.describe()})")
     layout = h3x_textures.layout_of(t)
     with_normals = normals is not None and scales is not None and normals[0] == t.width and normals[1] == t.height
-    layers = [pixels.decode(20, t.width, t.height, pixels.unswap(h3x_cut.read_level(layout, 0, layer, primary, 0),
-                                                                    xenos.endian(t.d3d_format)))
+    layers = [_layer(t.width, t.height, pixels.unswap(h3x_cut.read_level(layout, 0, layer, primary, 0),
+                                                      xenos.endian(t.d3d_format)), with_normals)
               for layer in (range(8) if with_normals else (0, 1))]
     planes, cover = constant_term(layers[0], layers[1], scale)
-    used = sum(cover)
+    used = sum(cover) if isinstance(cover, list) else int(cover.sum())
     if with_normals:
         import h3x_lightdir
         terms = linear_terms(layers, scales, cover)
@@ -352,6 +367,42 @@ def bake_image(texture, primary, scale, options, log, label, exposure=None, scal
     return b"".join(out), width, height, count, h3x_native.format_word(name), k, picture
 
 
+def _bake(log, texture, primary, scale, options, label, exposure):
+    return bake_image(texture, primary, scale, options, log, label, exposure)
+
+
+def _bake_all(m, by_tag, by_segment, retail, options, exposure):
+    """(h3x_many.py) {id(image): (what bake_image gives, what it logged)}: every image apply() is about to bake, by several
+    processes; nothing when there is one."""
+    if options.jobs < 2:
+        return {}
+    import types
+    import h3x_many
+    plain = types.SimpleNamespace(**{name: value for name, value in vars(options).items() if name.startswith("lightmap_")})
+    work, seen = [], set()
+    for tag, group in sorted(m.tag_groups.items()):
+        if group != "sLdT":
+            continue
+        lightmaps = m.block(m.at(m.tag_addresses[tag], 0x58) + 4, 0x1B4)
+        for i in range(lightmaps.count):
+            o = lightmaps.offset(i)
+            index = m.u32(o + 0xE0 + 12)
+            if index == 0xFFFFFFFF or (index & 0xFFFF) not in by_tag or index & 0xFFFF in seen:
+                continue
+            seen.add(index & 0xFFFF)
+            for t in by_tag[index & 0xFFFF]:
+                primary = by_segment.get((t.record["segment"], 0))
+                if primary is not None and t.pair_index is None and t.type == 3 and t.depth == 8 and not t.split and \
+                        xenos.texture_format(t.d3d_format) in (20, 53) and primary.data is None:
+                    work.append((t, primary, struct.unpack_from(">f", m.tags, o + 8)[0],
+                                 f"{len(work)} ({t.tag_name.split(chr(92))[-1]} [{t.image}])"))
+    if len(work) < 2:
+        return {}
+    order = sorted(range(len(work)), key=lambda k: work[k][0].width * work[k][0].height, reverse=True)
+    jobs = ((k, (work[k][0], retail.part(work[k][1]), work[k][2], plain, work[k][3], exposure)) for k in order)
+    return {id(item[0]): made for item, made in zip(work, h3x_many.run(_bake, jobs, len(work), options))}
+
+
 def apply(m, parts, retail, options, log, cuts=()):
     """Bakes every lightmap of the map. Gives the coefficients bitmaps' primary parts their new bytes, the dominant
     light bitmaps a stand-in, and returns what to change in the tags. cuts: h3x_cut's plan, told what became of
@@ -384,6 +435,7 @@ def apply(m, parts, retail, options, log, cuts=()):
                 for t in by_tag.get(m.u32(lightmaps.offset(i) + 0xE0 + 12) & 0xFFFF, []):
                     sizes[(tag, i)] = (t.width, t.height)
         directions = DIRECTIONS[0] = h3x_lightdir.collect(m, retail, parts, sizes, log)
+    made = {} if directions else _bake_all(m, by_tag, by_segment, retail, options, exposure)
     for tag, group in sorted(m.tag_groups.items()):
         if group != "sLdT":
             continue
@@ -406,7 +458,10 @@ def apply(m, parts, retail, options, log, cuts=()):
                         log(f"lightmap {t.tag_name} [{t.image}]: not baked ({t.describe()}): not 8 layers of DXT5, or no data")
                         baked.setdefault(index, None)
                         continue
-                    data, width, height, count, word, k, picture = bake_image(
+                    result, lines = made.pop(id(t), (None, ()))
+                    for line in lines:
+                        log(line)
+                    data, width, height, count, word, k, picture = result or bake_image(
                         t, retail.part(primary), scale, options, log, f"{number} ({t.tag_name.split(chr(92))[-1]} [{t.image}])",
                         exposure, scales, normals)
                     primary.data, primary.length = data, len(data)

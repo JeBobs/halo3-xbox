@@ -25,6 +25,8 @@ colours (a block from 0 to 0.3 linear has 0.1 a third of the way: 0.35 in the di
 
 import struct
 
+import h3x_fast
+
 GAMMA = 1.0 / 2.2
 TABLE = [int(round(255.0 * (v / 255.0) ** GAMMA)) for v in range(256)]
 COLOUR_USAGES = (0, 4, 5)   # bitmap usage: diffuse map, detail map, self-illumination map
@@ -135,7 +137,7 @@ def stored_planes(image, c):
     return pixels.Image(image.width, image.height, out, image.bits)
 
 
-# ---- DXT colour blocks, in plain Python (the converter carries no numpy). The arithmetic and its order are numpy's
+# ---- DXT colour blocks, in plain Python (with numpy, h3x_fast.py does large levels). The arithmetic and its order are numpy's
 # (h3x_display.py of build 87 was written with numpy, and its maps are the reference): a sum of a block's 16 texels'
 # weights is numpy's pairwise sum (eight running sums, then ((r0 + r1) + (r2 + r3)) + ((r4 + r5) + (r6 + r7))),
 # sums over texels of colours run in order, a squared distance over three channels in order. ----
@@ -251,6 +253,9 @@ def colour_blocks(data, kind):
     if not data or len(data) % size:
         return data
     dxt1 = kind == "DXT1"
+    fast = h3x_fast.colour_blocks(data, size, GAMMA, ((W0_FOUR, W1_FOUR), (W0_THREE, W1_THREE))) if h3x_fast.wanted() else None
+    if fast is not None:
+        return fast
     raw = bytearray(data)
     memo = _MEMO.setdefault(dxt1, {})
     if len(memo) > 1 << 20:

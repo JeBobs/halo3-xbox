@@ -10,10 +10,11 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 import engine
+import lanes
 import recipes
 
 TITLE = "Halo 3 for the original Xbox - disc converter"
-VERSION = "1.7.2"
+VERSION = "1.16.0"
 
 try:
     from tkinterdnd2 import DND_FILES, TkinterDnD
@@ -82,6 +83,9 @@ class Label(ttk.Label):
     config = configure
 
 
+AUTOMATIC = "Automatic"
+
+
 class App:
     def __init__(self, root):
         self.root = root
@@ -110,6 +114,9 @@ class App:
         self.folder = tk.StringVar(value=self.saved.get("folder", ""))
         self.work = tk.StringVar(value=self.saved.get("work", ""))
         self.keep_work = tk.BooleanVar(value=self.saved.get("keep_work", True))
+        self.at_once = tk.StringVar()
+        saved_count = self.saved.get("at_once", 0)
+        self.at_once.set(str(saved_count) if saved_count else AUTOMATIC)
         cpu_labels = [label for _, label in recipes.CPU_CHOICES]
         saved_cpu = self.saved.get("cpu", 733)
         self.cpu.set(next((label for mhz, label in recipes.CPU_CHOICES if mhz == saved_cpu), cpu_labels[0]))
@@ -178,6 +185,16 @@ class App:
         ttk.Button(row, text="...", width=3, command=self.choose_work).pack(side="left", padx=(6, 0))
         ttk.Checkbutton(box, text="Keep the converted maps there (making another disc is then much quicker)",
                         variable=self.keep_work).pack(anchor="w", pady=(4, 0))
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=(6, 0))
+        Label(row, text="Maps at once:").pack(side="left")
+        most = max(4, lanes.processors())
+        self.at_once_box = ttk.Combobox(row, textvariable=self.at_once, state="readonly", width=12, values=[AUTOMATIC] + [
+            str(n) for n in range(1, most + 1) if n <= 8 or n % 4 == 0])
+        self.at_once_box.pack(side="left", padx=(6, 10))
+        self.at_once_box.bind("<<ComboboxSelected>>", lambda e: self.refresh())
+        self.at_once_label = Label(row, text="", style="Hint.TLabel")
+        self.at_once_label.pack(side="left")
         self.space_label = Label(box, text="", style="Hint.TLabel")
         self.space_label.pack(anchor="w", pady=(4, 0))
 
@@ -186,8 +203,8 @@ class App:
         run.pack(fill="x", pady=(12, 0))
         self.progress = ttk.Progressbar(run, maximum=1000)
         self.progress.pack(fill="x")
-        self.status = Label(run, text="Converting takes a few hours for the whole game (less for multiplayer "
-                                          "only). Your PC can be used meanwhile.", style="Hint.TLabel")
+        self.status = Label(run, text="The whole game takes half an hour on a fast PC, a few hours on a slow "
+                                          "one. Your PC can be used meanwhile.", style="Hint.TLabel")
         self.status.pack(anchor="w", pady=(4, 0))
         buttons = ttk.Frame(outer)
         buttons.pack(fill="x", pady=(10, 0))
@@ -324,7 +341,12 @@ class App:
                           campaign=self.campaign.get(), multiplayer=self.multiplayer.get(),
                           iso=self.iso.get().strip() if self.make_iso.get() else None,
                           folder=self.folder.get().strip() if self.make_folder.get() else None,
-                          work=self.work.get().strip() or None, keep_work=self.keep_work.get())
+                          work=self.work.get().strip() or None, keep_work=self.keep_work.get(),
+                          at_once=self.chosen_count() or None)
+
+    def chosen_count(self):
+        """The maps at once that were chosen; 0 for automatic."""
+        return int(self.at_once.get()) if self.at_once.get().isdigit() else 0
 
     def refresh(self):
         running = self.thread is not None
@@ -334,11 +356,21 @@ class App:
         for entry, on in ((self.iso_entry, self.make_iso.get()), (self.folder_entry, self.make_folder.get())):
             # (the colour as well: sv_ttk draws a disabled entry's text as bright as an enabled one's)
             entry.configure(state="normal" if on else "disabled", foreground="" if on else TONES["Hint.TLabel"])
+        self.at_once_box.configure(state="disabled" if running else "readonly")
         problem = self.problem()
+        cores = lanes.processors()
+        computer = f"This PC has {cores} processor{'s' if cores > 1 else ''}"
+        if not running:
+            self.at_once_label.configure(text=computer + ".")
         if self.disc is not None and not problem:
             job = self.job()
+            count = engine.maps_at_once(job)
+            if not running:
+                self.at_once_label.configure(text=f"{computer}: " + (
+                    (f"up to {count} maps at a time." if count > 1 else "one map at a time.") if not job.at_once else
+                    "more at once are faster, but need more memory and disk space."))
             parts = []
-            for folder, amount in engine.space_needed(job, self.disc).items():
+            for folder, amount in engine.space_needed(job, self.disc, count).items():
                 free = engine.free_bytes(folder)
                 where = os.path.splitdrive(os.path.abspath(folder))[0] or folder
                 parts.append(f"{amount / 2**30:.1f} GB on {where}" +
@@ -372,7 +404,8 @@ class App:
         save_settings({"source": self.source.get(), "console": self.console.get(), "cpu": self.cpu_mhz(),
                        "campaign": self.campaign.get(), "multiplayer": self.multiplayer.get(),
                        "make_iso": self.make_iso.get(), "iso": self.iso.get(), "make_folder": self.make_folder.get(),
-                       "folder": self.folder.get(), "work": self.work.get(), "keep_work": self.keep_work.get()})
+                       "folder": self.folder.get(), "work": self.work.get(), "keep_work": self.keep_work.get(),
+                       "at_once": self.chosen_count()})
         self.outputs = []
         self.open_button.configure(state="disabled")
         self.progress.configure(value=0)
@@ -416,14 +449,14 @@ class App:
             self.append_log(fields["text"])
         elif event == "step":
             count = fields["count"]
-            self.step_text = fields["text"] + (f"  ({fields['index']} of {count})" if count and fields["index"] else "")
+            self.step_text = fields["text"] + (f"  ({fields['index']} of {count} done)" if count else "")
             self.status.configure(text=self.step_text, style="TLabel")
             self.append_log("== " + fields["text"])
         elif event == "progress":
             self.progress.configure(value=int(fields["fraction"] * 1000))
             left = fields["seconds_left"]
-            self.status.configure(text=f"{self.step_text}   -   {fields['fraction'] * 100:.0f}%, "
-                                       f"about {engine.format_seconds(left)} left", style="TLabel")
+            self.status.configure(text=f"{fields['fraction'] * 100:.0f}%, about {engine.format_seconds(left)} left"
+                                       f"   -   {self.step_text}", style="TLabel")
         elif event == "done":
             self.outputs = fields["outputs"]
             self.progress.configure(value=1000)
@@ -482,6 +515,7 @@ def selftest(out_path, source=None):
             root.update()
             lines.append("source: " + app.source_status.cget("text"))
             lines.append("space: " + app.space_label.cget("text"))
+            lines.append("maps at once: " + app.at_once_label.cget("text"))
         root.destroy()
     except Exception:
         import traceback

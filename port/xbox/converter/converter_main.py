@@ -3,7 +3,8 @@
 
     converter_main.py                      the window (gui.py)
     converter_main.py --cli SOURCE [--console 128|64] [--cpu 733|933|1100|1400] [--iso OUT.iso]
-                      [--folder OUT_DIR] [--work DIR] [--no-campaign] [--no-multiplayer] [--jobs N] [--maps a,b]
+                      [--folder OUT_DIR] [--work DIR] [--no-campaign] [--no-multiplayer] [--at-once N] [--jobs N]
+                      [--maps a,b]
     converter_main.py --worker h3x_resources|h3x_resources64|h3x_animpack|h3x_order|h3x_sound|h3x_cubes ARGS...   (its own processes)
 """
 
@@ -12,9 +13,41 @@ import os
 import sys
 
 # (the tools' own imports, named here so that a frozen package carries them)
-import argparse, array, bisect, collections, csv, ctypes, fnmatch, functools, hashlib, io, json, math  # noqa: E401,F401
+import argparse, array, bisect, collections, copy, csv, ctypes, fnmatch, functools, hashlib, io, json, math  # noqa: E401,F401
 import multiprocessing.pool, queue, re, shutil, signal, struct, subprocess, tempfile, threading  # noqa: E401,F401
-import time, traceback, zlib  # noqa: E401,F401
+import time, traceback, types, zlib  # noqa: E401,F401
+
+
+def sum_312(values, start=0, _sum=sum):
+    """sum() as Python 3.12 and later do it: what a row of floats loses in the adding is kept and added at the end. The
+    tools' numbers, and so the maps, are then the same whichever Python runs them."""
+    values = values if type(values) in (list, tuple) else list(values)
+    total = _sum(values, start)
+    if not isinstance(total, float):
+        return total
+    rest, result, lost = iter(values), start, 0.0
+    if type(start) is int:
+        for value in rest:
+            result = result + value
+            if not isinstance(value, int):
+                break
+    if type(result) is not float:       # (numpy's: no float of Python's own, added plainly)
+        return _sum(rest, result)
+    for value in rest:
+        if type(value) is float:
+            now = result + value
+            lost += (result - now) + value if abs(result) >= abs(value) else (value - now) + result
+            result = now
+        elif isinstance(value, int):
+            result += float(value)
+        else:                           # (numpy's floats, say: added plainly from there on)
+            return _sum(rest, (result + lost if lost and math.isfinite(lost) else result) + value)
+    return result + lost if lost and math.isfinite(lost) else result
+
+
+if sys.version_info < (3, 12):      # (here, before anything else: the tools' own processes come through here too)
+    import builtins
+    builtins.sum = sum_312
 
 
 def worker(tool, args):
@@ -31,6 +64,8 @@ def worker(tool, args):
             sys.stderr = sys.stdout
     code = 0
     try:
+        if hasattr(os, "nice"):     # (Windows: engine.WORKER_PRIORITY)
+            os.nice(5)
         import engine
         if tool not in ("h3x_resources", "h3x_resources64", "h3x_animpack", "h3x_order", "h3x_sound", "h3x_cubes"):
             raise SystemExit(f"no such tool: {tool}")
@@ -84,7 +119,10 @@ def cli(argv):
     parser.add_argument("--work")
     parser.add_argument("--no-campaign", action="store_true")
     parser.add_argument("--no-multiplayer", action="store_true")
-    parser.add_argument("--jobs", type=int)
+    parser.add_argument("--at-once", type=int, metavar="N",
+                        help="maps converted at once (default: one for every two processors, as far as the memory goes)")
+    parser.add_argument("--jobs", type=int, metavar="N",
+                        help="processes for each map's own pools (default: the processors shared between the maps)")
     parser.add_argument("--maps", help="only these maps (tests): names separated by commas")
     parser.add_argument("--discard-work", action="store_true", help="delete the work folder at the end")
     parser.add_argument("--log", help="also write the messages to this file (the Windows program has no console)")
@@ -96,7 +134,7 @@ def cli(argv):
         sys.stdout = open(os.devnull, "w")
     job = engine.Job(options.source, console=options.console, cpu=options.cpu, campaign=not options.no_campaign,
                      multiplayer=not options.no_multiplayer, iso=options.iso, folder=options.folder, work=options.work,
-                     keep_work=not options.discard_work, jobs=options.jobs)
+                     keep_work=not options.discard_work, jobs=options.jobs, at_once=options.at_once)
     if options.maps:
         chosen = [m.strip() for m in options.maps.split(",") if m.strip()]
         unknown = [m for m in chosen if m not in recipes.NAMES]
@@ -111,7 +149,7 @@ def cli(argv):
         if event == "log":
             print(fields["text"], flush=True)
         elif event == "step":
-            print(f"== {fields['text']}" + (f" ({fields['index']} of {fields['count']})" if fields["count"] else ""),
+            print(f"== {fields['text']}" + (f" ({fields['index']} of {fields['count']} done)" if fields["count"] else ""),
                   flush=True)
         elif event == "progress":
             if _time.time() - last[0] >= 60:

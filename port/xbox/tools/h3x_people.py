@@ -18,6 +18,7 @@ of the edge's ends. A head of 700 triangles becomes one of 2,900. Nothing else a
 materials and streams; only its two buffers, its parts' ranges of indices and its vertex counts.
 """
 
+import copy
 import fnmatch
 import hashlib
 import os
@@ -461,20 +462,57 @@ def _frames(np, meshes, size):
     return seen > 0, _unit(np, frame)
 
 
+LIT_MAPS = ("bump_map", "subsurface_map", "specular_map", "occlusion_parameter_map", "self_illum_map")     # (what _lit reads)
 STEP = 1                        # (a new number when the light of this step changes: the kept levels are old then)
 
 
 class _Work:
     """What a picture needs, worked out when its first level is painted; painted levels are kept in the folder
-    H3X_PEOPLE_CACHE (the same people stand in most levels of the campaign, and in both consoles' maps)."""
+    H3X_PEOPLE_CACHE (the same people stand in most levels of the campaign, and in both consoles' maps). args: _lit's.
+    It can go to another process (h3x_many.py): with it go the stored bytes of the maps it reads, and of the meshes
+    only what _frames asks for."""
 
-    def __init__(self, key, work):
-        self.key, self.work, self.made = key, work, None
+    def __init__(self, key, args, data_of, log):
+        self.key, self.args, self.data_of, self.log, self.made = key, args, data_of, log, None
 
     def light(self):
         if self.made is None:
-            self.made, self.work = self.work(), None
+            import numpy as np
+            self.made, self.args = _lit(np, *self.args, self.data_of, self.log), None
         return self.made
+
+    def __getstate__(self):
+        if self.args is None:
+            return self.key, None, None, self.made
+        t, short, strength, skin, maps, values, meshes = self.args
+        plain, data, light = {}, _Data(), {}
+        for name in LIT_MAPS:
+            if name in maps:
+                other = copy.copy(maps[name][0])
+                other.people = other.relief = None
+                plain[name], data[other.tag, other.image] = (other, None), self.data_of(maps[name][0])
+        for r, _ in meshes:
+            if id(r) not in light:
+                light[id(r)] = _Mesh(r.P, r.UV, r.N)
+        return self.key, (t, short, strength, skin, plain, values, [(light[id(r)], triangles) for r, triangles in meshes]), data, None
+
+    def __setstate__(self, state):
+        self.key, self.args, self.data_of, self.made = state
+        self.log = lambda line: None
+
+
+class _Data(dict):
+    """The stored bytes of some textures, asked for as prepare's data_of."""
+
+    def __call__(self, t):
+        return self[t.tag, t.image]
+
+
+class _Mesh:
+    __slots__ = ("P", "UV", "N")
+
+    def __init__(self, P, UV, N):
+        self.P, self.UV, self.N = P, UV, N
 
 
 def _key(t, strength, skin, maps, values, meshes, data_of):
@@ -568,7 +606,7 @@ def prepare(m, textures, parts, retail, options, log):
                     if 0 <= material < len(names) and names[material] in mine:
                         meshes += [(r, triangles) for _, triangles in runs if len(triangles)]
         t.people = _Work(_key(t, strength, skin, maps, values, meshes, data_of),
-                         lambda t=t, args=(short, strength, skin, maps, values, meshes): _lit(np, t, *args, data_of, log))
+                         (t, short, strength, skin, maps, values, meshes), data_of, log)
 
 
 def _lit(np, t, short, strength, skin, maps, values, meshes, data_of, log):

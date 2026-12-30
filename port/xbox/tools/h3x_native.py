@@ -42,6 +42,7 @@ drawn by the console and stay in the Xbox 360's layout (h3x_cut.py).
 from array import array
 
 import h3x_display
+import h3x_fast
 import h3x_pixels as pixels
 import h3x_xenos as xenos
 
@@ -170,6 +171,8 @@ _orders = {}
 def swizzle_order(width, height):
     """For each place in a swizzled level, the row-order index of the texel that goes there."""
     order = _orders.get((width, height))
+    if order is None and pixels.FAST:
+        order = _orders[(width, height)] = h3x_fast.swizzle_order(width, height)
     if order is None:
         order = [0] * (width * height)
         for y in range(height):
@@ -275,6 +278,9 @@ def _grey565(v):
 def dxn_to_dxt5(rows):
     """DXN blocks (x: brightness, y: alpha) -> DXT5 blocks: the alpha block is the y block; the colour block's two
     ends are the x block's largest and smallest values as greys, each texel the nearest of the four greys."""
+    fast = h3x_fast.dxn_to_dxt5(rows) if pixels.FAST else None
+    if fast is not None:
+        return fast
     out = bytearray(len(rows))
     for o in range(0, len(rows), 16):
         palette = pixels._alpha_palette(rows[o], rows[o + 1])
@@ -374,6 +380,9 @@ def dxt_alpha_opaque(rows, name):
     """True if every texel of these DXT5 or DXT3 blocks (row order, 16 bytes a block) has alpha 255."""
     if name == "DXT3":
         return all(rows[o:o + 8] == b"\xff" * 8 for o in range(0, len(rows), 16))
+    fast = h3x_fast.dxt_alpha_opaque(rows, name) if pixels.FAST else None
+    if fast is not None:
+        return fast
     for o in range(0, len(rows), 16):
         palette = pixels._alpha_palette(rows[o], rows[o + 1])
         bad = [k for k in range(8) if palette[k] != 255]
@@ -394,6 +403,9 @@ def dxt_to_dxt1(rows):
     is the larger: where it is not, the ends trade places and every code its partner (0 and 1, 2 and 3: the two
     thirds trade too, (2a + b) / 3 being (b + 2a) / 3); where both ends are one colour, every code 0 (all four codes
     are that colour in DXT5, and code 3 would be DXT1's transparent black)."""
+    fast = h3x_fast.dxt_to_dxt1(rows) if pixels.FAST else None
+    if fast is not None:
+        return fast
     out = bytearray(len(rows) // 2)
     for o in range(0, len(rows), 16):
         c0 = rows[o + 8] | rows[o + 9] << 8

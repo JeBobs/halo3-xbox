@@ -15,9 +15,9 @@ This is a work in progress. The builds are tested in [xemu](https://xemu.app) an
 Download the **disc converter** from the [releases](https://github.com/JackTulli/halo3-xbox/releases). It is a
 program with a window: give it your Halo 3 for Xbox 360 disc image, choose your console (128 MB, or a stock
 64 MB), and it converts every map and sound bank and writes a disc image for xemu (or to burn), a folder for the
-console's hard disk, or both. It runs on Windows (unzip, run `Halo3XboxConverter.exe`), Linux and macOS
-(`python3 Halo3XboxConverter.py`). The whole game takes 2 to 3 hours and about 7.5 GB of free space (multiplayer
-alone: under an hour and 3 GB). No game data comes with it.
+console's hard disk, or both. It runs on 64-bit Windows from Windows 7 on (unzip, run `Halo3XboxConverter.exe`), Linux and macOS
+(`python3 Halo3XboxConverter.py`). The whole game takes about half an hour on a fast PC (it converts several maps
+at once) and a few hours on a slow one, and about 8 GB of free space (multiplayer alone: 3 GB). No game data comes with it.
 
 <img src="port/xbox/converter/screenshot.png" alt="The disc converter's window" width="560">
 

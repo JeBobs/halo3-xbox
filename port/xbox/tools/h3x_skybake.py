@@ -201,59 +201,70 @@ def main():
                 else:
                     x0, x1 = (math.pi - a_.max()) / (2 * math.pi) * W - 1, (math.pi - a_.min()) / (2 * math.pi) * W + 1
                     cols = np.arange(int(math.floor(x0)), int(math.ceil(x1)) + 1); cols = cols % W if len(cols) < W else np.arange(W)
-                rows = np.arange(y0, y1)
-                dx, dy = ca[cols][None, :] * ce[rows][:, None], sa[cols][None, :] * ce[rows][:, None]; dz = np.broadcast_to(se[rows][:, None], dx.shape)
-                E1, E2 = B - A, C - A
-                px, py, pz = dy * E2[2] - dz * E2[1], dz * E2[0] - dx * E2[2], dx * E2[1] - dy * E2[0]
-                det = E1[0] * px + E1[1] * py + E1[2] * pz; ok = np.abs(det) > 1e-12 if not o.cull or bl != 0 else det * o.cull > 1e-12
-                inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0); T_ = -A
-                bu = (T_[0] * px + T_[1] * py + T_[2] * pz) * inv
-                Q = np.cross(T_, E1); bv = (dx * Q[0] + dy * Q[1] + dz * Q[2]) * inv; tt = float(np.dot(E2, Q)) * inv
-                hit = ok & (bu >= -1e-6) & (bv >= -1e-6) & (bu + bv <= 1 + 1e-6) & (tt > 0)
-                if not hit.any(): continue
-                ys, xs = np.nonzero(hit); gy, gx = rows[ys], cols[xs]; tt = tt[ys, xs]
-                near = tt < depth[gy, gx]; ys, xs, gy, gx, tt = ys[near], xs[near], gy[near], gx[near], tt[near]
-                if not len(ys): continue
-                bu, bv = bu[ys, xs], bv[ys, xs]; w0 = 1 - bu - bv
-                u = w0 * UV[t][0, 0] + bu * UV[t][1, 0] + bv * UV[t][2, 0]; v = w0 * UV[t][0, 1] + bu * UV[t][1, 1] + bv * UV[t][2, 1]
-                span = max(np.ptp(a_) * W / (2 * math.pi), np.radians(np.ptp(e_)) * H / np.radians(el1 - el0), 1.0)
-                texels = max(np.ptp(UV[t][:, 0]), np.ptp(UV[t][:, 1])) / span
-                rgb, al = shade(x, look, u, v, texels, len(u))
-                if q.get("light"): rgb = rgb + np.array([0.012, 0.10, 0.17], np.float32) * al[:, None]      # (the day in the water that falls)
-                if "waterfall_layer0" in x["textures"]:      # (a waterfall: three layers of foam, as thick as its mask says)
-                    foam = (look("waterfall_layer0", u, v, texels)[:, :3] + look("waterfall_layer1", u, v, texels)[:, :3] + look("waterfall_layer2", u, v, texels)[:, :3]) / 3
-                    mask = look("waterfall_base_mask", u, v, texels)[:, 0]; w_ = lambda n, d: float(con.get(n, (d,))[0]); rgb = foam * x["light"]
-                    al = np.clip(foam.mean(1) * w_("transparency_frothy_weight", 1) + mask * w_("transparency_base_weight", 1) + w_("transparency_bias", 0), 0, 1)
-                if sea and sea[0] == q["name"]:
-                    down = np.clip(-np.degrees(el[gy]) / sea[3], 0, 1)[:, None]; rgb = sea[1] * (1 - down) + sea[2] * down; al = np.ones(len(u), np.float32)
-                if x["options"][2]:      # alpha test
-                    am = look("alpha_test_map", u, v, texels); keep = am[:, 3] > 0.5 if am is not None else al > 0.5
-                    gy, gx, tt, rgb, al = gy[keep], gx[keep], tt[keep], rgb[keep], al[keep]
-                if bl == 0:
-                    colour[gy, gx] = rgb; alpha[gy, gx] = 1.0; depth[gy, gx] = tt
-                elif bl == 1:      # additive: light over whatever is there; the picture's alpha rises with it
-                    s_ = np.clip(rgb.max(1), 0, 1); colour[gy, gx] = colour[gy, gx] + rgb; alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - s_)
-                elif bl == 5:
-                    colour[gy, gx] = colour[gy, gx] * (1 - al[:, None]) + rgb; alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - al)
-                elif bl == 3:      # (colour is kept premultiplied by the picture's alpha)
-                    colour[gy, gx] = colour[gy, gx] * (1 - al[:, None]) + rgb * al[:, None]; alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - al)
-                elif bl in (2, 4): colour[gy, gx] *= np.clip(rgb * (2 if bl == 4 else 1), 0, 2)
-        c = np.where(alpha[..., None] > 1e-3, colour / np.maximum(alpha[..., None], 1e-3), 0)
-        c = np.clip(c * o.light, 0, 4) ** (1 / 2.2)
-        if o.haze:
-            high, low, part = o.haze.split(","); up_ = np.clip(np.degrees(el) / 30.0, 0, 1)[:, None, None]; share = float(part) * np.clip(np.degrees(el) / 0.6 + 1, 0, 1)[:, None]
-            air = (linear(low) * o.light) ** (1 / 2.2) * (1 - up_) + (linear(high) * o.light) ** (1 / 2.2) * up_
-            whole = c * alpha[..., None] + air * (1 - alpha[..., None]); c = np.where(share[..., None] > 0, whole * (1 - share[..., None]) + air * share[..., None], c); alpha = np.where(share > 0, 1.0, alpha)
-        # the top 5 degrees fade out: over them there is only the gradient
-        ramp = np.clip((np.arange(H) + 0.5) / (H * 5.0 / (el1 - el0)), 0, 1); alpha = alpha * (ramp * ramp * (3 - 2 * ramp))[:, None]
-        # (premultiplied: the renderer adds the picture's light and lets 1 - alpha of what is behind through)
-        out = np.concatenate([np.clip(c * alpha[..., None], 0, 1), alpha[..., None]], -1)
-        W, H = W0, H0; out = out.reshape(H, up, W, across, 4).mean((1, 3), dtype=np.float64); alpha = out[..., 3]
+                for rows in strips(y0, y1, len(cols)):
+                    dx, dy = ca[cols][None, :] * ce[rows][:, None], sa[cols][None, :] * ce[rows][:, None]; dz = np.broadcast_to(se[rows][:, None], dx.shape)
+                    E1, E2 = B - A, C - A
+                    px, py, pz = dy * E2[2] - dz * E2[1], dz * E2[0] - dx * E2[2], dx * E2[1] - dy * E2[0]
+                    det = E1[0] * px + E1[1] * py + E1[2] * pz; ok = np.abs(det) > 1e-12 if not o.cull or bl != 0 else det * o.cull > 1e-12
+                    inv = np.where(ok, 1.0 / np.where(ok, det, 1.0), 0.0); T_ = -A
+                    bu = (T_[0] * px + T_[1] * py + T_[2] * pz) * inv
+                    Q = np.cross(T_, E1); bv = (dx * Q[0] + dy * Q[1] + dz * Q[2]) * inv; tt = float(np.dot(E2, Q)) * inv
+                    hit = ok & (bu >= -1e-6) & (bv >= -1e-6) & (bu + bv <= 1 + 1e-6) & (tt > 0)
+                    if not hit.any(): continue
+                    ys, xs = np.nonzero(hit); gy, gx = rows[ys], cols[xs]; tt = tt[ys, xs]
+                    near = tt < depth[gy, gx]; ys, xs, gy, gx, tt = ys[near], xs[near], gy[near], gx[near], tt[near]
+                    if not len(ys): continue
+                    bu, bv = bu[ys, xs], bv[ys, xs]; w0 = 1 - bu - bv
+                    u = w0 * UV[t][0, 0] + bu * UV[t][1, 0] + bv * UV[t][2, 0]; v = w0 * UV[t][0, 1] + bu * UV[t][1, 1] + bv * UV[t][2, 1]
+                    span = max(np.ptp(a_) * W / (2 * math.pi), np.radians(np.ptp(e_)) * H / np.radians(el1 - el0), 1.0)
+                    texels = max(np.ptp(UV[t][:, 0]), np.ptp(UV[t][:, 1])) / span
+                    rgb, al = shade(x, look, u, v, texels, len(u))
+                    if q.get("light"): rgb = rgb + np.array([0.012, 0.10, 0.17], np.float32) * al[:, None]      # (the day in the water that falls)
+                    if "waterfall_layer0" in x["textures"]:      # (a waterfall: three layers of foam, as thick as its mask says)
+                        foam = (look("waterfall_layer0", u, v, texels)[:, :3] + look("waterfall_layer1", u, v, texels)[:, :3] + look("waterfall_layer2", u, v, texels)[:, :3]) / 3
+                        mask = look("waterfall_base_mask", u, v, texels)[:, 0]; w_ = lambda n, d: float(con.get(n, (d,))[0]); rgb = foam * x["light"]
+                        al = np.clip(foam.mean(1) * w_("transparency_frothy_weight", 1) + mask * w_("transparency_base_weight", 1) + w_("transparency_bias", 0), 0, 1)
+                    if sea and sea[0] == q["name"]:
+                        down = np.clip(-np.degrees(el[gy]) / sea[3], 0, 1)[:, None]; rgb = sea[1] * (1 - down) + sea[2] * down; al = np.ones(len(u), np.float32)
+                    if x["options"][2]:      # alpha test
+                        am = look("alpha_test_map", u, v, texels); keep = am[:, 3] > 0.5 if am is not None else al > 0.5
+                        gy, gx, tt, rgb, al = gy[keep], gx[keep], tt[keep], rgb[keep], al[keep]
+                    if bl == 0:
+                        colour[gy, gx] = rgb; alpha[gy, gx] = 1.0; depth[gy, gx] = tt
+                    elif bl == 1:      # additive: light over whatever is there; the picture's alpha rises with it
+                        s_ = np.clip(rgb.max(1), 0, 1); colour[gy, gx] = colour[gy, gx] + rgb; alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - s_)
+                    elif bl == 5:
+                        colour[gy, gx] = colour[gy, gx] * (1 - al[:, None]) + rgb; alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - al)
+                    elif bl == 3:      # (colour is kept premultiplied by the picture's alpha)
+                        colour[gy, gx] = colour[gy, gx] * (1 - al[:, None]) + rgb * al[:, None]; alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - al)
+                    elif bl in (2, 4): colour[gy, gx] *= np.clip(rgb * (2 if bl == 4 else 1), 0, 2)
+        done = []
+        for rows in strips(0, H, W, up):
+            light, cover = colour[rows[0]:rows[-1] + 1], alpha[rows[0]:rows[-1] + 1]
+            c = np.where(cover[..., None] > 1e-3, light / np.maximum(cover[..., None], 1e-3), 0)
+            c = np.clip(c * o.light, 0, 4) ** (1 / 2.2)
+            if o.haze:
+                high, low, part = o.haze.split(","); up_ = np.clip(np.degrees(el[rows]) / 30.0, 0, 1)[:, None, None]; share = float(part) * np.clip(np.degrees(el[rows]) / 0.6 + 1, 0, 1)[:, None]
+                air = (linear(low) * o.light) ** (1 / 2.2) * (1 - up_) + (linear(high) * o.light) ** (1 / 2.2) * up_
+                whole = c * cover[..., None] + air * (1 - cover[..., None]); c = np.where(share[..., None] > 0, whole * (1 - share[..., None]) + air * share[..., None], c); cover = np.where(share > 0, 1.0, cover)
+            # the top 5 degrees fade out: over them there is only the gradient
+            ramp = np.clip((rows + 0.5) / (H * 5.0 / (el1 - el0)), 0, 1); cover = cover * (ramp * ramp * (3 - 2 * ramp))[:, None]
+            # (premultiplied: the renderer adds the picture's light and lets 1 - cover of what is behind through)
+            out = np.concatenate([np.clip(c * cover[..., None], 0, 1), cover[..., None]], -1)
+            done.append(out.reshape(-1, up, W0, across, 4).mean((1, 3), dtype=np.float64))
+        W, H = W0, H0; out = np.concatenate(done); alpha = out[..., 3]
         Image.fromarray((out * 255 + 0.5).astype(np.uint8), "RGBA").save("%s_%d.png" % (o.prefix, number))
         if o.preview:
             grey = np.clip(out[..., :3] + (1 - alpha[..., None]) * np.array([0.35, 0.45, 0.6]), 0, 1)
             Image.fromarray((grey * 255 + 0.5).astype(np.uint8)).save("%s_%d_over.png" % (o.prefix, number))
         print("  wrote", number, name, "alpha mean %.3f" % alpha.mean(), flush=True)
+
+
+def strips(y0, y1, width, whole=1):
+    """The rows y0 to y1 some at a time (a multiple of `whole` rows), about 500,000 rays each: the whole picture's arrays at once
+    take most of a gigabyte"""
+    step = max(1, 500000 // max(1, width) // whole) * whole
+    return [np.arange(y, min(y + step, y1)) for y in range(y0, y1, step)]
 
 
 def cross2(a, b):

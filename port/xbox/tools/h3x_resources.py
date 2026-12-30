@@ -52,6 +52,7 @@ import h3x_relief  # noqa: E402
 import h3x_display  # noqa: E402
 import h3x_tint  # noqa: E402
 import h3x_objcut  # noqa: E402  (build 104: objects cut out)
+import h3x_many  # noqa: E402
 import h3x_sky  # noqa: E402
 import h3x_zones  # noqa: E402
 import h3x_albedo  # noqa: E402  (mpvis: h3_albedo.py)
@@ -427,6 +428,17 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
         stands += [(held[t], by_tag.get(blend, [])) for t, blends in grounds.items() for blend in sorted(blends)]
         h3x_zones.follow(m, stands, log)
     tag_patches += h3x_tint.patches(m, options, log)    # (build 96)
+    # (h3x_many.py) with --jobs above 1 the textures are made by several processes first, and only put in place here
+    work, segments = [], set()
+    for cut in cuts:
+        segment = cut.texture.record["segment"]
+        primary, secondary = by_segment.get((segment, 0)), by_segment.get((segment, 1))
+        if not cut.method or cut.method == "none" or cut.resource in dropped or cut.resource in composites or \
+                primary is None or segment in segments:
+            continue
+        segments.add(segment)
+        work.append((cut, lambda part=primary: retail.part(part), (lambda part=secondary: retail.part(part)) if secondary else None))
+    made = h3x_many.textures(work, options, log)
     for cut in cuts:
         if cut.resource in dropped:
             cut.method, cut.reason, cut.new_primary = "none", "", 0
@@ -464,7 +476,9 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
                 gone.add(id(secondary))
             tag_patches += h3x_cut.patches(m, cut, fixups)
             continue
-        primary.data = h3x_cut.build(cut, retail.part(primary), retail.part(secondary) if secondary else None)
+        primary.data = made.pop(id(cut), None)
+        if primary.data is None:
+            primary.data = h3x_cut.build(cut, retail.part(primary), retail.part(secondary) if secondary else None)
         primary.length = len(primary.data)
         if secondary is not None:
             gone.add(id(secondary))

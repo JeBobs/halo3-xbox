@@ -39,7 +39,7 @@ def main():
     parser.add_argument("--keep", action="store_true", help="keep the converted files")
     options = parser.parse_args()
     job = engine.Job(options.source, console=options.console, iso=os.path.join(options.work, "unused.iso"),
-                     work=options.work, jobs=options.jobs)
+                     work=options.work, jobs=options.jobs, at_once=1)
     maps = options.maps.split(",") if options.maps else job.maps()
     lines = []
 
@@ -57,6 +57,7 @@ def main():
     c = engine.Converter(job, report)
     for folder in (c.retail_dir, c.maps_dir, c.banks_dir, c.logs_dir):
         os.makedirs(folder, exist_ok=True)
+    c.prepare_libraries()
     import disc_source
     disc = disc_source.Disc(options.source)
     salt = os.path.join(options.work, "salt.bin")
@@ -89,12 +90,12 @@ def main():
         with disc.open(f"maps/{m}.map") as r:
             retail_header = r.read(0x3000)
         start = time.time()
-        made = c._convert_map(disc, m, salt, 1.0)
+        made = c._convert_map(disc, m, salt)
         map_seconds = time.time() - start
         if made:
             c._keep_retail_digest(disc, m)
         start = time.time()
-        c._make_bank(disc, m, 1.0)
+        c._make_bank(disc, m)
         bank_seconds = time.time() - start
         if m not in recipes.SHARED_MAPS:
             engine._remove(os.path.join(c.retail_dir, f"{m}.map"))
