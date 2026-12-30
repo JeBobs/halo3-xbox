@@ -211,7 +211,7 @@ target_sources(halo3_xbox PRIVATE $<TARGET_OBJECTS:halo3_bearssl>)
 # The console's processor waits for code from memory 4 clocks in 10 in a full scene (its own counters, 2026-12-30: 16 KB of
 # first cache, 128 KB of second for code and data, 32 pages of addresses). So the code is made small and what runs is put
 # together, by the compiler's profile (tools/profile_raw.py has how it is recorded): how often each way through the code
-# ran in a tour of levels. At the heaviest place of Halo's last run on the console: 22.7 frames a second, 18.0 with -O2 and
+# ran in a tour of levels. At the heaviest place of Halo's last run on the console: 19.6 frames a second, 16.4 with -O2 and
 # no profile; and 1.1 MB less code in memory (SMALL_CONSOLE.md, "The code laid out by a recording").
 # -Os: smaller code everywhere; what is called most is still copied into its callers, but not up to the compiler's 3,000
 # instructions. -hot-cold-split: the ways that never ran leave their functions, and with the functions that never ran

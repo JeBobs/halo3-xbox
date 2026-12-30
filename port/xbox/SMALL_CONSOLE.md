@@ -1447,9 +1447,10 @@ pages, which would fit on 114. So, as Microsoft's own titles were laid out with 
   multiplayer or the menu ran to the swap file, a multiplayer map's the campaign's, and reads its own back in one go. Game
   code in memory: 5.2 MB before; about 4.0 in a campaign level now and 3.2 in a multiplayer map.
 
-On the console, that place held for 72 seconds, two runs of each program: 16.8 and 19.2 frames a second before, 23.0 and
-22.4 now; on the way there 10.3 and 10.4, 12.2 and 12.9. Waiting for code: 42% of the time before, 26 now; instructions:
-0.30 a clock and 0.34; misses of the code's addresses: a third of before. The program: 8.76 MB and 7.76.
+On the console, the first 40 seconds at that place, two runs of each program: 16.8 and 15.9 frames a second before, 19.8 and
+19.4 now (it gets easier as the fight there ends: compare the same seconds); on the way there 10.3 and 10.4, 12.2 and 12.9.
+The slowest 10 seconds of the way: 5.8 and 6.8 before, 6.5 and 11.3 now. Waiting for code: 42% of the time before, 26 now;
+instructions: 0.30 a clock and 0.34; misses of the code's addresses: a third of before. The program: 8.76 MB and 7.76.
 
 To record again, when much of the game's code has changed (what changed since is compiled without a recording, and its
 functions count as they did): build with `-DHALO3_XBOX_PROFILE=generate` in the project's own folder (functions of an
