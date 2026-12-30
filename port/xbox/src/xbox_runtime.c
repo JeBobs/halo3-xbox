@@ -104,6 +104,8 @@ static const char *const console_defaults[][2] =
 	{ "HALO3_XBOX_LOW_GPU_POOL", "0" },
 	{ "HALO3_XBOX_WC_CACHE", "1" },
 	{ "HALO3_XBOX_SHADOWS", "0" },
+	/* the games Theater records until somebody chooses in the menu (Settings > THEATER): "multiplayer", "all" or "none" */
+	{ "HALO3_XBOX_THEATER", "multiplayer" },
 	/* persistent HDD log file ("auto": T:\halo3.log with Z:\halo3.log fallback,
 	rotated to *.prev.log; "0": disabled) and optional UDP log target override */
 	{ "HALO3_XBOX_LOG_FILE", "auto" },

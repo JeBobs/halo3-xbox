@@ -912,6 +912,7 @@ static __forceinline bool simulation_saved_film_write_open(const char *descripti
     }
     return success;
 }
+extern "C" int port_xbox_theater_records(int game_mode); // port/xbox/src/xbox_theater.c
 // @address 0x3a03f8 ?simulation_film_start_recording@@YA_NXZ
 bool simulation_film_start_recording()
 {
@@ -922,7 +923,7 @@ bool simulation_film_start_recording()
         saved_film_dispose();
         g_simulation_globals.recording_film = false;
     }
-    if (options->record_saved_film)
+    if (options->record_saved_film && port_xbox_theater_records(options->game_mode))
     {
         c_static_string<260> description;
         simulation_get_game_description(&description);

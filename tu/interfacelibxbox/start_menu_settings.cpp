@@ -864,10 +864,105 @@ extern "C" void start_menu_settings_update_preview_bitmap(s_gui_start_menu_setti
     bitmap->set_enabled(loaded);
 }
 
+#ifdef PORT_XBOX
+// The original Xbox's THEATER row under the map's own: which games Theater records (port/xbox/src/xbox_theater.c). A steps to
+// the next choice, which the row's name says; its texts are the port's (start_menu_settings_controls.cpp's override).
+#include "interface/group_widget_definition.h"
+#include "interface/user_interface_data.h"
+extern "C" int port_xbox_theater_choice(void);
+extern "C" void port_xbox_theater_step(void);
+extern "C" long port_xbox_description_group(c_gui_screen_widget *screen, long group_name, long description);
+
+enum
+{
+    k_port_theater_element = 0x00fe0003,
+    _port_string_theater_description = 0x00fe0060,
+    _port_string_theater,
+    // the page's text for the FILM AUTOSAVE row that the game left out, in every map: the row's description
+    k_port_theater_group = 4,
+};
+
+class c_port_settings_items_datasource : public c_gui_data_proxy
+{
+public:
+    c_port_settings_items_datasource(c_gui_data *base, c_gui_screen_widget *screen) : m_screen(screen)
+    {
+        m_base_datasource = base;
+    }
+    virtual void get_column_names(long *const column_names, long *column_count)
+    {
+        m_base_datasource->get_column_names(column_names, column_count);
+    }
+    virtual long get_current_item_count() { return m_base_datasource->get_current_item_count() + 1; }
+    virtual long get_first_element_handle()
+    {
+        const long first = m_base_datasource->get_first_element_handle();
+        return first != -1 ? first : k_port_theater_element;
+    }
+    virtual long get_next_element_handle(long element)
+    {
+        if (element == k_port_theater_element)
+            return -1;
+        const long next = m_base_datasource->get_next_element_handle(element);
+        return next != -1 ? next : k_port_theater_element;
+    }
+    virtual long get_previous_element_handle(long element)
+    {
+        if (element != k_port_theater_element)
+            return m_base_datasource->get_previous_element_handle(element);
+        long last = -1;
+        for (long row = m_base_datasource->get_first_element_handle(); row != -1; row = m_base_datasource->get_next_element_handle(row))
+            last = row;
+        return last;
+    }
+    virtual bool get_element(long element, void *data, long size)
+    {
+        return element != k_port_theater_element && m_base_datasource->get_element(element, data, size);
+    }
+    virtual bool get_integer_value(long element, long name, long *value)
+    {
+        return element != k_port_theater_element && m_base_datasource->get_integer_value(element, name, value);
+    }
+    virtual bool get_text_value(long element, long name, c_static_wchar_string<1024> *value)
+    {
+        return element != k_port_theater_element && m_base_datasource->get_text_value(element, name, value);
+    }
+    virtual bool get_string_id_value(long element, long name, long *value)
+    {
+        if (element != k_port_theater_element)
+            return m_base_datasource->get_string_id_value(element, name, value);
+        if (name == _start_menu_string_name)
+        {
+            *value = _port_string_theater + port_xbox_theater_choice();
+            return true;
+        }
+        const s_tag_block &groups = m_screen->m_core_definition.groups;
+        if (name != 0x10012 || groups.count <= k_port_theater_group)
+            return false;
+        *value = port_xbox_description_group(m_screen,
+            ((const s_group_widget_block *)groups.address)[k_port_theater_group].definition.core.name, _port_string_theater_description);
+        return true;
+    }
+
+private:
+    c_gui_screen_widget *m_screen;
+};
+#endif
+
 // @address 0x4b9028 ?initialize@c_start_menu_settings@@UAAXXZ
 void c_start_menu_settings::initialize()
 {
     c_gui_screen_widget::initialize();
+#ifdef PORT_XBOX
+    c_gui_data *rows = get_data(_start_menu_string_start_menu_game_items, 0);
+    void *memory = rows ? user_interface_malloc_tracked(sizeof(c_port_settings_items_datasource), 0, 0) : 0;
+    if (memory)
+    {
+        c_port_settings_items_datasource *items = new (memory) c_port_settings_items_datasource(rows, this);
+        items->initialize();
+        add_datasource(items);
+    }
+#endif
 }
 
 // @address 0x4b9030 ?update@c_start_menu_settings@@UAAXK@Z
@@ -919,6 +1014,13 @@ bool c_start_menu_settings::handle_list_item_chosen(
         }
     }
     bool mode = active && session->options.game_mode == 3;
+#ifdef PORT_XBOX
+    if (list == _start_menu_string_start_menu_items && item->get_element_handle() == k_port_theater_element)
+    {
+        port_xbox_theater_step();
+        return true;
+    }
+#endif
     if (list == _start_menu_string_start_menu_items)
     {
         long choice = -1;

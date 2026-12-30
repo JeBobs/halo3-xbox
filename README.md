@@ -59,7 +59,7 @@ at once) and a few hours on a slow one, and about 8 GB of free space (multiplaye
   hosted and joined across the Internet, with a friends list, party invites and recent players in the game's own menus
   (BACK+START). `HALO3_LIVE_SERVER` names the server (`https://slopboxlive.com` unless given; empty: off).
   [port/server](port/server) is a server of your own.
-- **Theater**: films of your games are recorded and play back.
+- **Theater**: films of your multiplayer games are recorded and play back; Settings > THEATER also has all games, or none.
 - **Saves**: profiles, settings and campaign games are kept on the console's hard disk.
 - **Updates**: [port/xbox/updater](port/xbox/updater) is a small console program that installs and updates the game from a
   server of yours, only the blocks that changed, and can send you a player's log.

@@ -101,6 +101,9 @@ enum
     _port_string_shadows_description,
     _port_string_shadows_off,
     _port_string_shadows_on,
+    // Settings > THEATER: what it records (start_menu_settings.cpp)
+    _port_string_theater_description = 0x00fe0060,
+    _port_string_theater,                           // plus the choice (port/xbox/src/xbox_theater.c)
     // the row's element handle in the pane's list (the map's elements are numbered from 0)
     k_port_fov_element = 0x00fe0001,
     k_port_shadows_element = 0x00fe0002,
@@ -135,6 +138,18 @@ extern "C" bool port_xbox_ui_string(long string_id, c_static_wchar_string<1024> 
         return true;
     case _port_string_shadows_on:
         string->set(L"On");
+        return true;
+    case _port_string_theater_description:
+        string->set(L"Select which of your games Theater records: multiplayer only, all of them, or none. It counts from your next game on.");
+        return true;
+    case _port_string_theater:
+        string->set(L"THEATER: MULTIPLAYER ONLY");
+        return true;
+    case _port_string_theater + 1:
+        string->set(L"THEATER: ALL");
+        return true;
+    case _port_string_theater + 2:
+        string->set(L"THEATER: NONE");
         return true;
     case _port_string_fov_name:
         string->set(L"FIELD OF VIEW");
@@ -198,7 +213,7 @@ extern "C" bool port_xbox_ui_string(long string_id, c_static_wchar_string<1024> 
 // neighbours uses, so the group is made afresh (with its animation) whenever FIELD OF VIEW gets the focus, and points
 // its text at the port's description. It is made here, just before the pane would, so that its first frame already
 // reads the port's text; the pane then finds it in place. A map without that group keeps the description it shows.
-static void port_fov_describe(c_gui_widget *widget)
+static void port_describe(c_gui_widget *widget, long description)
 {
     for (c_gui_widget *child = widget->get_children(); child; child = child->get_next())
     {
@@ -207,19 +222,18 @@ static void port_fov_describe(c_gui_widget *widget)
             // (only static text: a text widget reading a datasource has one of the flags 0x80 to 0x800)
             c_gui_text_widget *text = (c_gui_text_widget *)child;
             if ((text->definition.core.flags & 0xf80) == 0)
-                text->definition.string_list = _port_string_fov_description;
+                text->definition.string_list = description;
         }
-        port_fov_describe(child);
+        port_describe(child, description);
     }
 }
 
-static long port_fov_description_group(c_gui_screen_widget *screen)
+extern "C" long port_xbox_description_group(c_gui_screen_widget *screen, long group_name, long description)
 {
-    const long group_name = _string_id_look_sensitivity;
     gui_screen_widget_set_display_group(screen, 0, group_name);
     c_gui_widget *group = (c_gui_widget *)(void *)screen->m_current_display_group_widgets[0];
     if (group && group->get_name() == group_name)
-        port_fov_describe(group);
+        port_describe(group, description);
     return group_name;
 }
 
@@ -291,8 +305,8 @@ public:
             *value = port_fov_degrees_string(port_xbox_fov_degrees(screen->get_any_responding_controller()));
             return true;
         case 0x10012:
-            // the pane's display group: the description (port_fov_description_group)
-            *value = port_fov_description_group(screen);
+            // the pane's display group: the description (port_xbox_description_group)
+            *value = port_xbox_description_group(screen, _string_id_look_sensitivity, _port_string_fov_description);
             return true;
         }
         return false;
