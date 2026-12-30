@@ -186,17 +186,18 @@ static void log_make_prev_path(const char *path, char *prev, size_t prev_size)
 	snprintf(prev, prev_size, "%s.prev", path);
 }
 
-static void log_file_drain(int force_flush)
+/* 0: another thread is at it */
+static int log_file_drain(int force_flush)
 {
 	const unsigned long size = LOG_RING_BYTES - LOG_RING_HEADER;
 	unsigned long used;
 	int wrote_any = 0;
 
 	if (log_file == INVALID_HANDLE_VALUE || !log_ring || KeGetCurrentIrql() != PASSIVE_LEVEL)
-		return;
+		return 1;
 	/* non-blocking try-lock: never recurse or deadlock on a contended print */
 	if (__atomic_exchange_n(&log_file_busy, 1, __ATOMIC_ACQUIRE))
-		return;
+		return 0;
 	used = *(volatile unsigned long *)(log_ring + 4);
 	if (used - log_file_written > size)
 		log_file_written = used - size;
@@ -215,6 +216,7 @@ static void log_file_drain(int force_flush)
 	if (force_flush && wrote_any)
 		nx_flush_file(log_file);
 	__atomic_store_n(&log_file_busy, 0, __ATOMIC_RELEASE);
+	return 1;
 }
 
 static void log_file_start(void)
@@ -4099,6 +4101,9 @@ void nx_exit_to_launcher(void)
 	snprintf(text, sizeof(text), "halo3-xbox: exiting to the launcher %s\n", path);
 	nx_gpu_gamma(1.0f);     /* (the next program gets the video output as it was) */
 	nx_print(text);
+	/* (the log's own thread may be writing: without the wait the last lines, this one too, are not on the disk) */
+	for (index = 0; index < 50 && !log_file_drain(1); index++)
+		Sleep(10);
 	nx_log_flush();
 	clock_back();
 	RtlInitAnsiString(&link, "\\??\\D:");
