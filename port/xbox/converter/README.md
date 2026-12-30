@@ -36,7 +36,8 @@ python3 Halo3XboxConverter.py
 ```
 
 It needs Python 3.8 or newer with Tk (Debian and Ubuntu: `sudo apt install python3-tk`; macOS: the python.org
-installer has it). numpy, where it is installed, makes the textures several times faster; the maps are the same without it.
+installer has it), and numpy and Pillow, which paint the levels' skies (Debian and Ubuntu: `sudo apt install python3-numpy
+python3-pil`; elsewhere: `python3 -m pip install numpy pillow`).
 The small native libraries come built for Linux. On macOS the converter builds them the
 first time with the Xcode command line tools (`xcode-select --install`).
 
@@ -157,5 +158,5 @@ sources, `h3x_texels` from [h3x_texels.c](../tools/h3x_texels.c) with [stb](../t
 `-ffp-contract=off`, `h3x_lod` from [h3x_lod.c](../tools/h3x_lod.c), built the same way, and `h3x_order` from [h3x_order.cpp](../tools/h3x_order.cpp) with two files of `port/data`, built
 as `build_library` in [h3x_order.py](../tools/h3x_order.py) does). The Windows package is made with Python 3.8 and numpy 1.24, the last ones for Windows 7, and carries the
 Universal C Runtime of the Windows SDK, which Windows 7 has only with an update. It is a PyInstaller folder
-(`--windowed --collect-all tkinterdnd2 --collect-data sv_ttk --hidden-import numpy`, with `port/` added as data).
+(`--windowed --collect-all tkinterdnd2 --collect-data sv_ttk --hidden-import numpy --hidden-import PIL.Image`, with `port/` added as data).
 `tkinterdnd2` (drag and drop) and `sv_ttk` (the dark theme) are optional.

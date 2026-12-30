@@ -103,6 +103,15 @@ _LIGHT = ["--linear-colours=display", "--lightmap-exposure=camera", "--lightmap-
 # grain from the detail map, and a common shader's maps that the console does not draw give it their mean colour, on 128
 # MB where they cannot be baked, on 64 MB always (h3x_albedo.py)
 _MATERIALS = {128: ["--terrain-grain-detail=*"], 64: ["--terrain-grain-detail=*", "--albedo-bake=mean", "--albedo-texels=16384"]}
+# Every level's sky: its model painted into one picture, as the Xbox 360 lights it and through the level's own air
+# (h3x_sky.py). 128 MB: about a texel a pixel of the console's screen; 64 MB: the two skies full of stars alone
+_SKY = {128: ["--sky-panorama=2048x256"],
+        64: ["--sky-panorama=1024x128", "--sky-small=2048x256", "--sky-small-for=sky_night", "--sky-small-for=space"]}
+_SKY_ALWAYS = ["--sky-own-light", "--sky-skip=fx_,lightning,waterfall_mist", "--drop-painted-skies"]
+# (skies of rooms and cutscenes that are looked down into: the Ark's map room, the Citadel, Halo's hull, space)
+_SKY_OWN = {"070_waste": ["--sky-elevation-for=sky_02=-30,34", "--sky-elevation-for=cinematic=-44,20"],
+            "100_citadel": ["--sky-elevation-for=sky_02=-30,34"], "120_halo": ["--sky-elevation-for=sky_01=-30,34"],
+            "130_epilogue": ["--sky-elevation-for=space=-32,32"]}
 # (Epitaph's holograms and glass make the light the Xbox 360 measured far brighter than its lightmap says)
 _LIGHT_OWN = {"salvation": ["--lightmap-exposure=percentile"]}
 
@@ -132,7 +141,7 @@ def map_options(console, name):
     raises = [f"@look/raises/{name}.{console}.args"] if name in _RAISES.get(console, ()) else []
     # ("Bicubic Sharper" at its usual strength, tools64/h3x_sharper.py)
     # (the main menu's too: its camera fx holds one exposure, which the light is baked at)
-    light = _LIGHT + _LIGHT_OWN.get(name, []) + (_MATERIALS[console] if name != "mainmenu" else [])
+    light = _LIGHT + _LIGHT_OWN.get(name, []) + (_MATERIALS[console] + _SKY[console] + _SKY_ALWAYS + _SKY_OWN.get(name, []) if name != "mainmenu" else [])
     # (what is small on the screen is drawn with fewer triangles, tools/h3x_lod.py)
     levels = ["--detail-levels"] if name != "mainmenu" else []
     return raises + _recipe(console, name) + light + levels + (["--sharper=0.5"] if console == 64 else [])

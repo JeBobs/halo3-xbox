@@ -53,6 +53,7 @@ import h3x_display  # noqa: E402
 import h3x_tint  # noqa: E402
 import h3x_textures  # noqa: E402
 import h3x_albedo  # noqa: E402  (build 98: ../tools, as h3x_display and h3x_tint)
+import h3x_sky  # noqa: E402  (../tools, too)
 import h3x_tagpack  # noqa: E402
 import h3x_trim
 import h3x_many  # noqa: E402
@@ -437,7 +438,13 @@ def cut_textures(m, parts, retail, options, log, dropped=()):
     composites.update(albedos)
     tag_patches += albedo_patches
     tag_patches += h3x_albedo.water_colours(m, textures, parts, retail, log)
+    tag_patches += h3x_albedo.gels(m, textures, parts, retail, log)
     shine = h3x_albedo.shine(m, textures, parts, retail, options, log)
+    # the skies' pictures (h3x_sky.py), in the hosts those two left
+    panoramas, sky_patches = h3x_sky.make(m, textures, parts, retail, [c for c in cuts if c.resource not in dropped],
+                                          options, log, taken=set(composites))
+    composites.update(panoramas)
+    tag_patches += sky_patches
     tag_patches += h3x_tint.patches(m, options, log)    # (build 96)
     palettes = h3x_particles.find(m, textures) if options.layout == "console" else {}
     # (h3x_many.py) with --jobs above 1 the textures are made by several processes first, and only put in place here
@@ -552,6 +559,8 @@ def drop_resources(m, parts, options, log):
         tags, more = flock_tags(m, log)
         patches += more
         groups.append(("the flocks' own tags", tags))
+    if options.drop_painted_skies and options.sky_panorama:
+        groups.append(("the painted skies' own tags", h3x_sky.own_tags(m, log)))
     if options.drop_unplaced_fp:
         groups.append(("first-person graphs of weapons not on the map", unplaced_weapon_graphs(m, options, log)))
     if h3x_objcut.wanted(options):
@@ -1090,6 +1099,10 @@ def main():
     h3x_albedo.add_arguments(parser)    # (build 98)
     parser.set_defaults(albedo_bake="off")     # (the 64 MB maps are made without; recipes._LEAN128 turns it on)
     h3x_objcut.add_arguments(parser)
+    h3x_sky.add_arguments(parser)
+    parser.add_argument("--drop-painted-skies", action="store_true",
+                        help="with --sky-panorama: no data for the skies' own models and the pictures only they use (the "
+                             "console paints the sky from the panorama and never draws them)")
     parser.add_argument("--ui-halve", type=int, default=0, metavar="N",
                         help="interface bitmaps are halved N more times after --ui-side, while their longer side is over 32 "
                              "(the console shows 640x480, the art was drawn for 1280x720); meter masks by box filter only")

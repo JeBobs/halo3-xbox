@@ -12,6 +12,7 @@ original Xbox.
 """
 
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -392,6 +393,11 @@ class Converter:
         for folder in (self.retail_dir, self.maps_dir, self.banks_dir, self.logs_dir):
             os.makedirs(folder, exist_ok=True)
         self.prepare_libraries()
+
+        if any(m != "mainmenu" for m in job.maps()) and not all(importlib.util.find_spec(m) for m in ("numpy", "PIL")):
+            raise ConvertError("The levels' skies are painted with numpy and Pillow, which this Python does not have. "
+                               "Debian and Ubuntu: sudo apt install python3-numpy python3-pil. Elsewhere: "
+                               f"{os.path.basename(sys.executable)} -m pip install numpy pillow")
 
         self._step("Reading your Halo 3 disc")
         disc = disc_source.Disc(job.source)

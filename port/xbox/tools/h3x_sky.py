@@ -8,9 +8,15 @@ model is painted into a picture, all the way round and from --sky-elevation's lo
 The picture takes the place of a bump map that gets no data (as the terrains' colours do: h3x_terrain.py); the sky's
 render model says where it is: the first material's tag reference, whose name's length is 0 in every cache file, holds
 the bitmap tag's handle and its name the picture's number in the group.
+
+With --sky-own-light nothing of it is chosen by hand: the painter lights the sky as the Xbox 360 does, behind the level's
+own air, from where the level is played (h3x_skylight.py), and the second material's reference holds a word for the dome,
+which the console lights itself (xr_game.h: xr_game_sky_model).
 """
 
 import hashlib
+import json
+import math
 import os
 import struct
 import subprocess
@@ -22,6 +28,7 @@ import h3x_terrain
 
 def add_arguments(parser):
     parser.add_argument("--sky-panorama", default="", metavar="WxH", help="(build 102) the level's skies painted into pictures of this size (DXT5)")
+    parser.add_argument("--sky-own-light", action="store_true", help="the skies some room of the level sees, as the Xbox 360 lights them")
     parser.add_argument("--sky-small", default="", metavar="WxH", help="the size for the skies --sky-small-for names (cinematics')")
     parser.add_argument("--sky-small-for", action="append", default=[], metavar="TEXT", help="a sky whose tag name holds TEXT is made at --sky-small")
     parser.add_argument("--sky-without", action="append", default=[], metavar="TEXT", help="no picture for a sky whose tag name holds TEXT")
@@ -59,6 +66,23 @@ def of_sky(rules, name, fallback):
 def word_565(text):
     red, green, blue = (int(text[i:i + 2], 16) for i in (0, 2, 4))
     return (red * 31 + 127) // 255 << 11 | (green * 63 + 127) // 255 << 5 | (blue * 31 + 127) // 255
+
+
+def sun_words(light, toward):
+    """the sun for the console (xr_game.h: xr_game_sky_model): the way to it, 12 bits round and 12 up, and 8 of its light's
+    logarithm, a sixteenth of a stop a step (0: no sun); its colour, the strongest channel 255 (the top byte: make)"""
+    most, length = max(light), sum(v * v for v in toward) ** 0.5
+    if most < 1 or length <= 0:
+        return 0, 0
+    round_, up = math.atan2(toward[1], toward[0]) / (2 * math.pi) % 1, math.asin(toward[2] / length) / math.pi + 0.5
+    return (int(round_ * 4096) << 20 | min(int(up * 4096), 4095) << 8 | min(max(round(math.log2(most) * 16), 1), 255),
+            sum(round(v / most * 255) << shift for v, shift in zip(light, (16, 8, 0))))
+
+
+def sun_room(m, tag):
+    """whether the sky has the two materials more that hold its sun's words"""
+    materials = m.block(m.at(m.tag_addresses[tag], 0x64 + 0x84) + 0x48, 0x24)
+    return materials.count >= 4 and all(struct.unpack_from(">II", m.tags, materials.offset(k) + 4) == (0, 0) for k in (2, 3))
 
 
 def size_of(text):
@@ -145,9 +169,15 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
     salts = {i: struct.unpack_from(">H", m.tags, io + i * 8 + 2)[0] for i in range(count)}
     pool = [cut for cut in h3x_terrain.hosts(parts, cuts) if cut.resource not in taken and cut.texture.image == 0]
     stem = os.path.splitext(os.path.basename(path))[0]
-    rows, jobs, domes = [], [], []
+    rows, jobs, domes, angles_of = [], [], [], {}
+    seen = None
+    if options.sky_own_light:
+        import h3x_skylight
+        seen = h3x_skylight.views(m)
+    painter = b"".join(open(p, "rb").read() for p in (os.path.join(os.path.dirname(os.path.abspath(__file__)), n) for n in
+                       ("h3x_skybake.py", "h3x_skylight.py")) if os.path.exists(p))        # (another painter, another picture)
     for number, (tag, name) in enumerate(skies(m)):
-        if any(text in name for text in options.sky_without):
+        if seen is not None and tag not in seen or any(text in name for text in options.sky_without):
             continue
         size = options.sky_small if options.sky_small and any(text in name for text in options.sky_small_for) else options.sky_panorama
         eye, light = of_sky(options.sky_eye_for, name, options.sky_eye), of_sky(options.sky_light_for, name, str(options.sky_light))
@@ -161,13 +191,16 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
             else:
                 log(f"sky {name.split(chr(92))[-1]}: no room for its gradient's colours: the level's")
         angles, more = of_sky(options.sky_elevation_for, name, options.sky_elevation), of_sky(options.sky_more_for, name, "")
+        if options.sky_own_light:
+            more += " --own-light" + ("" if sun_room(m, tag) else " --fixed-light")
         key = hashlib.md5(repr((size, angles, eye, options.sky_skip, light, *([more] if more else []),
-                                os.path.getsize(path))).encode()).hexdigest()[:10]
+                                os.path.getsize(path))).encode() + painter).hexdigest()[:10]
         prefix = os.path.join(cache, f"{stem}.sky.{key}")
+        angles_of[number] = angles
         rows.append((number, tag, name, size, f"{prefix}_{number}.png"))
         if not os.path.exists(rows[-1][4]):
             jobs.append(painter_command() + [
-                path, prefix, "--sky", str(number), "--size", size, f"--el={angles}", f"--eye={eye}", *more.split(),
+                path, prefix, "--sky", str(number), "--size", size, f"--el={angles}", *([f"--eye={eye}"] if eye != "0,0,0" else []), *more.split(),
                 "--skip", options.sky_skip, "--light", light, "--maps-dir", options.maps_dir or os.path.dirname(path)])
     running = []
     while jobs or running:
@@ -181,6 +214,28 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
         if not os.path.exists(picture):
             log(f"sky {short}: no picture (its geometry has no data in this map)")
             continue
+        if options.sky_own_light:
+            with open(picture[:-4] + ".json") as f:
+                made = json.load(f)
+            dome = made["dome"]
+            if not -63 <= made["low"] <= 0 or sum(float(v) * k for v, k in zip(angles_of[number].split(","), (-1, 1))) != 64:
+                raise SystemExit("--sky-elevation: with --sky-own-light 64 degrees, from 0 to 63 under the horizon")
+            word = (1 if dome else 2) << 30 | int(-made["low"]) << 24
+            for shift, channel in zip((16, 8, 0), dome[0] if dome else ()):
+                word |= round(min(max(channel, 0), 1) * 255) << shift
+            materials = m.block(m.at(m.tag_addresses[tag], 0x64 + 0x84) + 0x48, 0x24)
+            if materials.count < 2 or struct.unpack_from(">II", m.tags, materials.offset(1) + 4) != (0, 0):
+                log(f"sky {short}: no room for its dome's word: left out")
+                continue
+            patches.append((materials.offset(1) + 4, struct.pack(">II", 0, word)))
+            sun = sun_words(made["sun"], made["toward"])
+            if sun_room(m, tag):
+                # (over the sun's colour the exposure of the picture, in sixteenths of a stop)
+                sun = sun[0], sun[1] | round(made["stops"] * 16) << 24
+                patches += [(materials.offset(2 + k) + 4, struct.pack(">II", 0, sun[k])) for k in (0, 1)]
+            elif sun[0]:
+                log(f"sky {short}: no room for its sun's words: no glow round it")
+            log(f"sky {short}: its dome {word:08x}, its sun {sun[0]:08x} {sun[1]:08x}")
         image = Image.open(picture).convert("RGBA")
         width, height = image.size
         pixels = np.asarray(image)
@@ -192,7 +247,7 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
             log(f"sky {short}: no bitmap tag is free to hold its picture")
             continue
         encoded = picture[:-4] + ".dxt5"
-        if any(text in name for text in options.sky_night):
+        if any(text in name for text in options.sky_night) and not options.sky_own_light:
             encoded = picture[:-4] + ".night.dxt5"
             low, high = (float(v) for v in options.sky_elevation.split(","))
             rows_up = int(height * (high - 25.0) / (high - low))
@@ -208,6 +263,9 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
             data = f.read()
         host = pool.pop()
         options.sky_hosts = getattr(options, "sky_hosts", ()) + ((host.resource, tag),)
+        # (loaded where the sky's own model was)
+        own = {index for index in range(m.resources.count) if m.resource(index)["owner"] & 0xFFFF == tag}
+        options.host_lists[host.resource] = tuple(k for k, manifest in enumerate(m.manifests()) if own & set(manifest[2]))
         out[host.resource] = (data, width, height, 1, h3x_native.format_word("DXT5"), ("DXT5 (a sky's picture)", "bake"))
         material = m.block(m.at(m.tag_addresses[tag], 0x64 + 0x84) + 0x48, 0x24)
         at = material.offset(0)

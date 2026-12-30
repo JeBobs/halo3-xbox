@@ -571,6 +571,35 @@ def water_colours(m, textures, parts, retail, log):
     return out
 
 
+def gels(m, textures, parts, retail, log):
+    """The patches that give each light that shines through a picture (its gel: leaves, a flashlight's spot) what the console, which
+    has no gels, can do of it (render_objects.cpp): how wide its light lies about the middle, against an even one, 1 to 255, and its
+    mean colour there, in linear light, as 0xWWRRGGBB in the unused name length of its reference."""
+    maps, out, done = Maps(m, textures, parts, retail), [], []
+    first = {t.tag: t for t in textures if t.image == 0}
+    for tag, group in sorted(m.tag_groups.items()):
+        if group != "ligh" or tag not in m.tag_addresses:
+            continue
+        at = m.at(m.tag_addresses[tag], 0x70) + 0x60
+        texture = first.get(m.u32(at + 12) & 0xFFFF)
+        image = maps.image(texture) if texture is not None and m.u32(at + 4) == m.u32(at + 8) == 0 else None
+        if image is None:
+            continue
+        power = 1.0 if m.tags[texture.data_at + 0x15] == 3 else 2.2     # (3: linear as it is)
+        width, height, table = image[0], image[1], [(v / 255.0) ** power for v in range(256)]
+        light = [[table[v] for v in plane] for plane in image[2][:3]]
+        across = [((2 * x + 1) / width - 1) ** 2 for x in range(width)]
+        apart = [x + ((2 * y + 1) / height - 1) ** 2 for y in range(height) for x in across]     # (2 / 3 over an even one)
+        whole = [sum(values) for values in zip(*light)]
+        wide = min(1.0, (1.5 * sum(map(float.__mul__, whole, apart)) / max(sum(whole), 1e-6)) ** 0.5)
+        mean = [min(1.0, sum(plane) / len(plane) / max(wide * wide, 1e-3)) for plane in light]
+        out.append((at + 8, struct.pack(">4B", max(1, int(wide * 255.0 + 0.5)), *(int(v * 255.0 + 0.5) for v in mean))))
+        done.append(f"{texture.tag_name.split(chr(92))[-1]} ({', '.join(f'{v:.2f}' for v in mean)}; {wide:.2f} wide)")
+    if done:
+        log(f"lights: {len(done)} take their gel's mean colour: " + ", ".join(sorted(set(done))))
+    return out
+
+
 def mean_colours(m, textures, parts, retail, baked, options, log):
     """The patches that give every "two detail overlay" and "color mask" material that was not baked (baked: tags) its
     mean colour."""

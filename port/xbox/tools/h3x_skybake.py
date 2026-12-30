@@ -6,10 +6,10 @@ edge is azimuth 180, its middle 0), up from the lower to the upper elevation. Ea
 rays of the pixels it can cover; opaque ones by depth, the blended ones over them far to near. Colours are the
 materials' own (albedo and self-illumination), not the light's or the air's.
 Writes <prefix>_<n>.png per sky model: red, green, blue in the display's terms, premultiplied by its alpha."""
-import argparse, math, os, struct, sys
+import argparse, json, math, os, re, struct, sys
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import h3x_cut, h3x_geometry, h3x_terrain, h3x_textures, h3mat
+import h3x_cut, h3x_geometry, h3x_skylight, h3x_terrain, h3x_textures, h3mat
 from h3x_map import MapFile, MapError
 from PIL import Image
 
@@ -44,6 +44,9 @@ class Sampler:
         return (a[iy0, ix0] * (1 - fx) + a[iy0, ix1] * fx) * (1 - fy) + (a[iy1, ix0] * (1 - fx) + a[iy1, ix1] * fx) * fy
 
 
+SUN = re.compile(r"^sun(disk.*|_halves|_lines|_ring)?$")      # (--own-light: the sun's own cards; its glow is the console's)
+
+
 def main():
     p = argparse.ArgumentParser(); p.add_argument("map"); p.add_argument("prefix"); p.add_argument("--eye", default="0,0,0")
     p.add_argument("--size", default="2048x512"); p.add_argument("--el", default="-10,80"); p.add_argument("--list", action="store_true")
@@ -52,10 +55,17 @@ def main():
     p.add_argument("--with-model", default="", metavar="TEXT@X,Y,Z,TURN,LIGHT", help="(build 110) paint the render model whose name holds TEXT too, turned so many degrees and moved there, so many times as bright")
     p.add_argument("--sea", default="", metavar="NAME,FAR,NEAR,DEGREES", help="(build 110) a material that only mirrors: its colour at the horizon and so many degrees down")
     p.add_argument("--haze", default="", metavar="HIGH,LOW,SHARE", help="(build 110) daylight in the air before all that is over the horizon: its colour overhead and at the horizon")
+    p.add_argument("--own-light", action="store_true", help="the sky as the Xbox 360 lights it (h3x_skylight.py): its model's own light, the "
+                   "level's air before each surface by its distance, at an exposure of half a stop. The eye is the level's own unless "
+                   "--eye is given. A dome of one colour is not painted: <prefix>_<n>.json has its colour and glow, for the console")
+    p.add_argument("--fixed-light", action="store_true", help="with --own-light: half a stop also for a dark sky")
     p.add_argument("--samples", default="2x4", help="(build 105) rays a pixel, across x up: averaged, for smooth outlines")
-    o = p.parse_args(); W, H = map(int, o.size.split("x")); el0, el1 = map(float, o.el.split(",")); eye = np.array(list(map(float, o.eye.split(","))))
+    o = p.parse_args(); eye_given = any(a.startswith("--eye") for a in sys.argv)
+    if o.own_light: o.light *= 2 ** 0.5
+    W, H = map(int, o.size.split("x")); elevations = el0, el1 = tuple(map(float, o.el.split(","))); eye = np.array(list(map(float, o.eye.split(","))))
     import h3x_resources
     m = MapFile(o.map); mats = h3mat.Materials(o.map); names = h3x_terrain.template_names(m)
+    views = h3x_skylight.views(m) if o.own_light else {}
     shift = None
     geometries = h3x_geometry.collect(m)
     textures = {}
@@ -114,6 +124,8 @@ def main():
     added = []
     for number, (tag, name), move in more + [(number, item, None) for number, item in enumerate(skies)]:
         if move is None and sky_number >= 0 and number != sky_number: continue
+        view = views.get(tag)
+        if view and not eye_given: eye = view[1]
         base = m.at(m.tag_addresses[tag], 0x64 + 0x84)
         g = next((g for g in geometries if base + 0x64 in g.structures), None)
         print("== sky", number, name, "geometry", g and (g.resource, g.problem), "eye", eye)
@@ -133,8 +145,11 @@ def main():
                 f = struct.unpack_from(">I10f", m.tags, comp.offset(0)) if comp.count else (0,) + (0.0, 1.0) * 5
                 pos = np.stack([f[1 + 2 * i] + raw[:, i] / 65535.0 * (f[2 + 2 * i] - f[1 + 2 * i]) for i in range(3)], -1)
                 uv = np.stack([f[7 + 2 * i] + raw[:, 4 + i] / 65535.0 * (f[8 + 2 * i] - f[7 + 2 * i]) for i in range(2)], -1)
+                word = np.frombuffer(data, np.dtype(">u4")).reshape(b.count, b.stride // 4)[:, 3].astype(np.int64)      # (DHenN3)
+                normal = np.stack([((word >> at & (1 << bits) - 1) ^ 1 << bits - 1) - (1 << bits - 1) for at, bits in ((0, 10), (10, 11), (21, 11))], -1) / (511.0, 1023.0, 1023.0)
             else:
                 raw = np.frombuffer(data, np.dtype(">f4")).reshape(b.count, b.stride // 4).astype(np.float64); pos, uv = raw[:, :3], raw[:, 3:5]
+                normal = -pos / np.maximum(np.linalg.norm(pos, axis=1), 1e-6)[:, None]      # (as a dome's)
             i = ib[idx[0]]; index = np.frombuffer(primary[i.offset:i.offset + i.size], np.dtype(">u2")).astype(np.int64)
             pb = m.block(at, 0x10)
             for q in range(pb.count):
@@ -151,7 +166,7 @@ def main():
                             if a != b_ and b_ != c_ and a != c_: tri.append((a, b_, c_) if len(run) & 1 else (b_, a, c_))   # (every other one turned round)
                     tri = np.array(tri, np.int64).reshape(-1, 3)
                 mt = m.u32(rmat.offset(mi) + 12) & 0xFFFF
-                parts.append(dict(mesh=k, material=mt, name=m.tag_names.get(mt, "?").split("\\")[-1], sort=sort, tri=tri, pos=pos, uv=uv, type=i.count))
+                parts.append(dict(mesh=k, material=mt, name=m.tag_names.get(mt, "?").split("\\")[-1], sort=sort, tri=tri, pos=pos, uv=uv, normal=normal, type=i.count))
         if move is not None:
             s_, c_ = math.sin(math.radians(move[3])), math.cos(math.radians(move[3]))
             for q in parts: q["pos"] = q["pos"] @ np.array([[c_, s_, 0], [-s_, c_, 0], [0, 0, 1.0]]) + move[:3]; q["light"] = float(move[4])
@@ -167,26 +182,54 @@ def main():
                     x["options"][2], ILLUM[x["options"][6]] if x["options"][6] < len(ILLUM) else x["options"][6], x["options"][7],
                     " ".join("%s(%s)" % (n, ",".join("%.3g" % v for v in vv)) for n, vv in x["constants"].items())))
         if o.list: continue
-        # the picture
+        # the picture (raised, where the sun would stand in its upper edge)
+        el0, el1 = elevations
+        if o.own_light and el0 >= -8:      # (one that looks down keeps its angles)
+            tops = [np.degrees(np.arcsin((c[:, 2] / np.linalg.norm(c, axis=1)).max())) for c in (q["pos"][q["tri"]].reshape(-1, 3) - eye for q in parts
+                    if q["name"] in ("sun", "sundisk") and len(q["tri"]))]
+            lift = min(max(0, math.ceil(max(tops, default=0) + 6 - el1)), max(0, int(-el0))); el0, el1 = el0 + lift, el1 + lift
         across, up = map(int, o.samples.split("x")); W0, H0 = W, H; W, H = W * across, H * up
         az = math.pi - (np.arange(W) + 0.5) / W * 2 * math.pi; el = np.radians(el1 - (np.arange(H) + 0.5) / H * (el1 - el0))
         ca, sa, ce, se = np.cos(az), np.sin(az), np.cos(el), np.sin(el)
         colour = np.zeros((H, W, 3), np.float32); alpha = np.zeros((H, W), np.float32); depth = np.full((H, W), np.inf)
+        behind = np.ones((H, W, 3), np.float32) if o.own_light else None      # (how much of the console's own dome each layer lets through)
         linear = lambda text: (np.array([int(text[k:k + 2], 16) for k in (0, 2, 4)], np.float32) / 255) ** 2.2 / o.light
         sea = o.sea.split(",") if o.sea else None
         if sea: sea = (sea[0], linear(sea[1]), linear(sea[2]), float(sea[3]))
         skip = [x for x in o.skip.split(",") if x]; only = [x for x in o.only.split(",") if x]
-        opaque = [q for q in parts if q["m"]["options"][7] == 0]; blended = [q for q in parts if q["m"]["options"][7] != 0]
+        sun, toward = np.zeros(3), np.zeros(3); opaque = [q for q in parts if q["m"]["options"][7] == 0]; blended = [q for q in parts if q["m"]["options"][7] != 0]
         blended.sort(key=lambda q: -q["far"])
+        light = model = h3x_skylight.model_light(m, tag) if o.own_light else None; air = view[2] if view else None; dome = None
         for q in opaque + blended:
             if any(x in q["name"] for x in skip) or only and not any(x in q["name"] for x in only): continue
-            x = q["m"]; bl = x["options"][7]; tex = x["textures"]; con = x["constants"]
+            x = q["m"]; bl = x["options"][7]; tex = x["textures"]; con = x["constants"]; inner = False
             def look(n, u, v, texels):
                 if n not in tex: return None
                 r = reader_of(tex[n][0], tex[n][1])
                 if r is None: return None
                 f = con.get(n, (1, 1, 0, 0)); return r.at(u * f[0] + f[2], v * f[1] + f[3], texels * max(abs(f[0]) * r.w, abs(f[1]) * r.h), False)
-            P, UV = q["pos"][q["tri"]] - eye, q["uv"][q["tri"]]
+            if o.own_light and "dome" in q["name"] and len(q["tri"]):
+                # a dome's mean colour is the console's to draw (its light changes smoothly over it); what differs from that, a
+                # texture or stars, is painted
+                grid = (np.arange(32) + 0.5) / 32; u, v = (g_.ravel() for g_ in np.meshgrid(grid, grid)); none = np.zeros((len(u), 1), np.float32)
+                lit, glow = (shade(dict(x, light=light_), look, u, v, 1.0, len(u))[0] for light_ in (none + 1, none)); lit = lit - glow
+                plain = lit.std(0).max() < 1e-3 and glow.max() < 1e-4
+                mean = lit.mean(0)
+                if not plain:
+                    # over the picture there is nothing but the dome: its colour is the texture's up there
+                    a_, b_ = np.random.default_rng(1).random((2, 64)); a_, b_ = np.where(a_ + b_ > 1, 1 - a_, a_), np.where(a_ + b_ > 1, 1 - b_, b_)
+                    spread = np.stack([1 - a_ - b_, a_, b_], 1); P = spread @ (q["pos"][q["tri"]] - eye); UV = spread @ q["uv"][q["tri"]]
+                    over = P[..., 2] > np.linalg.norm(P, axis=-1) * math.sin(math.radians(el1 - 5)); size = np.linalg.norm(np.cross(
+                        *(q["pos"][q["tri"][:, k]] - q["pos"][q["tri"][:, 0]] for k in (1, 2))), axis=1)[:, None].repeat(64, 1)[over]
+                    if len(size):
+                        u, v = UV[over].T; none = np.zeros((len(u), 1), np.float32)
+                        lit, glow = (shade(dict(x, light=light_), look, u, v, 1.0, len(u))[0] for light_ in (none + 1, none))
+                        mean = np.average(lit - glow, axis=0, weights=size)
+                if dome is None or len(q["tri"]) > dome[0]: dome = (len(q["tri"]), (np.clip(mean, 0, 1) * 255).round() / 255)
+                print("  the dome", q["name"], "is", mean.round(3), "alone" if plain else "and painted")
+                if plain: continue
+                inner = True
+            P, UV, N = q["pos"][q["tri"]] - eye, q["uv"][q["tri"]], q["normal"][q["tri"]]
             for t in range(len(P)):
                 A, B, C = P[t]; r = np.linalg.norm(P[t], axis=1)
                 e_ = np.degrees(np.arcsin(np.clip(P[t][:, 2] / np.maximum(r, 1e-9), -1, 1)))
@@ -218,7 +261,16 @@ def main():
                     u = w0 * UV[t][0, 0] + bu * UV[t][1, 0] + bv * UV[t][2, 0]; v = w0 * UV[t][0, 1] + bu * UV[t][1, 1] + bv * UV[t][2, 1]
                     span = max(np.ptp(a_) * W / (2 * math.pi), np.radians(np.ptp(e_)) * H / np.radians(el1 - el0), 1.0)
                     texels = max(np.ptp(UV[t][:, 0]), np.ptp(UV[t][:, 1])) / span
+                    if o.own_light:
+                        n = w0[:, None] * N[t][0] + bu[:, None] * N[t][1] + bv[:, None] * N[t][2]; n /= np.maximum(np.linalg.norm(n, axis=1), 1e-6)[:, None]
+                        x = dict(x, light=h3x_skylight.irradiance(light, n).astype(np.float32))
                     rgb, al = shade(x, look, u, v, texels, len(u))
+                    if air:      # (what is added to the picture loses to the air, and adds none of its light: BLEND_FOG_INSCATTER_SCALE)
+                        ray = np.stack([ca[gx] * ce[gy], sa[gx] * ce[gy], se[gy]], -1); through, scattered = air.at(eye[2], ray[:, 2], tt, ray @ air.way)
+                        rgb = rgb * through if bl == 1 else rgb if bl in (2, 4) else rgb * through + scattered * (al[:, None] if bl == 5 else 1)
+                    if o.own_light and SUN.search(q["name"]):       # (as much as the Xbox 360's picture holds, 2^7: square degrees of it)
+                        held = np.minimum(rgb * o.light, 128) * (360.0 / W * (el1 - el0) / H * ce[gy])[:, None]
+                        sun += held.sum(0); toward += held.mean(1) @ np.stack([ca[gx] * ce[gy], sa[gx] * ce[gy], se[gy]], -1)
                     if q.get("light"): rgb = rgb + np.array([0.012, 0.10, 0.17], np.float32) * al[:, None]      # (the day in the water that falls)
                     if "waterfall_layer0" in x["textures"]:      # (a waterfall: three layers of foam, as thick as its mask says)
                         foam = (look("waterfall_layer0", u, v, texels)[:, :3] + look("waterfall_layer1", u, v, texels)[:, :3] + look("waterfall_layer2", u, v, texels)[:, :3]) / 3
@@ -229,7 +281,12 @@ def main():
                     if x["options"][2]:      # alpha test
                         am = look("alpha_test_map", u, v, texels); keep = am[:, 3] > 0.5 if am is not None else al > 0.5
                         gy, gx, tt, rgb, al = gy[keep], gx[keep], tt[keep], rgb[keep], al[keep]
-                    if bl == 0:
+                    if o.own_light:
+                        cover = 1 - al[:, None] if bl in (3, 5) else rgb * (2 if bl == 4 else 1) if bl in (2, 4) else 1.0 - (bl == 0)
+                        colour[gy, gx] = colour[gy, gx] * cover + (rgb * al[:, None] if bl == 3 else 0 if bl in (2, 4) else rgb); behind[gy, gx] *= cover
+                        if bl == 0: depth[gy, gx] = tt
+                        if bl in (0, 3, 5) and not inner: alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - (1 if bl == 0 else al))
+                    elif bl == 0:
                         colour[gy, gx] = rgb; alpha[gy, gx] = 1.0; depth[gy, gx] = tt
                     elif bl == 1:      # additive: light over whatever is there; the picture's alpha rises with it
                         s_ = np.clip(rgb.max(1), 0, 1); colour[gy, gx] = colour[gy, gx] + rgb; alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - s_)
@@ -238,25 +295,40 @@ def main():
                     elif bl == 3:      # (colour is kept premultiplied by the picture's alpha)
                         colour[gy, gx] = colour[gy, gx] * (1 - al[:, None]) + rgb * al[:, None]; alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - al)
                     elif bl in (2, 4): colour[gy, gx] *= np.clip(rgb * (2 if bl == 4 else 1), 0, 2)
-        done = []
+        done = []; exposure = o.light
+        if o.own_light:
+            # a dark sky is painted as bright as it can be (the console brings it back down): the shots that show one turn it up
+            some = np.s_[::max(1, H // 128), ::max(1, W // 512)]; part = own_dome(dome, model, air, eye[2], ca[some[1]], sa[some[1]], ce[some[0]], se[some[0]])
+            bright = np.quantile((colour[some] + behind[some] * part).max(-1), 0.995) * h3x_skylight.EXPOSED
+            stops = 0.5 if o.fixed_light else round(min(max(math.log2(0.8 / max(bright, 1e-6)), 0.5), 5.0) * 16) / 16; exposure = o.light * 2 ** (stops - 0.5)
         for rows in strips(0, H, W, up):
             light, cover = colour[rows[0]:rows[-1] + 1], alpha[rows[0]:rows[-1] + 1]
-            c = np.where(cover[..., None] > 1e-3, light / np.maximum(cover[..., None], 1e-3), 0)
-            c = np.clip(c * o.light, 0, 4) ** (1 / 2.2)
+            # the top 5 degrees fade out: over them there is only the gradient (or, without a dome, nothing)
+            ramp = np.ones(len(rows)) if o.own_light and dome is None else np.clip((rows + 0.5) / (H * 5.0 / (el1 - el0)), 0, 1); ramp = (ramp * ramp * (3 - 2 * ramp))[:, None]
+            if o.own_light:
+                under = own_dome(dome, model, air, eye[2], ca, sa, ce[rows], se[rows]); whole = light + behind[rows[0]:rows[-1] + 1] * under
+                whole, under = (h3x_skylight.shown(np.maximum(v, 0) * exposure) ** (1 / 2.2) for v in (whole, under))
+                out = np.concatenate([under + (whole - under) * ramp[..., None], under, (cover * ramp)[..., None]], -1)
+                done.append(out.reshape(-1, up, W0, across, 7).mean((1, 3), dtype=np.float64)); continue
+            c = np.clip(np.where(cover[..., None] > 1e-3, light / np.maximum(cover[..., None], 1e-3), 0) * o.light, 0, 4) ** (1 / 2.2)
             if o.haze:
                 high, low, part = o.haze.split(","); up_ = np.clip(np.degrees(el[rows]) / 30.0, 0, 1)[:, None, None]; share = float(part) * np.clip(np.degrees(el[rows]) / 0.6 + 1, 0, 1)[:, None]
                 air = (linear(low) * o.light) ** (1 / 2.2) * (1 - up_) + (linear(high) * o.light) ** (1 / 2.2) * up_
                 whole = c * cover[..., None] + air * (1 - cover[..., None]); c = np.where(share[..., None] > 0, whole * (1 - share[..., None]) + air * share[..., None], c); cover = np.where(share > 0, 1.0, cover)
-            # the top 5 degrees fade out: over them there is only the gradient
-            ramp = np.clip((rows + 0.5) / (H * 5.0 / (el1 - el0)), 0, 1); cover = cover * (ramp * ramp * (3 - 2 * ramp))[:, None]
+            cover = cover * ramp
             # (premultiplied: the renderer adds the picture's light and lets 1 - cover of what is behind through)
             out = np.concatenate([np.clip(c * cover[..., None], 0, 1), cover[..., None]], -1)
             done.append(out.reshape(-1, up, W0, across, 4).mean((1, 3), dtype=np.float64))
-        W, H = W0, H0; out = np.concatenate(done); alpha = out[..., 3]
+        W, H = W0, H0; out = np.concatenate(done)
+        if o.own_light: out = over_dome(out[..., :3], out[..., 3:6], out[..., 6])
+        alpha = out[..., 3]
         Image.fromarray((out * 255 + 0.5).astype(np.uint8), "RGBA").save("%s_%d.png" % (o.prefix, number))
         if o.preview:
             grey = np.clip(out[..., :3] + (1 - alpha[..., None]) * np.array([0.35, 0.45, 0.6]), 0, 1)
             Image.fromarray((grey * 255 + 0.5).astype(np.uint8)).save("%s_%d_over.png" % (o.prefix, number))
+        if o.own_light:
+            with open("%s_%d.json" % (o.prefix, number), "w") as f: json.dump(dict(dome=dome and [dome[1].tolist()], eye=list(eye), low=el0,
+                                                                                               sun=sun.tolist(), toward=toward.tolist(), stops=stops), f)
         print("  wrote", number, name, "alpha mean %.3f" % alpha.mean(), flush=True)
 
 
@@ -265,6 +337,50 @@ def strips(y0, y1, width, whole=1):
     take most of a gigabyte"""
     step = max(1, 500000 // max(1, width) // whole) * whole
     return [np.arange(y, min(y + step, y1)) for y in range(y0, y1, step)]
+
+
+def own_dome(dome, model, air, height, ca, sa, ce, se):
+    """The light of the dome the console draws under the picture (xr_game.c, sky_dome_at), over rows of it"""
+    ray = np.stack([ca[None, :] * ce[:, None], sa[None, :] * ce[:, None], np.broadcast_to(se[:, None], (len(se), len(ca)))], -1).reshape(-1, 3)
+    if dome is None: return np.zeros((len(se), len(ca), 3))
+    lit = h3x_skylight.irradiance(model, -ray) * dome[1]
+    if air: through, scattered = air.at(height, ray[:, 2], 8000.0, ray @ air.way); lit = lit * through + scattered
+    return lit.reshape(len(se), len(ca), 3)
+
+
+def over_dome(whole, under, cover):
+    """The picture (colour, cover) that over what the console's dome shows gives what the Xbox 360 showed of all layers' light together
+    (it adds light; the console mixes what the display shows). The cover is the layers', less over a dark dome, and no less than
+    keeps the colour between black and white: so stars and a night's glow are held by it, in finer steps than DXT5 has for a colour."""
+    more, less = (whole - under) / np.maximum(1 - under, 1e-3), (under - whole) / np.maximum(under, 1e-3)
+    cover = np.clip(np.maximum(cover * np.clip((under.max(-1) - 0.03) / 0.12, 0, 1), np.maximum(more, less).max(-1)), 0, 1)
+    colour = lambda: np.clip(under + (whole - under) / np.maximum(cover[..., None], 1e-3), 0, 1)
+    # beside a dark thing (a ridge before the night) the same cover: where a thin bright colour is filtered into a dark thick one,
+    # there is light between them that neither has
+    dark = np.pad(np.pad(cover * (1 - colour().max(-1)), ((0, 0), (1, 1)), "wrap"), ((1, 1), (0, 0)), "edge")
+    cover = np.maximum(cover, np.max([dark[1 + dy:dark.shape[0] - 1 + dy, 1 + dx:dark.shape[1] - 1 + dx] for dy in (-1, 0, 1) for dx in (-1, 0, 1)], 0))
+    return unmixed(np.concatenate([colour(), cover[..., None]], -1))
+
+
+def unmixed(picture):
+    """What has no cover takes the colours round it (each step twice as far), so that a cover's edge is filtered with no black"""
+    whole, weight = picture[..., :3].copy(), picture[..., 3:]; known = weight[..., 0] > 1e-3; step = 1
+    while not known.all() and step < max(known.shape):
+        total, count = np.zeros_like(whole), np.zeros_like(weight)
+        for dy, dx in ((0, -step), (0, step), (-step, 0), (step, 0), (-step, -step), (step, step), (-step, step), (step, -step)):
+            rows = np.clip(np.arange(len(known)) + dy, 0, len(known) - 1); near = np.roll(known[rows], dx, 1)[..., None]
+            total += np.roll(whole[rows], dx, 1) * near; count += near
+        new = ~known & (count[..., 0] > 0); whole[new] = (total / np.maximum(count, 1))[new]; known = known | new; step *= 2
+    return np.concatenate([np.where(known[..., None], whole, 0), weight], -1)
+
+
+def self_check():
+    """h3x_skybake.py --check: over its dome the picture is the original's, also half way between two texels"""
+    rng = np.random.default_rng(1); under = np.broadcast_to(rng.random((1, 1, 3)) * 0.12, (16, 16, 3)); whole = under * 0.3; whole[:8] = under[:8] + rng.random((8, 16, 3)) * 0.1
+    picture = over_dome(whole, under, np.ones((16, 16))); c, a = picture[..., :3], picture[..., 3:]
+    assert np.abs(c * a + (1 - a) * under - whole).max() < 2e-3
+    between = (c[7] + c[8]) / 2 * (a[7] + a[8]) / 2 + (1 - (a[7] + a[8]) / 2) * under[7]
+    assert (between < np.maximum(whole[7], whole[8]) + 0.012).all(), (between - np.maximum(whole[7], whole[8])).max()
 
 
 def cross2(a, b):
@@ -294,7 +410,7 @@ def shade(x, look, u, v, texels, n):
         if a == 9: al[:, 3] = np.clip(base[:, 3] * d1[:, 3] * d2[:, 3], 0, 1)
     else: d = get("detail_map"); al = base * d; al[:, :3] *= D if "detail_map" in x["textures"] else 1.0; al = al * k("albedo_color", (1, 1, 1, 1))
     rgb = al[:, :3].copy(); i = opt[6]; heat = float(k("self_illum_intensity", (1, 0, 0, 0))[0]); tint = k("self_illum_color", (1, 1, 1, 1))[:3]
-    light = float(x.get("light", 1.0)); rgb = rgb * light
+    rgb = rgb * x.get("light", 1.0)
     if i in (1, 8): rgb = rgb * (0 if opt[7] == 1 else 1) + get("self_illum_map")[:, :3] * tint * heat
     elif i == 5: rgb = rgb + get("self_illum_map")[:, :3] * get("self_illum_detail_map")[:, :3] * D * tint * heat
     elif i == 2: s = get("self_illum_map"); rgb = rgb + (s[:, 0:1] * k("channel_a", (1, 1, 1, 1))[:3] + s[:, 1:2] * k("channel_b", (1, 1, 1, 1))[:3] + s[:, 2:3] * k("channel_c", (1, 1, 1, 1))[:3]) * heat
@@ -304,4 +420,4 @@ def shade(x, look, u, v, texels, n):
 
 
 if __name__ == "__main__":
-    main()
+    self_check() if sys.argv[1:] == ["--check"] else main()
