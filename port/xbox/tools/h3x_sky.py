@@ -79,6 +79,18 @@ def sun_words(light, toward):
             sum(round(v / most * 255) << shift for v, shift in zip(light, (16, 8, 0))))
 
 
+def sea_words(sea):
+    """the sky's sea for the console (xr_game.c, xr_game_sky_sea): the word in its fifth material (1 over its colour), and the bytes
+    behind the picture and its stars: 'SE' over how many points, how many indices, the points, the indices"""
+    if not sea or not 0 < len(sea["points"]) < 65536:
+        return 0, b""
+    indices = [k for triangle in sea["triangles"] for k in triangle]
+    word = 1 << 24 | sum(round(min(max(v, 0), 1) * 255) << shift for v, shift in zip(sea["colour"], (16, 8, 0)))
+    data = struct.pack(f"<II{3 * len(sea['points'])}f{len(indices)}H", 0x5345 << 16 | len(sea["points"]), len(indices),
+                       *(v for point in sea["points"] for v in point), *indices)
+    return word, data + bytes(-len(data) % 4)
+
+
 def sun_room(m, tag):
     """whether the sky has the two materials more that hold its sun's words"""
     materials = m.block(m.at(m.tag_addresses[tag], 0x64 + 0x84) + 0x48, 0x24)
@@ -226,6 +238,7 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
             with open(picture[:-4] + ".stars", "rb") as f:
                 stars = f.read()        # (behind the picture's bytes: xr_game.c, sky_stars)
             word |= (2 << 30 if dome else 1) if stars else 0
+            sea = sea_words(made.get("sea"))
             materials = m.block(m.at(m.tag_addresses[tag], 0x64 + 0x84) + 0x48, 0x24)
             if materials.count < 2 or struct.unpack_from(">II", m.tags, materials.offset(1) + 4) != (0, 0):
                 log(f"sky {short}: no room for its dome's word: left out")
@@ -238,6 +251,13 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
                 patches += [(materials.offset(2 + k) + 4, struct.pack(">II", 0, sun[k])) for k in (0, 1)]
             elif sun[0]:
                 log(f"sky {short}: no room for its sun's words: no glow round it")
+            if sea[1]:
+                if materials.count > 4 and struct.unpack_from(">II", m.tags, materials.offset(4) + 4) == (0, 0):
+                    patches.append((materials.offset(4) + 4, struct.pack(">II", 0, sea[0])))
+                    log(f"sky {short}: its sea {sea[0]:08x}, {len(made['sea']['triangles'])} triangles where the level is, {len(sea[1])} bytes")
+                else:
+                    log(f"sky {short}: no room for its sea's word: what lies under the sea is seen")
+                    sea = 0, b""
             log(f"sky {short}: its dome {word:08x}, its sun {sun[0]:08x} {sun[1]:08x}")
         image = Image.open(picture).convert("RGBA")
         width, height = image.size
@@ -267,6 +287,8 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
         if options.sky_own_light and stars:
             data += stars
             log(f"sky {short}: {len(stars) // 4 - 1} stars")
+        if options.sky_own_light:
+            data += sea[1]
         host = pool.pop()
         options.sky_hosts = getattr(options, "sky_hosts", ()) + ((host.resource, tag),)
         # (loaded where the sky's own model was)

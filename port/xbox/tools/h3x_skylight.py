@@ -84,7 +84,8 @@ class Air:
 
 
 def views(m):
-    """{a sky's render model: (its number in the scenario, the eye, its Air or None)} for the skies some room is open to"""
+    """{a sky's render model: (its number in the scenario, the eye, its Air or None, from where to where the rooms reach that see
+    it)} for the skies some room is open to"""
     s = m.at(m.tag_addresses[next(t for t, g in m.tag_groups.items() if g == "scnr")])
     skies, bsps, sets = m.block(s + 0x30, SKY_REFERENCE), m.block(s + 0x14, BSP_REFERENCE), m.block(s + 0x3C, ZONE_SET_PVS)
 
@@ -146,7 +147,8 @@ def views(m):
             shares[setting, own] = shares.get((setting, own), 0) + area
         setting, own = max(shares, key=shares.get)
         air = Air(m, settings.offset(setting), model(own)) if settings and 0 <= setting < settings.count else None
-        found.setdefault(tag, (sky, eye, air))
+        reach = np.array([r[0] for kind in full for r in kind.values()] or [(0.0,) * 6])
+        found.setdefault(tag, (sky, eye, air, np.array([reach[:, 0::2].min(0), reach[:, 1::2].max(0)])))
     return found
 
 
@@ -160,7 +162,7 @@ if __name__ == "__main__":      # h3x_skylight.py MAP...: what it finds, and tha
     assert abs(irradiance(sun, np.array([0, 0, 1.0]))[0] - 0.75) < 0.01 and irradiance(sun, np.array([0, 0, -1.0]))[0] == 0
     for path in sys.argv[1:]:
         m = MapFile(path)
-        for tag, (number, eye, air) in views(m).items():
+        for tag, (number, eye, air, _) in views(m).items():
             print(m.name, number, m.tag_names[tag].split("\\")[-1], "eye", eye.round(0), "up", irradiance(model_light(m, tag), np.array([0, 0, 1.0])).round(2),
                   *(("air", air.flags, "sun", air.sun.round(2), "way", air.way.round(2), "through at 1000",
                      air.at(eye[2], np.array(0.05), np.array(1000.0), np.array(0.0))[0].round(2)) if air else ("no air",)))

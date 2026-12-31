@@ -188,18 +188,18 @@ extern "C" int xr_game_sky_layers(void);
 extern "C" void xr_game_mesh_sky_layer(float opacity);
 // the level's sky model's materials, which render_objects.cpp's hook notes when it submits the sky object
 extern "C" { const void *port_xbox_sky_materials = 0; }
-// the sky object a view sees (render_objects.cpp's hook), for the renderer: its model's light, and the two words the converter
+// the sky object a view sees (render_objects.cpp's hook), for the renderer: its model's light, and the words the converter
 // writes where a cache file's tag reference keeps its name's length, 0 there: the bitmap tag that holds the sky's picture, in
-// the first material's, the dome's word in the second's and the sun's two in the next (port/xbox/tools/h3x_sky.py)
+// the first material's, the dome's word in the second's, the sun's two in the next, the sea's in the fifth's (port/xbox/tools/h3x_sky.py)
 extern "C" const void *port_xbox_sky_model(long object_index);      // (geometry_sampling.cpp: a render_model_definition)
-extern "C" void xr_game_sky_model(const float *light, const unsigned long words[3], const void *picture);
+extern "C" void xr_game_sky_model(const float *light, const unsigned long words[4], const void *picture);
 extern "C" void port_xbox_sky_seen(long object_index)
 {
     const render_model_definition *model = (const render_model_definition *)port_xbox_sky_model(object_index);
     if (!model || model->materials.count < 2)
         return;
-    unsigned long words[4] = { 0, 0, 0, 0 };
-    for (long index = 0; index < 4 && index < model->materials.count; index++)
+    unsigned long words[5] = { 0, 0, 0, 0, 0 };
+    for (long index = 0; index < 5 && index < model->materials.count; index++)
         words[index] = *(const unsigned long *)((const char *)model->materials.address + index * 0x24 + 8);
     const unsigned long bitmap = words[0];
     c_rasterizer_texture_ref texture_ref;

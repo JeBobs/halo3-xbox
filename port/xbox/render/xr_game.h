@@ -517,13 +517,16 @@ which moves the horizon on the screen. Colours: HALO3_XBOX_SKY_ZENITH and HALO3_
 int xr_game_sky_is_gradient(void);
 void xr_game_sky_gradient(float forward_up);
 /* The sky the view sees, before xr_game_sky_gradient, as the converter left it in the sky model's tag (tools/h3x_sky.py): its
-own light (nine harmonics a colour, sixteen floats apart), three words and its picture's texture, or 0 (none, or not loaded
+own light (nine harmonics a colour, sixteen floats apart), four words and its picture's texture, or 0 (none, or not loaded
 yet). The first is for its dome. Its top two bits: 0, a map from before (the gradient of two colours); 1, a dome of one colour, the lower
 24 bits, lit by that light behind the air; 2, no such dome (black, or painted into the picture). The next six: how many
-degrees under the horizon the picture begins (it goes 64 up from there). The others are for the glow round its sun, which
+degrees under the horizon the picture begins (it goes 64 up from there). The next two are for the glow round its sun, which
 itself is in the picture: the way there (12 bits round and 12 up), and 8 bits of how much light it is; the light's colour, under
-the exposure the picture was painted at (sixteenths of a stop; 0: half a stop). */
-void xr_game_sky_model(const float *light, const unsigned long words[3], const void *picture);
+the exposure the picture was painted at (sixteenths of a stop; 0: half a stop). The last is its sea's: 1 over its colour
+straight down, under the same exposure; 0: it has none. */
+void xr_game_sky_model(const float *light, const unsigned long words[4], const void *picture);
+/* After xr_game_sky_gradient, in a view that sees a sky: that sky's sea hides what of the level lies under it */
+void xr_game_sky_sea(void);
 /* The glow round the sun over the view's finished picture, where the sun can be seen: strengths, the camera effects' bloom at
 the engine's three sizes, the largest first */
 void xr_game_sun_glow(const float strengths[3]);

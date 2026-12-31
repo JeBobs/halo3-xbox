@@ -108,14 +108,17 @@ def main():
         at = m.block(m.at(m.tag_addresses[tag], 0x34) + 0x28, 0x84).at
         tpl = m.u32(at + 12) & 0xFFFF
         opts = [int(x) for x in m.tag_names.get(tpl, "").split("\\")[-1].strip("_").split("_") if x.isdigit()]
-        opts += [0] * (10 - len(opts))
+        opts += [0] * (10 - len(opts)); halogram = "halogram_templates" in m.tag_names.get(tpl, ""); overlay = edge = 0
+        if halogram: overlay, edge = opts[5:7]; opts = [opts[0], 0, 0, 0, 0, 0, opts[1], opts[2], 0, 0]      # (its own options: halogram.fx. It takes no light)
         tex = {}; e = m.block(at + 0x10, 0x18); nn = names.get(tpl, [])
         for i in range(e.count):
             f = e.offset(i); tex[nn[i] if i < len(nn) else str(i)] = (m.u32(f + 12) & 0xFFFF, struct.unpack_from(">H", m.tags, f + 0x10)[0], bytes(m.tags[f + 0x12:f + 0x18]))
         c = m.block(at + 0x1C, 0x10); cn = [name_of(v) for v in template_constants(tpl)]
         const = {cn[i] if i < len(cn) else str(i): struct.unpack_from(">4f", m.tags, c.offset(i)) for i in range(c.count)}
+        # (the overlay's intensity stands behind its tint; its name is not found by the names' shift)
+        if "overlay_tint" in cn[:c.count - 1]: const["overlay_intensity"] = const[cn[cn.index("overlay_tint") + 1]]
         blend = struct.unpack_from(">i", m.tags, at + 0x68)[0]
-        return dict(options=opts, textures=tex, constants=const, blend=blend)
+        return dict(options=opts, textures=tex, constants=const, blend=blend, halogram=halogram, overlay=overlay, edge=edge)
 
     skies = [(tag, m.tag_names.get(tag, "?")) for tag, g in sorted(m.tag_groups.items()) if g == "mode" and "\\sky" in m.tag_names.get(tag, "").lower()]
     more, sky_number = [], o.sky
@@ -181,6 +184,7 @@ def main():
                     q["mesh"], q["name"], len(q["tri"]), q["type"], q["sort"], d.min(), d.max(), ALBEDO[x["options"][0]] if x["options"][0] < len(ALBEDO) else x["options"][0],
                     x["options"][2], ILLUM[x["options"][6]] if x["options"][6] < len(ILLUM) else x["options"][6], x["options"][7],
                     " ".join("%s(%s)" % (n, ",".join("%.3g" % v for v in vv)) for n, vv in x["constants"].items())))
+        seas, bed = sea_of(parts, view[3]) if view and o.own_light else ([], None)
         if o.list: continue
         # the picture (raised, where the sun would stand in its upper edge)
         el0, el1 = elevations
@@ -233,6 +237,12 @@ def main():
                 print("  the dome", q["name"], "is", mean.round(3), "alone" if plain else "and painted")
                 if plain: continue
                 inner = True
+            for UV in (uv for part, uv in seas if part is q and len(uv)):     # (its colour from above, round the level: under the picture's lowest row)
+                a_, b_ = np.random.default_rng(1).random((2, 64)); a_, b_ = np.where(a_ + b_ > 1, 1 - a_, a_), np.where(a_ + b_ > 1, 1 - b_, b_)
+                u, v = (np.stack([1 - a_ - b_, a_, b_], 1) @ UV).reshape(-1, 2).T; down = q["pos"][q["tri"]][..., 2].max()
+                lit = shade(dict(x, light=np.tile(h3x_skylight.irradiance(light, np.array([[0, 0, 1.0]])), (len(u), 1)).astype(np.float32)), look, u, v, 1 / 64, len(u))[0].mean(0)
+                if air: through, scattered = air.at(eye[2], np.array(-1.0), np.array(max(eye[2] - down, 0.0)), np.array(-air.way[2])); lit = lit * through + scattered
+                bed["colour"] = lit
             P, UV, N = q["pos"][q["tri"]] - eye, q["uv"][q["tri"]], q["normal"][q["tri"]]
             if points is not None:
                 f = con.get("self_illum_map", (1, 1, 0, 0)); way, uv, light_ = placed(points, P, UV * f[:2] + f[2:]); uv = (uv - f[2:]) / f[:2]; n = len(way)
@@ -275,6 +285,9 @@ def main():
                         n = w0[:, None] * N[t][0] + bu[:, None] * N[t][1] + bv[:, None] * N[t][2]; n /= np.maximum(np.linalg.norm(n, axis=1), 1e-6)[:, None]
                         x = dict(x, light=h3x_skylight.irradiance(light, n).astype(np.float32))
                     rgb, al = shade(x, look, u, v, texels, len(u))
+                    if o.own_light and x["edge"]:       # (overlays.fx: calc_edge_fade_simple_ps)
+                        facing = np.abs((np.stack([ca[gx] * ce[gy], sa[gx] * ce[gy], se[gy]], -1) * n).sum(1))[:, None] ** float(con.get("edge_fade_power", (0,))[0])
+                        centre, edge = (np.array(con.get(name, d)[:3], np.float32) for name, d in (("edge_fade_center_tint", (1, 1, 1)), ("edge_fade_edge_tint", (0, 0, 0)))); rgb = rgb * (edge + (centre - edge) * facing)
                     if air:      # (what is added to the picture loses to the air, and adds none of its light: BLEND_FOG_INSCATTER_SCALE)
                         ray = np.stack([ca[gx] * ce[gy], sa[gx] * ce[gy], se[gy]], -1); through, scattered = air.at(eye[2], ray[:, 2], tt, ray @ air.way)
                         rgb = rgb * through if bl == 1 else rgb if bl in (2, 4) else rgb * through + scattered * (al[:, None] if bl == 5 else 1)
@@ -313,6 +326,10 @@ def main():
             some = np.s_[::max(1, H // 128), ::max(1, W // 512)]; part = own_dome(dome, model, air, eye[2], ca[some[1]], sa[some[1]], ce[some[0]], se[some[0]])
             bright = np.quantile((colour[some] + behind[some] * part).max(-1), 0.995) * h3x_skylight.EXPOSED
             stops = 0.5 if o.fixed_light else round(min(max(math.log2(0.8 / max(bright, 1e-6)), 0.5), 5.0) * 16) / 16; exposure = o.light * 2 ** (stops - 0.5)
+            if bed and "colour" in bed:
+                bed["colour"] = (h3x_skylight.shown(np.maximum(bed["colour"], 0) * exposure) ** (1 / 2.2)).tolist()
+                print("  a sea:", len(bed["triangles"]), "triangles where the level is, colour", np.round(bed["colour"], 3))
+            else: bed = None
         for rows in strips(0, H, W, up):
             light, cover = colour[rows[0]:rows[-1] + 1], alpha[rows[0]:rows[-1] + 1]
             # the top 5 degrees fade out: over them there is only the gradient (or, without a dome, nothing)
@@ -340,7 +357,7 @@ def main():
             Image.fromarray((grey * 255 + 0.5).astype(np.uint8)).save("%s_%d_over.png" % (o.prefix, number))
         if o.own_light:
             with open("%s_%d.json" % (o.prefix, number), "w") as f: json.dump(dict(dome=dome and [dome[1].tolist()], eye=list(eye), low=el0,
-                                                                                               sun=sun.tolist(), toward=toward.tolist(), stops=stops), f)
+                                                                                               sun=sun.tolist(), toward=toward.tolist(), stops=stops, sea=bed), f)
         print("  wrote", number, name, "alpha mean %.3f" % alpha.mean(), flush=True)
 
 
@@ -459,6 +476,27 @@ def self_check():
     whole = Stars.picture[..., :3].mean((0, 1)) * math.degrees(0.2) ** 2; assert np.abs(light.sum(0) / whole - 1).max() < 0.03, (light.sum(0), whole)
     words = np.frombuffer(star_list([(way.repeat(2, 0), light.repeat(2, 0), np.ones((8, 16)))], -8, 56, False), "<u4"); assert words[0] == 0x53540018 and len(words) == 25
     assert abs(2.0 ** ((words[1] >> 3 & 63) / 3 - 19) / light.max() - 1) < 0.13
+    # a sea of four squares and a wall, a level on one of them: the sea alone, that square, from above clockwise
+    grid = np.array([[x, y, -3.0] for y in (-90, 0, 90) for x in (-90, 0, 90)]); tri = np.array([t for a in (0, 1, 3, 4) for t in ((a, a + 1, a + 3), (a + 1, a + 4, a + 3))])
+    part = lambda pos: dict(pos=pos, uv=pos[:, :2], tri=tri, name="water", m=dict(options=[0] * 8)); parts = [part(grid[:, [0, 2, 1]]), part(grid)]
+    seas, bed = sea_of(parts, np.array([[10, 10, -9], [40, 40, 9.0]])); P = np.array(bed["points"])[np.array(bed["triangles"])]
+    assert len(seas) == 1 and seas[0][0] is parts[1] and len(P) == 2 and (np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])[:, 2] < 0).all()
+
+
+def sea_of(parts, box):
+    """A sky's seas: its opaque parts that lie flat and are larger than the level (a desert's sand is one too), and their triangles
+    over or under the level (their places in its texture, too), for the renderer to hide by depth what lies under them, as the Xbox 360 does (xr_game.c,
+    xr_game_sky_sea). All of them as seen from above clockwise. ponytail: hills in a sky hide nothing; they would need their real
+    place in the picture, not one eye's"""
+    seas, found = [], []; size = np.prod(box[1, :2] - box[0, :2])
+    for q in parts:
+        if q["m"]["options"][7] or "dome" in q["name"] or not len(q["tri"]): continue
+        P = q["pos"][q["tri"]]; n = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0]); area = np.linalg.norm(n, axis=1); flat = np.abs(n[:, 2]) > 0.99 * area
+        if area[flat].sum() < max(0.8 * area.sum(), 2 * size): continue
+        P = np.where((n[:, 2] > 0)[:, None, None], P[:, ::-1], P); near = (P[..., :2].max(1) > box[0, :2] - 5).all(1) & (P[..., :2].min(1) < box[1, :2] + 5).all(1)
+        near &= (area > 0) & (np.abs(n[:, 2]) > 0.1 * area); seas.append((q, q["uv"][q["tri"][near]])); found.append(P[near])
+    points, index = np.unique(np.concatenate(found or [np.zeros((0, 3, 3))]).reshape(-1, 3).astype(np.float32), axis=0, return_inverse=True)
+    return seas, dict(points=points.tolist(), triangles=index.reshape(-1, 3).tolist())
 
 
 def cross2(a, b):
@@ -488,12 +526,19 @@ def shade(x, look, u, v, texels, n):
         if a == 9: al[:, 3] = np.clip(base[:, 3] * d1[:, 3] * d2[:, 3], 0, 1)
     else: d = get("detail_map"); al = base * d; al[:, :3] *= D if "detail_map" in x["textures"] else 1.0; al = al * k("albedo_color", (1, 1, 1, 1))
     rgb = al[:, :3].copy(); i = opt[6]; heat = float(k("self_illum_intensity", (1, 0, 0, 0))[0]); tint = k("self_illum_color", (1, 1, 1, 1))[:3]
-    rgb = rgb * x.get("light", 1.0)
-    if i in (1, 8): rgb = rgb * (0 if opt[7] == 1 else 1) + get("self_illum_map")[:, :3] * tint * heat
+    rgb = rgb * (0 if x.get("halogram") else x.get("light", 1.0))
+    if i in (1, 8): rgb = rgb * (0 if opt[7] == 1 else 1) + get("self_illum_map")[:, :3] ** (float(k("layer_contrast", (1,))[0]) if x.get("halogram") and i == 8 else 1) * tint * heat     # (a halogram's layers as one)
     elif i == 5: rgb = rgb + get("self_illum_map")[:, :3] * get("self_illum_detail_map")[:, :3] * D * tint * heat
     elif i == 2: s = get("self_illum_map"); rgb = rgb + (s[:, 0:1] * k("channel_a", (1, 1, 1, 1))[:3] + s[:, 1:2] * k("channel_b", (1, 1, 1, 1))[:3] + s[:, 2:3] * k("channel_c", (1, 1, 1, 1))[:3]) * heat
+    elif i == 3:
+        thin = 1 - np.abs(get("noise_map_a")[:, 0] - get("noise_map_b")[:, 0]); medium, sharp, wide = (thin ** float(k("thinness_" + w, (1,))[0]) for w in ("medium", "sharp", "wide"))
+        parts = (("color_medium", medium - sharp), ("color_sharp", sharp), ("color_wide", wide - medium)); rgb = rgb + sum(k(n_, (0, 0, 0, 0))[:3] * k(n_, (0, 0, 0, 0))[3] * w[:, None] for n_, w in parts) * get("alpha_mask_map")[:, 3:4] * heat
     elif i == 4: rgb = al[:, :3] * tint * heat
     elif i == 7: rgb = rgb + get("self_illum_map")[:, :3] * al[:, :3] * tint * heat
+    if x.get("overlay"):        # (overlays.fx)
+        o_ = x["overlay"]; over = get("overlay_map")[:, :3] * k("overlay_tint", (1, 1, 1, 1))[:3] * float(k("overlay_intensity", (1,))[0])
+        if o_ in (2, 4): over = over * get("overlay_detail_map")[:, :3] * D
+        rgb = rgb * over if o_ == 3 else rgb * (get("overlay_multiply_map")[:, :3] if o_ == 4 else 1) + over
     return rgb, np.clip(al[:, 3], 0, 1)
 
 

@@ -18,6 +18,13 @@ carries the brightest 2,047 to their places and lists them behind the picture (8
 draws each as a point of light. The dome's colour is stored as its square root, so that a dark night keeps its steps. Maps and
 program go together: a map from before the stars shows a dome too bright or too dark.
 
+Neither is a sea's depth. On the Xbox 360 a sky's sea is a surface like any other and hides what lies under it; in the picture it
+is behind everything, so the bed of The Covenant's sea stood before it, and the feet of the rocks (28,000 triangles), and 18,000 of
+Last Resort's. The converter lists the triangles of a sky's flat, opaque parts where the level stands, holes and all
+(`h3x_skybake.py`, `sea_of`; 5 KB at most, behind the picture and its stars), and `xr_game_sky_sea` draws them into the depth alone,
+right after the picture. Their colour as seen from above, in the sky model's fifth material reference, takes the dome's place
+under the horizon, where the picture ends. A sky's hills hide nothing yet: their place in the picture is right for one eye only.
+
 The sun is not in the picture: it is drawn at its own place and size, and its glow is as strong as the share of its pixels that is
 seen (Direct3D's visibility tests).
 

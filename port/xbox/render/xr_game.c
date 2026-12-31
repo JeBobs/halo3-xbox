@@ -518,7 +518,7 @@ static unsigned long sky_color(const char *name, unsigned long fallback)
 static struct
 {
 	float light[3][9];
-	unsigned long dome;
+	unsigned long dome, sea;
 	const void *picture;
 	float picture_light;                 /* the picture times this is at half a stop: a dark sky's is painted brighter */
 	unsigned long zenith, horizon;       /* what the water mirrors, at the sky's half a stop */
@@ -651,6 +651,9 @@ static unsigned long sky_dome_at(const float *direction)
 	float light[3];
 	int channel, k;
 
+	/* (under the horizon there is the sky's sea: the picture goes over to its colour a few degrees down) */
+	if (sky_model.sea >> 24 && direction[2] < 0.0f)
+		return exposed(sky_model.sea, sky_light * sky_model.picture_light);
 	if (sky_model.dome >> 30 == 2)
 		return 0xFF000000UL;
 	for (channel = 0; channel < 3; channel++)
@@ -667,7 +670,7 @@ static unsigned long sky_dome_at(const float *direction)
 	return xr_fog_sky_surface(direction, light);
 }
 
-void xr_game_sky_model(const float *light, const unsigned long words[3], const void *picture)
+void xr_game_sky_model(const float *light, const unsigned long words[4], const void *picture)
 {
 	const unsigned long dome = words[0];
 	static const float ways[5][3] = { { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.1f }, { -1.0f, 0.0f, 0.1f }, { 0.0f, 1.0f, 0.1f }, { 0.0f, -1.0f, 0.1f } };
@@ -675,6 +678,7 @@ void xr_game_sky_model(const float *light, const unsigned long words[3], const v
 	int channel, way;
 
 	sky_model.picture = picture;
+	sky_model.sea = words[3];
 	if (!light || !(dome >> 30) || (dome == sky_model.dome && !memcmp(light, sky_model.light[0], sizeof(sky_model.light[0]))))
 		return;
 	sky_model.dome = dome;
@@ -711,7 +715,7 @@ static void sky_panorama(void)
 #define PANORAMA_COLUMNS 13
 #define PANORAMA_ROWS 9
 	const float two_pi = 6.2831853f, degrees = 57.2957795f, low = -(float)(sky_model.dome >> 24 & 63UL);
-	const float fade = 12.0f;       /* (below the picture: mirrored, and gone over so many degrees) */
+	const float fade = sky_model.sea >> 24 ? 6.0f : 12.0f;      /* (below the picture: mirrored, and gone over so many degrees) */
 	const struct xr_viewport *viewport = xr_viewport();
 	const float width = (float)(viewport->right - viewport->left), height = (float)(viewport->bottom - viewport->top);
 	const float ahead = (float)atan2((double)sky_camera.forward[1], (double)sky_camera.forward[0]);
@@ -1053,6 +1057,44 @@ void xr_game_sky_gradient(float forward_up)
 #undef SKY_ROW
 	xr_2d_draw(&state, XR_TRIANGLE_STRIP, vertices, (unsigned long)count);
 	game.frame_draws++;
+}
+
+/* The sky's sea. On the Xbox 360 it is a surface like any other, and hides what of the level lies under it: the bed of The
+Covenant's sea, the feet of its rocks. Here it is in the picture, behind everything; so its triangles where the level stands
+(h3x_sky.py, sea_words: behind the picture and its stars) go into the depth alone, right after the picture. */
+void xr_game_sky_sea(void)
+{
+	const unsigned long *list;
+	struct xr_mesh mesh;
+
+	if (!(sky_model.sea >> 24) || !sky_model.picture || !game.view_projection_set)
+		return;
+	list = xr_bitmap_after(sky_model.picture);
+	if (list && list[0] >> 16 == 0x5354UL)
+		list += 1 + (list[0] & 0xFFFFUL);
+	if (!list || list[0] >> 16 != 0x5345UL)
+		return;
+	memset(&mesh, 0, sizeof(mesh));
+	mesh.kind = XR_MESH_WORLD;
+	mesh.vertices = list + 2;
+	mesh.vertex_stride = 12;
+	mesh.vertex_count = list[0] & 0xFFFFUL;
+	mesh.indices = (const unsigned short *)(list + 2 + 3 * mesh.vertex_count);
+	mesh.index_count = list[1];
+	mesh.primitive = XR_TRIANGLES;
+	mesh.view_projection = game.view_projection;
+	mesh.reversed_depth = 1;
+	mesh.texture_scale[0] = mesh.texture_scale[1] = 1.0f;
+	mesh.color[0] = mesh.color[1] = mesh.color[2] = mesh.color[3] = 1.0f;
+	mesh.combine = XR_COMBINE_MODULATE;
+	mesh.blend = XR_BLEND_OPAQUE;
+	mesh.alpha_test = -1;
+	mesh.depth = XR_DEPTH_READ_WRITE;
+	mesh.cull = XR_CULL_COUNTERCLOCKWISE;       /* (from under it there is no sea) */
+	/* (the shadows' mode for no colour: it counts where the depth test fails, which nothing does yet) */
+	xr_state_stencil(XR_STENCIL_COUNT_UP);
+	game.frame_draws += xr_mesh_draw(&mesh) ? 1UL : 0UL;
+	xr_state_stencil(XR_STENCIL_OFF);
 }
 
 /* ---------- the glow round the sun

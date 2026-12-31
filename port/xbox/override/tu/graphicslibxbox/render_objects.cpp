@@ -193,6 +193,7 @@ extern "C" int xr_game_sky_is_gradient(void);
 extern "C" int xr_game_sky_layers(void);               // (HALO3_XBOX_SKY=layers: port/xbox/render/SKY.md)
 extern "C" const void *port_xbox_sky_materials;        // (render_mesh.cpp's hook)
 extern "C" void xr_game_sky_gradient(float forward_up);
+extern "C" void xr_game_sky_sea(void);
 extern "C" void port_xbox_sky_seen(long object_index);      // (render_mesh.cpp)
 // (build 84) the view's atmosphere and the camera the sky is painted for (port/xbox/render/xr_game.h)
 extern "C" void xr_game_atmosphere(const float *values, int valid, const float *eye, const float *forward, float exposure);
@@ -2992,6 +2993,8 @@ void c_player_view::render()
         if (c_visible_items::m_items.skies.count != 0)
             port_xbox_sky_seen(c_visible_items::m_items.skies.entries[0]);
         xr_game_sky_gradient(rasterizer_camera.forward.k);
+        if (c_visible_items::m_items.skies.count != 0)
+            xr_game_sky_sea();
     }
 #endif
     // KEPT: the albedo stage. It submits the first person models, the objects and the structure at the albedo entry
