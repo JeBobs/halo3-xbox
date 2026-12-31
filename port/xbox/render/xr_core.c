@@ -532,7 +532,7 @@ void xr_state_stencil(int mode)
 {
 	/* the colour's mask, the stencil's, the function, its reference, its mask, and what a fail of the depth and a pass do:
 	keep 0x1E00, replace 0x1E01, count up 0x8507 and down 0x8508 (past the end they begin again), nothing 0 */
-	static const unsigned long modes[7][7] =
+	static const unsigned long modes[10][7] =
 	{
 		{ 0x01010101UL, 0xFFUL, 0x0207UL, 0x00UL, 0xFFUL, 0x1E00UL, 0x1E00UL },
 		{ 0x01010101UL, 0xFFUL, 0x0207UL, 0x00UL, 0xFFUL, 0x1E00UL, 0x1E01UL },
@@ -541,6 +541,9 @@ void xr_state_stencil(int mode)
 		{ 0x00000000UL, 0x7FUL, 0x0202UL, 0x00UL, 0x80UL, 0x8508UL, 0x1E00UL },
 		{ 0x01010101UL, 0x00UL, 0x0205UL, 0x00UL, 0x7FUL, 0x1E00UL, 0x1E00UL },
 		{ 0x01010101UL, 0x7FUL, 0x0205UL, 0x00UL, 0x7FUL, 0x1E00UL, 0x0000UL },
+		{ 0x01010101UL, 0x00UL, 0x0202UL, 0x00UL, 0x7FUL, 0x1E00UL, 0x1E00UL },
+		{ 0x01000000UL, 0x7FUL, 0x0205UL, 0x00UL, 0x7FUL, 0x1E00UL, 0x0000UL },
+		{ 0x01000000UL, 0x00UL, 0x0207UL, 0x00UL, 0x7FUL, 0x1E00UL, 0x1E00UL },
 	};
 	const unsigned long *now = modes[mode];
 	unsigned long *p;
@@ -635,6 +638,7 @@ static const struct
 	/* (the meters' stages are their own: below; the HUD's too) */
 	{ 0, 0, 0, 0 },
 	{ 0, 0, 0, 0 },
+	[XR_COMBINE_COLOR_ALPHA] = { 0x04200000UL, 0x04300000UL, 0x000000C0UL, 0x000000C0UL },
 };
 /* XR_COMBINE_TERRAIN's second stage: R0 * second texture; the alpha is R0's */
 static const unsigned long terrain_second[4] = { 0x0C090000UL, 0x1C300000UL, 0x000000C0UL, 0x000000C0UL };
@@ -831,7 +835,7 @@ void xr_state_combine(int combine, int textured)
 		combine = XR_COMBINE_MODULATE;
 	/* nothing to sample: the colour alone (an unbound stage reads as
 	opaque black, which would blank the product) */
-	if (!textured)
+	if (!textured && combine != XR_COMBINE_COLOR_ALPHA)
 		combine = XR_COMBINE_COLOR;
 	/* (mpvis: h3_tintgain.py) the terrain's set-up again when its first stage's shift is another */
 	if (state.combine == (unsigned long)combine && (combine != XR_COMBINE_TERRAIN || state.combine_shift == terrain_shift()) &&

@@ -425,7 +425,10 @@ enum xr_stencil
 	XR_STENCIL_COUNT_UP,
 	XR_STENCIL_COUNT_DOWN,
 	XR_STENCIL_WHERE_COUNTED,
-	XR_STENCIL_WHERE_COUNTED_ONCE
+	XR_STENCIL_WHERE_COUNTED_ONCE,
+	XR_STENCIL_WHERE_NOT_COUNTED,
+	XR_STENCIL_WHERE_COUNTED_ONCE_ALPHA,   /* (these two write the frame's alpha alone; the last one everywhere) */
+	XR_STENCIL_ALPHA
 };
 void xr_state_stencil(int mode);
 void xr_state_cull(int cull);
@@ -537,11 +540,11 @@ D3DBaseTexture, as the game's texture references point at), read where it
 lies; NULL when it has no data yet or is of a kind the renderer does not
 draw (a map's texture the converter missed: an error in the log). */
 struct xr_texture *xr_bitmap_texture(const void *header);
+/* the words the converter put behind a one-level DXT5 picture (a byte a texel), or NULL */
+const unsigned long *xr_bitmap_after(const void *header);
 /* why a header has no texture: 0 it has one, 1 the header describes none, 2 its data is not in memory, 3 a format or
 kind this renderer does not read, 4 anything else (the cache without room); *format is its Xbox 360 format */
 int xr_bitmap_texture_missing(const void *header, unsigned long *format);
-/* the words the converter put behind a one-level DXT5 picture (a byte a texel), or NULL */
-const unsigned long *xr_bitmap_after(const void *header);
 /* (h3_terrain.py) A terrain's blend map as the renderer draws its layers: a texture (A8R8G8B8, all its levels,
 sides that are powers of two, at most 64) whose red, green and blue are the shares of the layers slots[0] to [2]
 (0 to 3: the map's red to alpha; -1 none) in the sum of the layers that are on (bit n of layers: the map's channel n),
@@ -673,13 +676,14 @@ struct xr_mesh
 	long alpha_test;                    /* the reference, 0 to 255; -1 off */
 	int depth;                          /* xr_depth_mode */
 	int cull;                           /* xr_cull */
-	/* (xr_shadows.h) a first-person part; and one that throws a shadow, with the way to its light */
+	/* (xr_shadows.h) a first-person part; and one that throws a shadow, with the way to its light and that light's share */
 	int own, caster;
-	float caster_light[3];
+	float caster_light[3], caster_share;
 	/* a part of the level: the view's dynamic lights are laid over it (xr_lights.h), its own colour times this; not with
 	light_takes 0 */
 	int light_takes;
 	float light_tint[3];
+	int lamp;                           /* not 0: drawn already; this light (from 1) over it alone (xr_shadows.h) */
 	/* (h3_fpshade) a rigid or skinned mesh shaded by the way its surfaces face (xr_game.c, "shading"): the shaded
 	programs' constants. The normals are the vertices' own (tools/h3x_normals.py). Not with a lightmap or a colour a
 	vertex; a draw that cannot have them is drawn unshaded. */
@@ -766,6 +770,7 @@ struct xr_light
 	float color[3];                     /* twice this is what the display shows of it on white */
 	int cone;                           /* else it shines all round */
 	float ahead[3], side[2][3], narrow; /* the cone's axis, two across it, and 1 / (4 times the reach's slope across it) */
+	int casts;                          /* the engine draws it with a shadow (xr_shadows.h) */
 };
 extern struct xr_light xr_lights[XR_LIGHTS];
 extern int xr_light_count;
@@ -773,6 +778,11 @@ extern int xr_light_count;
 a map was loaded; and since the last call: the parts drawn, their triangles, the tables made, the parts left out */
 extern int xr_shadow_marking;
 void xr_shadows_note(const struct xr_mesh *mesh, int seen);
+int xr_shadow_lamps(void);
+/* (xr_ao.h) the shadows' edges softened: whether there is room for it; and what the frame's alpha leaves of the light, smoothed,
+over the view */
+int xr_soft_ready(void);
+void xr_soft_draw(void);
 int xr_shadows_on(void);
 void xr_shadows_chosen(void);
 void xr_shadow_statistics(unsigned long *drawn, unsigned long *triangles, unsigned long *builds, unsigned long *dropped);

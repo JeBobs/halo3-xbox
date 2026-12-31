@@ -2630,11 +2630,11 @@ extern "C" void nx_log_quiet(const char *text);
 extern "C" int xbox_probe(int letter);
 extern "C" float port_xbox_exposure_stops;
 extern "C" const simple_light *port_xbox_lights;        // (render_mesh.cpp)
-extern "C" long port_xbox_light_count;
+extern "C" long port_xbox_light_count, port_xbox_light_lamps;
 extern "C" void xr_game_shadows_view(int on);
 extern "C" void xr_game_shadows(void);
 extern "C" void xr_ao_draw(void);
-extern "C" int xr_game_light(const float position[3], const float color[3], float half, const float ahead[3], float slope);
+extern "C" int xr_game_light(const float position[3], const float color[3], float half, const float ahead[3], float slope, int casts);
 float render_player_view_compute_exposure(c_camera_fx_values *camera_fx_values);
 struct render_screen_flash { long type; float intensity; real_argb_color color; };   // (player_effects.cpp)
 // (exposure: the view's own and its glows', in stops, for xr_game_shot_exposure; false: not known. boost: a screen effect's light
@@ -2796,7 +2796,7 @@ static void port_xbox_level_lights(const real_point3d *eye)
                 slope = sqrtf(1.0f - cosine * cosine) / cosine;
         }
         taken[best] = true;
-        if (!xr_game_light(&light->position.x, color, best_half, ahead, slope))
+        if (!xr_game_light(&light->position.x, color, best_half, ahead, slope, best >= port_xbox_light_lamps))
             return;
     }
 }
@@ -2805,7 +2805,8 @@ static void port_xbox_level_lights(const real_point3d *eye)
 #ifdef PORT_XBOX_RENDER
 // One of the lights that the Xbox 360 drew one at a time, with a shadow (render_lights_render_light), as one of the simple list:
 // the same falling off and cone (render_lights_set_single_light). A cutscene's lamps on its people are such lights.
-// ponytail: no shadow of its own, and of the picture before it (its gel) the mean colour and width alone (h3x_albedo.py, gels)
+// Its shadow: with the stencil shadows on (xr_shadows.h).
+// ponytail: of the picture before it (its gel) the mean colour and width alone (h3x_albedo.py, gels)
 static void port_xbox_add_lamp(int light_index, int, float scale, void *context)
 {
     c_lights_view *view = (c_lights_view *)context;
@@ -2883,7 +2884,7 @@ void c_player_view::render()
     // (render_player_view_compute_exposure_multiplier). Out of the view again, whose own users of it are the Xbox 360's shaders.
     port_xbox_light_count = 0;
     xr_game_shadows_view(!game_is_ui_shell());
-    xr_game_light(NULL, NULL, 0.0f, NULL, 0.0f);
+    xr_game_light(NULL, NULL, 0.0f, NULL, 0.0f, 0);
     static long dynamic_lights = -1;
     if (dynamic_lights < 0)
     {
@@ -2896,7 +2897,7 @@ void c_player_view::render()
         static simple_light listed[32];
         lights->build_simple_light_draw_list(user_index, range);
         memcpy(listed, lights->lights, lights->simple_light_count * sizeof(simple_light));
-        port_xbox_light_count = lights->simple_light_count;
+        port_xbox_light_count = port_xbox_light_lamps = lights->simple_light_count;
         lights->simple_light_count = 0;
         if (!xbox_probe('l'))
             render_lights_iterate_lights(lights, view_index, user_index, g_player_render_tuning.lighting_pass, true, false, range,

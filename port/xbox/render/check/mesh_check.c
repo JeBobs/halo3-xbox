@@ -77,6 +77,8 @@ static unsigned long frame;
 static int cull, depth;
 
 int xr_in_frame(void) { return 1; }
+int xr_soft_ready(void) { return 0; }   /* (the edges' smoothing is the picture's own: seen in the emulator) */
+void xr_soft_draw(void) { }
 int xr_scissor_empty(void) { return 0; }
 const struct xr_viewport *xr_viewport(void) { return &viewport; }
 /* 1: a float depth buffer, its largest value at the near plane and 0 at the far one */
@@ -1228,7 +1230,7 @@ static void check_lights(void)
 }
 
 /* ---------- a cube's shadow (xr_shadows.h): its volume is closed and turned one way (seen from any place it covers the whole
-sphere or none of it), is where the light says, and stays closed for a mesh with a side missing */
+sphere or none of it), is where the light says, and stays closed for a mesh with a side missing; the same of a lamp's, ten away */
 
 static int shadow_failures;
 
@@ -1246,7 +1248,7 @@ static void check_shadows(void)
 	static unsigned short vertices[24][4], list[36];
 	struct xr_mesh mesh;
 	double furthest = 0.0;
-	int face, i, k, open;
+	int face, i, k, turn;
 
 	for (face = 0; face < 6; face++)
 	{
@@ -1275,12 +1277,23 @@ static void check_shadows(void)
 	mesh.caster_light[2] = 0.8f;
 	shadows_choice = 1;
 	arena_used = 0;
-	for (open = 0; open < 2; open++)
+	for (turn = 0; turn < 4; turn++)
 	{
 		static unsigned short sent[1024];
+		const int open = turn & 1;
 		unsigned long count = 0, *p, point;
 
 		mesh.index_count = open ? 30 : 36;
+		if (turn == 2)
+		{
+			mesh.caster_light[0] = mesh.caster_light[2] = 0.0f;
+			memset(&xr_lights[0], 0, sizeof(xr_lights[0]));
+			xr_lights[0].position[0] = 6.0f;
+			xr_lights[0].position[2] = 9.0f;
+			xr_lights[0].reach = 10.0f;
+			xr_lights[0].color[0] = 0.5f;
+			xr_lights[0].casts = xr_light_count = 1;
+		}
 		frame++;
 		xr_game_shadows_view(1);
 		xr_shadows_note(&mesh, 1);

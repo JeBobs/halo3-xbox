@@ -69,6 +69,64 @@ static int ao_ready(void)
 	return xr_pictures_ready(ao_pictures, sizes, 3);
 }
 
+/* The stencil shadows' edges (xr_shadows.h) are as hard as knives, where the Xbox 360's maps were smoothed. How much light they
+leave goes into the frame's alpha, which is taken down to half the size (a quarter at 720p, for the room; the middle of sixteen
+pixels either way), smoothed with a cross that is turned a little, and multiplies the picture (upstream's way, its soft_draw).
+ponytail: a view of a split screen keeps the hard edges; the pictures would need the views' borders kept apart. */
+int xr_soft_ready(void)
+{
+	const struct xr_texture *frame = xr_back_buffer_texture();
+	const struct xr_viewport *viewport = xr_viewport();
+	const int share = frame->height > 480 ? 4 : 2;
+	const unsigned short width = (unsigned short)(frame->width / share), height = (unsigned short)(frame->height / share);
+	const unsigned short sizes[2][2] = { { width, height }, { width, height } };
+
+	static int logged = -1;
+	const int whole = !viewport->left && !viewport->top && viewport->right == (long)frame->width &&
+		viewport->bottom == (long)frame->height;
+	const int ready = !xr_game_camera_drawing() && whole && xr_pictures_ready(ao_pictures, sizes, 2);
+
+	if (!xr_game_camera_drawing() && ready != logged)
+		xr_log("game: shadows: %s edges (the view %ld,%ld to %ld,%ld of %lux%lu)", ready ? "soft" : whole ? "no room for soft" :
+			"hard", viewport->left, viewport->top, viewport->right, viewport->bottom, (unsigned long)frame->width,
+			(unsigned long)frame->height);
+	if (!xr_game_camera_drawing())
+		logged = ready;
+	return ready;
+}
+
+void xr_soft_draw(void)
+{
+	/* four readings' middle: of their alpha, of their colour */
+	static struct xr_glow_setup alpha = { 3, {
+		{ 0x18201920UL, 0, 0x00030C00UL, 0 }, { 0x1A201B20UL, 0, 0x00030D00UL, 0 }, { 0x0C200D20UL, 0x30300000UL, 0x00030C00UL, 0x000000C0UL } },
+		{ { 0 } }, 0x0000000CUL, 0x00001C80UL };
+	static struct xr_glow_setup color = { 3, {
+		{ 0x08200920UL, 0, 0x00030C00UL, 0 }, { 0x0A200B20UL, 0, 0x00030D00UL, 0 }, { 0x0C200D20UL, 0x30300000UL, 0x00030C00UL, 0x000000C0UL } },
+		{ { 0 } }, 0x0000000CUL, 0x00001C80UL };
+	static const float block[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { -1.0f, 1.0f }, { 1.0f, 1.0f } };
+	static const float turned[4][2] = { { 1.5f, 0.5f }, { -0.5f, 1.5f }, { -1.5f, -0.5f }, { 0.5f, -1.5f } };
+	static const float smooth[4][2] = { { -0.75f, -0.75f }, { 0.75f, -0.75f }, { -0.75f, 0.75f }, { 0.75f, 0.75f } };
+	const struct xr_texture *frame = xr_back_buffer_texture();
+	const float width = (float)frame->width, height = (float)frame->height;
+	const long part[4] = { 0, 0, (long)frame->width, (long)frame->height };
+	struct xr_2d_state state;
+
+	xr_2d_state_default(&state);
+	state.blend = XR_BLEND_OPAQUE;
+	state.stages = &alpha;
+	state.places = block;
+	xr_picture_pass(ao_pictures[0], NULL, part, &state, 0xFFFFFFFFUL);
+	state.stages = &color;
+	state.places = turned;
+	xr_picture_pass(ao_pictures[1], ao_pictures[0], NULL, &state, 0xFFFFFFFFUL);
+	state.places = smooth;
+	state.blend = XR_BLEND_MULTIPLY;
+	state.texture = ao_pictures[1];
+	xr_2d_rectangle(&state, 0.0f, 0.0f, width, height, 0.5f / width, 0.5f / height, 1.0f + 0.5f / width, 1.0f + 0.5f / height,
+		0xFFFFFFFFUL);
+}
+
 /* a rectangle whose pixels are so many of the pictures' texels, each at its place in them */
 static void ao_rectangle(const struct xr_2d_state *state, float left, float top, float right, float bottom, float texels)
 {

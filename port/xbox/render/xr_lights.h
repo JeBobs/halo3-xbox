@@ -270,8 +270,8 @@ static void light_push(const struct xr_mesh *mesh, const struct xr_light *light,
 	lights.triangles += count / 3;
 }
 
-/* the lights that reach the part xr_mesh_draw has just drawn */
-static void light_passes(const struct xr_mesh *mesh)
+/* the lights from first to the one before end that reach the part xr_mesh_draw has just drawn; (ask) only whether one may */
+static int light_passes(const struct xr_mesh *mesh, int first, int end, int ask)
 {
 	/* R0 = T0 * V0, its alpha T1's * T2's; (a cone) that times T3's; R0 = 2 * R0 * its alpha, the alpha T0's (a cut-out
 	surface keeps its holes) */
@@ -294,8 +294,8 @@ static void light_passes(const struct xr_mesh *mesh)
 	int index, slant;
 
 	if (!texture || texture->linear || mesh->index_count < 3)
-		return;
-	for (index = 0; index < xr_light_count; index++)
+		return 0;
+	for (index = first; index < end; index++)
 	{
 		const struct xr_light *light = &xr_lights[index];
 		struct xr_light own;
@@ -327,7 +327,7 @@ static void light_passes(const struct xr_mesh *mesh)
 		if (!part)
 			part = light_part_of(mesh);
 		if (!part)
-			return;
+			return 0;
 		/* the light's box in the part's steps */
 		for (axis = 0; axis < 3; axis++)
 		{
@@ -338,6 +338,8 @@ static void light_passes(const struct xr_mesh *mesh)
 		}
 		if (axis < 3)
 			continue;
+		if (ask)
+			return 1;
 		memset(filled, 0, sizeof(filled));
 		for (at = 0; at < mesh->index_count; at++)
 		{
@@ -422,7 +424,7 @@ static void light_passes(const struct xr_mesh *mesh)
 				{
 					round = light_round();
 					if (!round)
-						return;
+						return 0;
 					xr_state_overlay_program(program_mesh_light, sizeof(program_mesh_light) / sizeof(program_mesh_light[0]));
 					xr_state_depth(XR_DEPTH_READ);
 					xr_state_alpha_test(mesh->alpha_test);
@@ -469,4 +471,5 @@ static void light_passes(const struct xr_mesh *mesh)
 		xr_state_texture(2, NULL, 0, 0, 0);
 		xr_state_texture(3, NULL, 0, 0, 0);
 	}
+	return 0;
 }

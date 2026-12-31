@@ -15,6 +15,10 @@ pixels with a count.
 A shadow takes away what a surface has from the light, and one that the light only grazes has little of it: the rectangle left
 hard shards on people. So the objects near the eye are drawn once more before it, where there is a count, each vertex darkened by
 how far it faces the light, and the count there is taken off (upstream's way, its shadow_receive).
+
+And the lights the engine gave shadows (render_lights_render_light: a cutscene's lamps): what the level has of them waits until
+its objects are drawn; then, a light at a time, volumes away from where it stands, the objects without that light's share of
+theirs, and the light over the level where nothing was counted.
 */
 
 #define SHADOW_PARTS 96
@@ -32,6 +36,8 @@ how far it faces the light, and the count there is taken off (upstream's way, it
 #define SHADOW_RING_VERTICES 12288UL
 #define SHADOW_POOL_PATIENCE 30UL        /* frames before a full pool of tables is begun again */
 #define SHADOW_NODE_ROWS 1800UL
+#define SHADOW_LEVEL_PARTS 48            /* the level's parts that wait for their lights */
+#define SHADOW_LAMP_NEAR 0.3f            /* a part with something nearer than this to such a light holds it: it throws no shadow */
 #define SHADOW_NODE_SETS 48              /* a view's different sets of nodes */
 
 /* a part's vertices, one for each place (its texture's seams closed), its triangles, and beside each of their edges the
@@ -51,7 +57,7 @@ struct shadow_part
 	unsigned long stride, vertex_count, position_offset, node_offset, weight_offset;
 	const unsigned short *indices;
 	unsigned long index_count, node_row, node_count;
-	float scale[3], shift[3], light[3], away;
+	float scale[3], shift[3], light[3], share, away;
 };
 
 /* the memory of it, asked for with the first shadow */
@@ -65,6 +71,8 @@ struct shadow_room
 	unsigned short next[SHADOW_PART_TRIANGLES * 3];      /* (and the volume's vertices, by the table's numbers) */
 	unsigned short indices[SHADOW_PART_TRIANGLES * 6];
 	unsigned char faces[SHADOW_PART_TRIANGLES];
+	struct xr_mesh level[SHADOW_LEVEL_PARTS];
+	float level_nodes[SHADOW_LEVEL_PARTS][12], level_projection[SHADOW_LEVEL_PARTS][16];
 };
 
 int xr_shadow_marking;
@@ -79,7 +87,7 @@ static struct
 	unsigned long fence[2];              /* after the last draw that read a ring */
 	struct shadow_table tables[SHADOW_TABLES];
 	struct shadow_part parts[SHADOW_PARTS];
-	unsigned long part_count, node_rows;
+	unsigned long part_count, node_rows, level_count;
 	const float *nodes_from;
 	unsigned long nodes_serial, nodes_row, nodes_count;
 	unsigned short set_row[SHADOW_NODE_SETS], set_count[SHADOW_NODE_SETS];
@@ -152,7 +160,7 @@ static int shadow_memory(void)
 /* a view begins: with its objects' shadows, or without (the menu's shell) */
 void xr_game_shadows_view(int on)
 {
-	shadows.part_count = shadows.node_rows = 0;
+	shadows.part_count = shadows.node_rows = shadows.level_count = 0;
 	shadows.view_known = shadows.set_total = 0;
 	shadows.nodes_from = NULL;
 	if (xr_shadow_marking)
@@ -255,7 +263,40 @@ void xr_shadows_note(const struct xr_mesh *mesh, int seen)
 	memcpy(part->scale, mesh->position_scale, sizeof(part->scale));
 	memcpy(part->shift, mesh->position_shift, sizeof(part->shift));
 	memcpy(part->light, mesh->caster_light, sizeof(part->light));
+	part->share = mesh->caster_share;
 	part->away = away;
+}
+
+/* whether one of the view's lights throws shadows */
+int xr_shadow_lamps(void)
+{
+	int index;
+
+	for (index = 0; index < xr_light_count; index++)
+		if (xr_lights[index].casts)
+			return 1;
+	return 0;
+}
+
+/* a part of the level that was just drawn: written down for its lights, which come after the shadows; 0: they need not wait */
+static int shadow_keep(const struct xr_mesh *mesh)
+{
+	const unsigned long at = shadows.level_count;
+	struct xr_mesh *kept;
+
+	if (!xr_shadow_marking || at >= SHADOW_LEVEL_PARTS || !xr_shadow_lamps() || !light_passes(mesh, 0, xr_light_count, 1))
+		return 0;
+	kept = &shadows.room->level[at];
+	*kept = *mesh;
+	memcpy(shadows.room->level_projection[at], mesh->view_projection, sizeof(shadows.room->level_projection[at]));
+	kept->view_projection = shadows.room->level_projection[at];
+	if (mesh->nodes && mesh->node_count)
+	{
+		memcpy(shadows.room->level_nodes[at], mesh->nodes, sizeof(shadows.room->level_nodes[at]));
+		kept->nodes = shadows.room->level_nodes[at];
+	}
+	shadows.level_count++;
+	return 1;
 }
 
 static int shadow_same_place(const struct shadow_part *part, unsigned long a, unsigned long b)
@@ -486,6 +527,29 @@ static void shadow_places(const struct shadow_part *part, const unsigned short *
 	}
 }
 
+/* the light whose shadows are drawn; NULL: the level's own */
+static const struct xr_light *shadow_lamp;
+/* the light the shadows leave goes into the frame's alpha, to be smoothed (xr_soft_draw) */
+static int shadow_soft;
+
+/* how much of a light comes to a place, to compare it with others (as light_passes shows it, its square as about the light) */
+static float shadow_lamp_at(const struct xr_light *light, const float place[3])
+{
+	const float *p = light->position, sum = light->color[0] + light->color[1] + light->color[2];
+	const float x = place[0] - p[0], y = place[1] - p[1], z = place[2] - p[2], square = x * x + y * y + z * z;
+	float power = square / (light->reach * light->reach);
+
+	if (light->cone)
+	{
+		const float along = x * light->ahead[0] + y * light->ahead[1] + z * light->ahead[2];
+
+		if (!(along > 0.0f))
+			return 0.0f;
+		power += 16.0f * light->narrow * light->narrow * (square - along * along) / (along * along);
+	}
+	return power < 4.0f ? sum * sum * (float)exp(-2.0 * power) : 0.0f;
+}
+
 /* a closed volume into the stencil: its far sides behind what is seen counted up, its near ones down */
 static void shadow_push_volume(const float *ring, unsigned long vertices, const unsigned short *out, unsigned long count)
 {
@@ -525,6 +589,8 @@ static int shadow_draw_part(const struct shadow_part *part)
 	unsigned short *out = shadows.room->indices, *slot = shadows.room->of_vertex, *used = shadows.room->next;
 	unsigned long count = 0, index, n, m = 0;
 	const float light_x = part->light[0], light_y = part->light[1], light_z = part->light[2];
+	const float *const lamp = shadow_lamp ? shadow_lamp->position : NULL;
+	const float length = lamp ? 2.0f * shadow_lamp->reach : SHADOW_LENGTH;
 	float *ring;
 
 	if (!table)
@@ -534,6 +600,13 @@ static int shadow_draw_part(const struct shadow_part *part)
 	triangles = list + n;
 	beside = triangles + table->triangle_count * 3UL;
 	shadow_places(part, list, n);
+	for (index = 0; lamp && index < n; index++)
+	{
+		const float x = place[index][0] - lamp[0], y = place[index][1] - lamp[1], z = place[index][2] - lamp[2];
+
+		if (x * x + y * y + z * z < SHADOW_LAMP_NEAR * SHADOW_LAMP_NEAR)
+			return 1;
+	}
 	memset(slot, 0xFF, n * sizeof(slot[0]));
 	/* the triangles that face away from the light (by some degrees: those along it would lie in the volume's own
 	beginning): turned over, and drawn out as they are */
@@ -543,8 +616,9 @@ static int shadow_draw_part(const struct shadow_part *part)
 		const float *p = place[a], *q = place[b], *r = place[c];
 		const float ux = q[0] - p[0], uy = q[1] - p[1], uz = q[2] - p[2], vx = r[0] - p[0], vy = r[1] - p[1], vz = r[2] - p[2];
 		const float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-		const float along = nx * light_x + ny * light_y + nz * light_z;
-		const int faces = along < 0.0f && along * along > 0.01f * (nx * nx + ny * ny + nz * nz);
+		const float to_x = lamp ? lamp[0] - p[0] : light_x, to_y = lamp ? lamp[1] - p[1] : light_y, to_z = lamp ? lamp[2] - p[2] : light_z;
+		const float along = nx * to_x + ny * to_y + nz * to_z, square = lamp ? to_x * to_x + to_y * to_y + to_z * to_z : 1.0f;
+		const int faces = along < 0.0f && along * along > 0.01f * (nx * nx + ny * ny + nz * nz) * square;
 
 		shadows.room->faces[index] = (unsigned char)faces;
 		if (!faces)
@@ -600,8 +674,17 @@ static int shadow_draw_part(const struct shadow_part *part)
 	/* (in the order of the memory: it is write-combined) */
 	for (index = 0; index < 2 * m; index++, ring += 3)
 	{
-		const float *at = place[used[index < m ? index : index - m]], along = index < m ? SHADOW_INSET : SHADOW_LENGTH;
+		const float *at = place[used[index < m ? index : index - m]], along = index < m ? SHADOW_INSET : length;
 
+		if (lamp)
+		{
+			const float x = at[0] - lamp[0], y = at[1] - lamp[1], z = at[2] - lamp[2], share = along / xr_sqrtf(x * x + y * y + z * z);
+
+			ring[0] = at[0] + x * share;
+			ring[1] = at[1] + y * share;
+			ring[2] = at[2] + z * share;
+			continue;
+		}
 		ring[0] = at[0] - light_x * along;
 		ring[1] = at[1] - light_y * along;
 		ring[2] = at[2] - light_z * along;
@@ -619,8 +702,31 @@ it has from where the shadows' light comes */
 static void shadow_receive(const struct shadow_part *part)
 {
 	struct xr_mesh mesh;
+	float light[3], left = 1.0f - (1.0f - SHADOW_LEFT) * part->share;
 	int channel, axis;
 
+	memcpy(light, part->light, sizeof(light));
+	if (shadow_lamp)
+	{
+		/* (from the object's middle; the lights' part of its light, shared out by how much of each comes there) */
+		const float (*rows)[4] = (const float (*)[4])shadows.room->nodes[part->node_row];
+		const float place[3] = { rows[0][3], rows[1][3], rows[2][3] };
+		float all = 0.0f, own = shadow_lamp_at(shadow_lamp, place), length = 0.0f;
+
+		for (axis = 0; axis < xr_light_count; axis++)
+			all += shadow_lamp_at(&xr_lights[axis], place);
+		if (!(own > 0.0f))
+			return;
+		left = 1.0f - (1.0f - part->share) * own / all;
+		for (axis = 0; axis < 3; axis++)
+		{
+			light[axis] = shadow_lamp->position[axis] - place[axis];
+			length += light[axis] * light[axis];
+		}
+		length = 1.0f / xr_sqrtf(length + 1.0e-6f);
+		for (axis = 0; axis < 3; axis++)
+			light[axis] *= length;
+	}
 	/* (as xr_mesh_draw has it: no more nodes, and vertices with a normal) */
 	if (!part->seen || !(part->away < SHADOW_RECEIVE_DISTANCE * SHADOW_RECEIVE_DISTANCE) ||
 		(part->kind == XR_MESH_SKINNED && part->node_count > XR_MESH_SHADE_NODE_MAXIMUM) ||
@@ -646,7 +752,7 @@ static void shadow_receive(const struct shadow_part *part)
 	mesh.reversed_depth = shadows.reversed_depth;
 	mesh.texture_scale[0] = mesh.texture_scale[1] = 1.0f;
 	mesh.color[0] = mesh.color[1] = mesh.color[2] = mesh.color[3] = 1.0f;
-	mesh.combine = XR_COMBINE_MODULATE;
+	mesh.combine = shadow_soft ? XR_COMBINE_COLOR_ALPHA : XR_COMBINE_MODULATE;
 	mesh.blend = XR_BLEND_MULTIPLY;
 	mesh.alpha_test = -1;
 	mesh.depth = XR_DEPTH_READ;
@@ -655,20 +761,95 @@ static void shadow_receive(const struct shadow_part *part)
 	mesh.shade_constants[0][0] = mesh.shade_constants[1][2] = 1.0f;
 	mesh.shade_constants[1][0] = 2.0f;
 	mesh.shade_constants[1][1] = -1.0f;
-	mesh.shade_constants[1][3] = SHADOW_LEFT;
+	mesh.shade_constants[1][3] = left;
 	for (channel = 0; channel < 3; channel++)
 	{
 		for (axis = 0; axis < 3; axis++)
-			mesh.shade_constants[2 + channel][axis] = (SHADOW_LEFT - 1.0f) * part->light[axis];
+			mesh.shade_constants[2 + channel][axis] = (left - 1.0f) * light[axis];
 		mesh.shade_constants[8 + channel][3] = 1.0f;
 	}
 	xr_mesh_draw(&mesh);
 }
 
+/* one light's shadows of the objects noted, into the stencil and on the objects themselves; 0: it throws none */
+static unsigned long shadow_pass(const struct xr_light *lamp)
+{
+	const unsigned long total = shadows.part_count;
+	unsigned long triangles = 0, done = 0, left = total;
+
+	shadow_lamp = lamp;
+	while (left)
+	{
+		unsigned long index, nearest = 0;
+		struct shadow_part part;
+
+		for (index = 1; index < left; index++)
+			nearest = shadows.parts[index].away < shadows.parts[nearest].away ? index : nearest;
+		/* (the drawn ones are kept behind the others, the nearest last, for shadow_receive) */
+		part = shadows.parts[nearest];
+		shadows.parts[nearest] = shadows.parts[--left];
+		shadows.parts[left] = part;
+		if (lamp)
+		{
+			const float (*rows)[4] = (const float (*)[4])shadows.room->nodes[part.node_row];
+			const float place[3] = { rows[0][3], rows[1][3], rows[2][3] };
+
+			if (!(shadow_lamp_at(lamp, place) > 0.0f))
+				continue;
+		}
+		else if (part.light[0] == 0.0f && part.light[1] == 0.0f && part.light[2] == 0.0f)
+			continue;
+		triangles += part.index_count / 3;
+		if (triangles > SHADOW_TRIANGLES || !shadow_draw_part(&part))
+		{
+			shadows.dropped += ++left;
+			break;
+		}
+		done++;
+	}
+	if (done)
+	{
+		unsigned long index = total;
+
+		xr_state_stencil(shadow_soft ? XR_STENCIL_WHERE_COUNTED_ONCE_ALPHA : XR_STENCIL_WHERE_COUNTED_ONCE);
+		while (index-- > left)
+			shadow_receive(&shadows.parts[index]);
+	}
+	return done;
+}
+
+/* over the view, by that stencil */
+static void shadow_rectangle(int stencil, int blend, unsigned long color)
+{
+	const struct xr_viewport *viewport = xr_viewport();
+	struct xr_2d_state state;
+
+	xr_2d_state_default(&state);
+	state.blend = blend;
+	xr_state_stencil(stencil);
+	xr_2d_rectangle(&state, (float)viewport->left, (float)viewport->top, (float)viewport->right,
+		(float)viewport->bottom, 0.0f, 0.0f, 0.0f, 0.0f, color);
+}
+
+/* HALO3_XBOX_SHADOWS with an h (stencil,hard): the edges are the stencil's own */
+static int shadow_hard(void)
+{
+	static int hard = -1;
+
+	if (hard < 0)
+	{
+		const char *text = port_xbox_getenv("HALO3_XBOX_SHADOWS");
+
+		hard = text && strchr(text, 'h') != NULL;
+	}
+	return hard;
+}
+
 /* the shadows of what the view's opaque meshes noted, over the world */
 void xr_game_shadows(void)
 {
-	unsigned long triangles = 0, done = 0, near_ones;
+	unsigned long at;
+	int index, drawn = 0;
 
 	if (!xr_shadow_marking)
 		return;
@@ -679,41 +860,39 @@ void xr_game_shadows(void)
 		shadows.ring_used = 0;
 		xr_fence_wait(shadows.fence[shadows.frame & 1]);
 	}
-	while (shadows.part_count)
+	/* ponytail: the lamps' shadows below keep hard edges: there the stencil holds back light being added, which a smoothed picture
+	cannot; a lamp's light would have to be drawn into a picture of its own first */
+	shadow_soft = shadows.part_count && !shadow_hard() && xr_soft_ready();
+	if (shadow_soft)
+		shadow_rectangle(XR_STENCIL_ALPHA, XR_BLEND_OPAQUE, 0xFFFFFFFFUL);
+	if (shadow_pass(NULL))
 	{
-		unsigned long index, nearest = 0;
-		struct shadow_part part;
+		if (shadow_soft)
+			shadow_rectangle(XR_STENCIL_WHERE_COUNTED_ONCE_ALPHA, XR_BLEND_MULTIPLY, SHADOW_DARKNESS << 24);
+		else
+			shadow_rectangle(XR_STENCIL_WHERE_COUNTED_ONCE, XR_BLEND_MULTIPLY, SHADOW_DARKNESS);
+		drawn = 1;
+	}
+	xr_state_stencil(XR_STENCIL_OFF);
+	if (shadow_soft && drawn)
+		xr_soft_draw();
+	shadow_soft = 0;
+	for (index = 0; index < xr_light_count && (shadows.level_count || xr_shadow_lamps()); index++)
+	{
+		const int counted = xr_lights[index].casts && shadow_pass(&xr_lights[index]);
 
-		for (index = 1; index < shadows.part_count; index++)
-			nearest = shadows.parts[index].away < shadows.parts[nearest].away ? index : nearest;
-		/* (the drawn ones are kept behind the others, the nearest last, for shadow_receive) */
-		part = shadows.parts[nearest];
-		shadows.parts[nearest] = shadows.parts[--shadows.part_count];
-		shadows.parts[shadows.part_count] = part;
-		triangles += part.index_count / 3;
-		if (triangles > SHADOW_TRIANGLES || !shadow_draw_part(&part))
+		xr_state_stencil(counted ? XR_STENCIL_WHERE_NOT_COUNTED : XR_STENCIL_OFF);
+		for (at = 0; at < shadows.level_count; at++)
 		{
-			shadows.dropped += ++shadows.part_count;
-			break;
+			shadows.room->level[at].lamp = 1 + index;
+			xr_mesh_draw(&shadows.room->level[at]);
 		}
-		done++;
+		if (counted)
+			shadow_rectangle(XR_STENCIL_WHERE_COUNTED_ONCE, XR_BLEND_MULTIPLY, 0xFFFFFFFFUL);
+		drawn |= counted;
 	}
-	near_ones = shadows.part_count + done;
-	if (done)
-	{
-		const struct xr_viewport *viewport = xr_viewport();
-		struct xr_2d_state state;
-
-		xr_state_stencil(XR_STENCIL_WHERE_COUNTED_ONCE);
-		while (near_ones-- > shadows.part_count)
-			shadow_receive(&shadows.parts[near_ones]);
+	if (drawn)
 		shadows.fence[shadows.frame & 1] = xr_fence_after_draws();
-		xr_2d_state_default(&state);
-		state.blend = XR_BLEND_MULTIPLY;
-		xr_state_stencil(XR_STENCIL_WHERE_COUNTED);
-		xr_2d_rectangle(&state, (float)viewport->left, (float)viewport->top, (float)viewport->right,
-			(float)viewport->bottom, 0.0f, 0.0f, 0.0f, 0.0f, SHADOW_DARKNESS);
-	}
-	shadows.part_count = 0;
+	shadows.part_count = shadows.level_count = 0;
 	xr_state_stencil(XR_STENCIL_OFF);
 }

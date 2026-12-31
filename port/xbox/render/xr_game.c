@@ -1584,7 +1584,7 @@ void xr_game_shot_exposure(float stops, const float view[2])
 	}
 }
 
-int xr_game_light(const float position[3], const float color[3], float half, const float ahead[3], float slope)
+int xr_game_light(const float position[3], const float color[3], float half, const float ahead[3], float slope, int casts)
 {
 	struct xr_light *light = &xr_lights[xr_light_count];
 	int axis, k;
@@ -1596,6 +1596,7 @@ int xr_game_light(const float position[3], const float color[3], float half, con
 	/* (exp(-x x) is a half at 0.8326) */
 	light->reach = half / 0.8326f;
 	light->cone = slope > 0.0f;
+	light->casts = casts;
 	for (axis = 0; axis < 3; axis++)
 	{
 		light->position[axis] = position[axis];
@@ -2705,8 +2706,9 @@ void xr_game_draw_mesh(const struct xr_game_mesh *source)
 	mesh.own = source->first_person;
 	mesh.caster = xr_shadow_marking && !source->alpha_test && !source->illum_kind &&
 		(source->blend_mode <= 0 || source->blend_mode >= XR_BLEND_COUNT) && !(source->camo > 0.0f) &&
-		(source->shadow_light[0] != 0.0f || source->shadow_light[1] != 0.0f || source->shadow_light[2] != 0.0f);
+		(source->shadow_light[0] != 0.0f || source->shadow_light[1] != 0.0f || source->shadow_light[2] != 0.0f || xr_shadow_lamps());
 	memcpy(mesh.caster_light, source->shadow_light, sizeof(mesh.caster_light));
+	mesh.caster_share = source->shadow_share;
 	if (shadow_only)
 	{
 		if (mesh.caster)

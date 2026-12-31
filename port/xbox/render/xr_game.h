@@ -222,8 +222,9 @@ struct xr_game_mesh
 	they face (xr_game.c, "shading"); what the game's minimum (light_scale) multiplied the light by (1: nothing); and
 	whether the part is drawn in the first-person pass (the player's weapon and arms) */
 	long object_shade;
-	/* (xr_shadows.h) the way to the light it throws its shadow from, one long; zeros: it throws none */
-	float shadow_light[3];
+	/* (xr_shadows.h) the way to the light it throws its shadow from, one long (zeros: the level's light throws none of it), and
+	how much of its light that is; the rest is the view's lights' */
+	float shadow_light[3], shadow_share;
 	float object_sh[3][9];
 	float object_light_boost;
 	long first_person;
@@ -274,9 +275,10 @@ void xr_game_shadows(void);
 int xr_game_shadow_only(int on);
 /* The view's dynamic lights over the level (xr_lights.h), one after the other after xr_game_shot_exposure: where, its colour
 at its middle (radiance in the view's exposure, as the engine's shaders have it), how far off half of that is seen, and
-(slope: a cone's, across it to where half is seen; 0: it shines all round) which way. NULL: none, a new view. Returns 0 when
+(slope: a cone's, across it to where half is seen; 0: it shines all round) which way; casts: the engine gives it a shadow
+(xr_shadows.h). NULL: none, a new view. Returns 0 when
 there is no room for another. */
-int xr_game_light(const float position[3], const float color[3], float half, const float ahead[3], float slope);
+int xr_game_light(const float position[3], const float color[3], float half, const float ahead[3], float slope, int casts);
 /* and what it makes of a thing nothing lights, as the display shows it */
 float xr_game_view_light(void);
 /* how bright a view's last finished picture is, as the Xbox 360's exposure measured it (stops, of linear light): its window

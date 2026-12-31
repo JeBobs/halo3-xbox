@@ -184,6 +184,7 @@ enum xr_combine
 	/* the HUD's chud_meter: one colour and opacity where the texture's blue is at most a level, another where it is
 	more (xr_state_combine_chud_meter); alpha the opacity times the texture's */
 	XR_COMBINE_CHUD_METER,
+	XR_COMBINE_COLOR_ALPHA,    /* (xr_shadows.h) colour, and its blue as the alpha */
 	XR_COMBINE_COUNT
 };
 

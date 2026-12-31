@@ -153,7 +153,7 @@ struct xr_game_mesh
     long object_light_set;
     float object_light[3];
     long object_shade;          // (h3_fpshade) object_sh holds the light's spherical harmonics
-    float shadow_light[3];                                  // (xr_shadows.h)
+    float shadow_light[3], shadow_share;                    // (xr_shadows.h)
     float object_sh[3][9];
     float object_light_boost;   // what the game's minimum (light_scale) multiplied the light by (1: none)
     long first_person;          // drawn in the first-person pass (c_player_view::render_first_person)
@@ -776,7 +776,7 @@ static float port_xbox_object_scale0 = 1.0f;
 
 // The view's dynamic lights (muzzle flashes, explosions, plasma), the game's own list for its shaders: render_objects.cpp's
 // hook. One radiance with the light E of the level's lightmap: the shaders add the two up (diffuse_light + simple_light).
-extern "C" { const simple_light *port_xbox_lights = 0; long port_xbox_light_count = 0; }
+extern "C" { const simple_light *port_xbox_lights = 0; long port_xbox_light_count = 0, port_xbox_light_lamps = 0; }
 
 // What they add to an object's light at a place, as the Xbox 360's shader has it (simple_lights.fx: the falling off, the cone,
 // the cosine), in the spherical harmonics that the object is shaded by: all nine, or a strong light takes light away from the
@@ -850,6 +850,12 @@ static void port_xbox_object_shadow_light(const float sh[3][9], float out[3])
     out[0] = x / length * inverse;
     out[1] = y / length * inverse;
     out[2] = up * inverse;
+}
+
+// how much light a colour of the display is, green the most as the eye has it
+static float port_xbox_seen_light(const float color[3])
+{
+    return 0.3f * powf(color[0], 2.2f) + 0.59f * powf(color[1], 2.2f) + 0.11f * powf(color[2], 2.2f);
 }
 
 static bool port_xbox_object_light_compute(float light[3], float sh[3][9], float *boost, bool first_person)
@@ -2450,6 +2456,7 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
         // (before the dynamic lights: a shadow does not turn with a muzzle's flash)
         if (xr_shadow_marking && draw.object_light_set && g_render_first_person_active == 0)
             port_xbox_object_shadow_light(draw.object_sh, draw.shadow_light);
+        draw.shadow_share = 1.0f;
         if (port_xbox_light_count > 0 && draw.object_light_set && draw.nodes && draw.compression)
         {
             // (the middle of the model's bounds, as its first node carries it)
@@ -2458,7 +2465,13 @@ static void port_xbox_render_mesh_part(const s_mesh *mesh, const s_part *part, i
             for (long row = 0; row < 3; row++, node += 4)
                 place[row] = node[0] * (bounds[4] + 0.5f * bounds[0]) + node[1] * (bounds[5] + 0.5f * bounds[1]) +
                     node[2] * (bounds[6] + 0.5f * bounds[2]) + node[3];
+            const float before[3] = { draw.object_light[0], draw.object_light[1], draw.object_light[2] };
             port_xbox_object_add_lights(draw.object_light, draw.object_sh, place);
+            if (xr_shadow_marking)
+            {
+                const float all = port_xbox_seen_light(draw.object_light);
+                draw.shadow_share = all > 0.0f ? port_xbox_seen_light(before) / all : 1.0f;
+            }
         }
         // (the game fades from the cube map it last had to the one here: the nearer of the two)
         const c_dynamic_cubemap_sample *cubemap = &((const render_lighting *)port_xbox_object_lighting)->cubemap;

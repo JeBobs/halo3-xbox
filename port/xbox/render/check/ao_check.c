@@ -26,7 +26,10 @@ static struct xr_viewport view;
 int rx_gpu_depth_readable(void) { return 1; }
 int xr_in_frame(void) { return 1; }
 int xr_scissor_empty(void) { return 0; }
+void xr_log(const char *format, ...) { (void)format; }
 int xr_game_camera_drawing(void) { return 0; }
+void xr_picture_pass(struct xr_texture *to, const struct xr_texture *from, const long part[4], const struct xr_2d_state *with,
+	unsigned long color) { }   /* (the soft shadows', which are not looked at here) */
 const struct xr_viewport *xr_viewport(void) { return &view; }
 const struct xr_texture *xr_back_buffer_texture(void) { return &frame; }
 const struct xr_texture *xr_depth_buffer_texture(int order) { return &depth[order]; }

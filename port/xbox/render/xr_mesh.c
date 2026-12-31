@@ -1257,6 +1257,12 @@ drawn_with:
 	xr_state_vertex_arrays(formats, offsets);
 
 	/* ---------- the triangles */
+	if (mesh->lamp)
+	{
+		light_passes(mesh, mesh->lamp - 1, mesh->lamp, 0);
+		copy_draw_done();
+		return 1;
+	}
 	push_triangles(mesh);
 	/* (h3_terrain.py) and a terrain's second pass over them */
 	if (terrain && mesh->terrain_layer_count > 0 && mesh->alpha_test < 0 && mesh->blend == XR_BLEND_OPAQUE &&
@@ -1270,8 +1276,8 @@ drawn_with:
 	}
 	meshes.draws++;
 	meshes.indices += mesh->index_count;
-	if (xr_light_count > 0 && mesh->light_takes)
-		light_passes(mesh);
+	if (xr_light_count > 0 && mesh->light_takes && !shadow_keep(mesh))
+		light_passes(mesh, 0, xr_light_count, 0);
 	if (xr_shadow_marking && mesh->caster)
 		xr_shadows_note(mesh, 1);
 	/* (h3_vbcopy.py) */
