@@ -16,7 +16,7 @@ from order_sections import groups, plain
 
 PAGE = 4096
 CODE_PAGES = 2048  # LENT_CODE_PAGES, src/nx_pager.c
-SYMBOL = re.compile(r"\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+([0-9a-f]{8})\s+(?:[fi]\s+)*(\S.*)$")
+SYMBOL = re.compile(r"\s*[0-9a-f]{4}:[0-9a-f]{8}\s+(\S+)\s+(?:0{8})?([0-9a-f]{8})\s+(?:[fi]\s+)*(\S.*)$")
 
 
 def symbols_in(lines, begin, end):

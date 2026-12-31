@@ -10,7 +10,7 @@ Supports two modes:
        Step 2: Compile probe extras (port/probe/extra, overridden by port/xbox/override/extra).
        Step 3: Trial link -> stubgen.exe -> datagen.exe survey -> stubs.obj.
        Step 4: Final link (MSVC link.exe + RXDK libs, xonline.lib NEVER xonlineS.lib)
-               -> SSE alignment check -> patchsubsystem.exe -> imagebld.exe -> xbe_flags.py.
+               -> SSE alignment check -> imagebld.exe -> xbe_flags.py.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -64,6 +64,21 @@ SKIPPED_EXTRAS = {
     "guide_ingame_ui.cpp",
     "ui_mouse.cpp",
 }
+
+
+def for_linker(path: Path) -> str:
+    """A file as the linker and imagebld take it: relative where a path starts with their options' own '/' (Linux)."""
+    return str(path) if os.name == "nt" else os.path.relpath(path)
+
+
+def windows_program(path: Path) -> list[str]:
+    """The kit's own programs: as they are on Windows, with Wine elsewhere."""
+    if os.name == "nt":
+        return [str(path)]
+    wine = shutil.which("wine")
+    if not wine:
+        raise SystemExit(f"ERROR: {path.name} needs Wine here")
+    return [wine, str(path)]
 
 
 def find_linker(explicit: str | None) -> tuple[str, bool]:
@@ -509,7 +524,6 @@ def compile_override_and_extras(
 def finalize_xbe(
     repo: Path,
     rxdk: Path,
-    is_lld: bool,
     exe: Path,
     map_file: Path,
     xbe: Path,
@@ -523,26 +537,28 @@ def finalize_xbe(
             "SSE alignment check",
         )
 
-    patchsub = rxdk / "bin" / "patchsubsystem.exe"
-    if not is_lld and patchsub.is_file():
-        run_checked([str(patchsub), "-i", str(exe), "-s", "0x000E"], "patchsubsystem.exe")
+    # (imagebld takes no other subsystem than the Xbox's, 14, which neither linker knows)
+    with exe.open("r+b") as f:
+        f.seek(0x3C)
+        f.seek(int.from_bytes(f.read(4), "little") + 24 + 68)
+        f.write((14).to_bytes(2, "little"))
 
     title_image = xbe.with_name("title_image.xpr")
     run_checked(
-        [str(rxdk / "bin" / "bundler.exe"), str(repo / "port" / "xbox" / "build" / "title_image.rdf"),
-         "-o", str(title_image), "-h", str(title_image.with_suffix(".h"))],
+        [*windows_program(rxdk / "bin" / "bundler.exe"), for_linker(repo / "port" / "xbox" / "build" / "title_image.rdf"),
+         "-o", for_linker(title_image), "-h", for_linker(title_image.with_suffix(".h"))],
         "bundler.exe",
     )
 
     imagebld = rxdk / "bin" / "imagebld.exe"
     imagebld_cmd = [
-        str(imagebld),
-        f"/IN:{exe}",
-        f"/OUT:{xbe}",
-        f"/MAP:{map_file}",
+        *windows_program(imagebld),
+        f"/IN:{for_linker(exe)}",
+        f"/OUT:{for_linker(xbe)}",
+        f"/MAP:{for_linker(map_file)}",
         f"/TESTNAME:{title}",
         f"/TESTID:0x{title_id}",
-        f"/TITLEIMAGE:{title_image}",
+        f"/TITLEIMAGE:{for_linker(title_image)}",
         "/NOLIBWARN",
         "/NOPRELOAD:BINK",
         "/NOPRELOAD:D3DX",
@@ -611,7 +627,7 @@ def main() -> int:
         map_file = out_dir / "halo3_rxdk_smoke.map"
         xbe = out_dir / "default.xbe"
         rsp = out_dir / "objects.rsp"
-        rsp.write_text("\n".join(f'"{o}"' for o in objs) + "\n", encoding="utf-8")
+        rsp.write_text("\n".join(f'"{for_linker(o)}"' for o in objs) + "\n", encoding="utf-8")
 
         link_cmd = [
             linker, "/nologo", "/subsystem:windows", "/fixed:no", "/base:0x00010000",
@@ -625,7 +641,7 @@ def main() -> int:
             link_cmd.insert(1, "/merge:.edata=.edataxb")
             link_cmd.insert(1, "/errorlimit:0")
         run_checked(link_cmd, f"{Path(linker).name} ({len(objs)} objects)")
-        finalize_xbe(repo, rxdk, is_lld, exe, map_file, xbe, args.title or "Halo 3 RXDK Smoke", args.title_id)
+        finalize_xbe(repo, rxdk, exe, map_file, xbe, args.title or "Halo 3 RXDK Smoke", args.title_id)
         if args.deploy:
             deploy_xbe(xbe, map_file, Path(args.deploy))
         return 0
@@ -658,7 +674,7 @@ def main() -> int:
         key = os.path.normcase(str(o))
         all_objs.append(subst.get(key, o))
     rsp = out / "objects.rsp"
-    rsp.write_text("\n".join(f'"{o}"' for o in all_objs) + "\n", encoding="utf-8")
+    rsp.write_text("\n".join(f'"{for_linker(o)}"' for o in all_objs) + "\n", encoding="utf-8")
 
     order_file = repo / "port" / "xbox" / "build" / "function-order.txt"
     run_checked([sys.executable, str(repo / "port" / "xbox" / "tools" / "order_sections.py"), str(rsp), str(order_file)],
@@ -677,15 +693,22 @@ def main() -> int:
     if is_lld:
         base_link.insert(1, "/merge:.edata=.edataxb")
         base_link.insert(1, "/errorlimit:0")
+        base_link.insert(1, "/demangle:no")     # (the names of undefined symbols as undefined-known.txt has them)
+        # (LLD 21 crashes where dsound.lib or d3d8.lib merges three sections into its own, the uninitialised one among them;
+        # the command line's order goes before the library's)
+        base_link[1:1] = ["/merge:DSOUND_URW=.data", "/merge:D3D_URW=.data"]
 
     # Trial link to discover undefined symbols
     trial_exe = out / "trial.exe"
     trial_log = out / "trial.log"
     trial_cmd = [*base_link, "/force:unresolved", "/force:multiple", f"/out:{trial_exe}", f"@{rsp}", *libs]
+    trial_exe.unlink(missing_ok=True)
     print(f"[rxdk] trial link ({len(all_objs)} objects)...")
     trial_res = subprocess.run(trial_cmd, text=True, capture_output=True)
     trial_text = (trial_res.stdout or "") + "\n" + (trial_res.stderr or "")
     trial_log.write_text(trial_text, encoding="utf-8")
+    if trial_res.returncode not in (0, 1) and not trial_exe.is_file():      # (a crash: the list of undefined symbols may be cut short)
+        raise SystemExit(f"ERROR: the trial link ended with {trial_res.returncode:#x}: {trial_log}")
 
     undefined = parse_msvc_undefined(trial_text)
     if is_lld:
@@ -753,11 +776,11 @@ def main() -> int:
     final_cmd = [*base_link]
     if args.retail:     # (the units under override/ replace the game's own: the first definition is the one)
         final_cmd.append("/force:multiple")
-    final_cmd += [f"/map:{map_file}", f"/out:{exe}", f"@{rsp}", str(stubs_obj), *libs]
+    final_cmd += [f"/map:{map_file}", f"/out:{exe}", f"@{rsp}", for_linker(stubs_obj), *libs]
     run_checked(final_cmd, f"final {Path(linker).name} ({len(all_objs) + 1} objects)")
     run_checked([sys.executable, str(repo / "port" / "xbox" / "tools" / "lent_range.py"), str(exe), str(map_file), str(rsp), str(order_file)],
         "lent_range.py")
-    finalize_xbe(repo, rxdk, is_lld, exe, map_file, xbe, args.title or "Halo 3", args.title_id)
+    finalize_xbe(repo, rxdk, exe, map_file, xbe, args.title or "Halo 3", args.title_id)
     if args.deploy:
         deploy_xbe(xbe, map_file, Path(args.deploy))
     return 0

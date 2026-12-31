@@ -37,6 +37,17 @@ set(halo3_backend_flags
     -Wno-comment -Wno-ignored-pragma-intrinsic
     -Wno-missing-prototype-for-cc -Wno-incompatible-library-redeclaration
     "SHELL:-include rxdk_compat.h")
+# The kit's headers name one another without regard to capitals. Where file names have them (Linux), clang looks these up in a
+# list that has not (HALO3_XBOX_HEADER_LIST=ON: on Windows too, to try it).
+option(HALO3_XBOX_HEADER_LIST "Find the RXDK's headers through a list without regard to capitals" OFF)
+if(HALO3_XBOX_HEADER_LIST OR NOT CMAKE_HOST_WIN32)
+  file(GLOB_RECURSE halo3_rxdk_headers "${HALO3_RXDK_DIR}/include/*")
+  list(TRANSFORM halo3_rxdk_headers REPLACE "(.+)" "{ 'type': 'file', 'name': '\\1', 'external-contents': '\\1' }")
+  list(JOIN halo3_rxdk_headers ",\n" halo3_rxdk_headers)
+  file(CONFIGURE OUTPUT "${CMAKE_BINARY_DIR}/rxdk-headers.yaml"
+    CONTENT "{ 'version': 0, 'case-sensitive': 'false', 'roots': [\n@halo3_rxdk_headers@\n] }\n" @ONLY)
+  list(APPEND halo3_backend_flags "SHELL:-ivfsoverlay \"${CMAKE_BINARY_DIR}/rxdk-headers.yaml\"")
+endif()
 set(halo3_nxdk_includes ${halo3_backend_includes})
 set(halo3_nxdk_system_includes ${halo3_backend_system_includes})
 set(halo3_nxdk_defines ${halo3_backend_defines})

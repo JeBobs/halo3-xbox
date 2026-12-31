@@ -54,9 +54,11 @@ def main() -> int:
         failures += 1
 
     print("\nHeaders:")
+    # (the kit's file names have capitals: String.h, XTL.h)
+    present = {p.relative_to(inc_dir).as_posix().lower() for p in inc_dir.rglob("*")}
     for hdr in REQUIRED_HEADERS:
         p = inc_dir / hdr
-        ok = p.is_file()
+        ok = hdr.lower() in present
         check_item(f"include/{hdr}", ok, str(p) if ok else "MISSING")
         if not ok:
             failures += 1
