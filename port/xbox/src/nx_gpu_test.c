@@ -221,8 +221,15 @@ void nx_renderer_configure(void)
 	nx_memory_status(&total, &available);
 	/* (2 MB: with 3D textures capped at 64 texels a side the main menu and its lobbies use under 1 MB of it,
 	and a converted map's textures are drawn where they lie, outside it) */
-	xr_set_texture_cache_bytes(total > 80UL * 1024 * 1024 || xbox_pool_leaves_low_memory() ? 2UL * 1024 * 1024 :
-		512UL * 1024);
+	{
+		/* (HALO3_XBOX_TEXTURE_CACHE_KB: to look at what 128 MB have, the occlusion and the shadows' soft edges, on a console of
+		64 MB, in a level with memory to spare; HALO3_XBOX_POOL_MARGIN_MB has to leave it out of the pool) */
+		const char *text = port_xbox_getenv("HALO3_XBOX_TEXTURE_CACHE_KB");
+		const unsigned long asked = text ? strtoul(text, NULL, 10) : 0;
+
+		xr_set_texture_cache_bytes(asked >= 512 && asked <= 8192 ? asked * 1024UL :
+			total > 80UL * 1024 * 1024 || xbox_pool_leaves_low_memory() ? 2UL * 1024 * 1024 : 512UL * 1024);
+	}
 }
 
 void nx_renderer_selftest(void)

@@ -356,8 +356,7 @@ int nx_gpu_start(unsigned long push_buffer_size)
 
     /* The ambient occlusion (render/xr_ao.h) reads the depth buffer as a texture, and only the depth unit can undo the
      * compression: its tile again without it. A tile has to be off before it is set.
-     * (Off unless asked for: not seen on a console yet, and what the depth costs without its compression not measured.
-     * Then: on where xbox_memory_small() is 0.) */
+     * (Off unless asked for: it takes 9.5 ms a frame on a console (render/SKY.md).) */
     if (g_float_z && setting_or("HALO3_XBOX_AO", 0))
     {
         D3DTILE tile;
@@ -506,6 +505,24 @@ int nx_gpu_count(unsigned long slot, unsigned long *pixels)
     if (D3DDevice_GetVisibilityTestResult(slot, &count, NULL) != D3D_OK)
         return 0;
     *pixels = count;
+    return 1;
+}
+
+/* (IDirect3DDevice8::GetVisibilityTestResult: the time a test was completed is there for timing what lies between two) */
+void nx_gpu_stamp(unsigned long slot)
+{
+    nx_gpu_count_begin();
+    nx_gpu_count_end(slot);
+}
+
+int nx_gpu_stamped(unsigned long slot, unsigned long long *nanoseconds)
+{
+    UINT count = 0;
+    ULONGLONG at = 0;
+
+    if (D3DDevice_GetVisibilityTestResult(slot, &count, &at) != D3D_OK)
+        return 0;
+    *nanoseconds = at;
     return 1;
 }
 

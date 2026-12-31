@@ -50,4 +50,9 @@ The files say how each works. Both are for 128 MB (1 MB and 0.8 MB) and off unle
 `HALO3_XBOX_SHADOWS=stencil` or the SHADOWS row of the settings). The occlusion reads the depth buffer as a texture, so
 `rx_gpu.cpp` takes the compression off its tile when it is on. The shadows of the level's own light have smoothed edges
 (`xr_soft_draw`; `HALO3_XBOX_SHADOWS=stencil,hard` leaves them as the stencil has them); a lamp's have hard ones. **It does nothing in xemu**, which keeps a float depth buffer as
-fixed point, and it has **not been seen on a console yet**; `check/ao_check.c` runs its passes over a made scene.
+fixed point; `check/ao_check.c` runs its passes over a made scene.
+
+What they cost on a console, by the GPU's own clock (`HALO3_XBOX_GPU_TIMES=1` puts it into the log every 150 frames): the glow
+1.4 to 1.6 ms a frame; the occlusion 9.5 ms; the shadows 21 ms in a cutscene's close-up, 4 more with its lamps' (the GPU's waits
+for the processor counted). So the last two stay an option, and 64 MB have neither: their texture cache is 512 KB
+(`HALO3_XBOX_TEXTURE_CACHE_KB=2048` with `HALO3_XBOX_POOL_MARGIN_MB=13120` shows them there, in a level with memory to spare).

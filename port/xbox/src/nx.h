@@ -271,6 +271,9 @@ for them: 0 while they are not there */
 void nx_gpu_count_begin(void);
 void nx_gpu_count_end(unsigned long slot);
 int nx_gpu_count(unsigned long slot, unsigned long *pixels);
+/* the GPU's clock when it has done everything pushed so far, into a slot (64 to 127; not between the two above) */
+void nx_gpu_stamp(unsigned long slot);
+int nx_gpu_stamped(unsigned long slot, unsigned long long *nanoseconds);
 /* the text console back on the display, for a report after a failure */
 void nx_gpu_show_console(void);
 /* when the display first showed the game's frames (nx_microseconds's clock); 0 before that */

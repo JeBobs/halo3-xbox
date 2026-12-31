@@ -40,6 +40,21 @@ void xr_frame_begin(void);
 /* the frame to the display at the next vertical blank; waits for the GPU to
 have drawn the frame before this one (the CPU stays at most a frame ahead) */
 void xr_frame_end(void);
+
+/* HALO3_XBOX_GPU_TIMES=1: how long the GPU takes over a frame and over its effects, into the log every five seconds. A mark at a
+place of the frame: what was drawn since the mark before belongs to it */
+enum xr_time
+{
+	XR_TIME_BEGIN,
+	XR_TIME_WORLD,
+	XR_TIME_OCCLUSION,
+	XR_TIME_SHADOWS,
+	XR_TIME_REST,        /* the see-through things */
+	XR_TIME_GLOW,
+	XR_TIME_END,         /* the first person's weapon and the HUD */
+	XR_TIME_COUNT
+};
+void xr_time_mark(int mark);
 int xr_in_frame(void);
 /* frames ended so far */
 unsigned long xr_frame_count(void);

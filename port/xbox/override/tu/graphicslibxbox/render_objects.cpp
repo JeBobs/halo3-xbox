@@ -188,6 +188,7 @@ extern "C" void xr_game_screen_filter(const float *channels, const float *filter
 extern "C" void xr_game_glow(float point, float inherent, float intensity, const float large[3], const float medium[3],
     const float small[3]);
 extern "C" void xr_game_sun_glow(const float strengths[3]);
+extern "C" void xr_time_mark(int mark);     // (xr.h: enum xr_time)
 extern "C" int xr_game_sky_is_gradient(void);
 extern "C" int xr_game_sky_layers(void);               // (HALO3_XBOX_SKY=layers: port/xbox/render/SKY.md)
 extern "C" const void *port_xbox_sky_materials;        // (render_mesh.cpp's hook)
@@ -3023,9 +3024,12 @@ void c_player_view::render()
 #ifdef PORT_XBOX_RENDER
         // the ambient occlusion and the optional stencil shadows of the objects, over the opaque picture
         // (port/xbox/render/xr_ao.h, xr_shadows.h)
+        xr_time_mark(1);
         if (!game_is_ui_shell() && !xbox_probe('a'))
             xr_ao_draw();
+        xr_time_mark(2);
         xr_game_shadows();
+        xr_time_mark(3);
 #endif
 #ifndef PORT_XBOX_RENDER
         // DROPPED: the lightmap shadows (the console has those above), and the dynamic lights' passes over the lit buffers
@@ -3175,11 +3179,13 @@ void c_player_view::render()
                 const char *text = getenv("HALO3_XBOX_GLOW");
                 glows = text && *text >= '0' && *text <= '9' ? *text - '0' : 1;
             }
+            xr_time_mark(4);
             if (glows && !xbox_probe('b'))
                 xr_game_glow(fx.bloom_intensity * raised, fx.bloom_threshold, fx.bloom_brightness, &fx.color_balance.red,
                     &fx.color_contrast.red, &fx.color_saturation.red);
             if (!game_is_ui_shell())
                 xr_game_sun_glow(glow);
+            xr_time_mark(5);
             xr_game_screen_filter(screen_effect.channels, &screen_effect.color_filter.red, &screen_effect.color_floor.red);
         }
 #else

@@ -1940,6 +1940,68 @@ static void slow_frame_line(unsigned long long now, unsigned long frame_microsec
 	last_gpu = gpu;
 }
 
+/* ---------- the GPU's times (HALO3_XBOX_GPU_TIMES=1) */
+
+#define TIME_FRAMES 4                    /* (its answers are asked for that many frames later) */
+#define TIME_SLOT 64UL
+static struct
+{
+	int on;
+	unsigned char given[TIME_FRAMES][XR_TIME_COUNT];
+	unsigned long long sums[XR_TIME_COUNT];
+	unsigned long frames;
+} times = { -1 };
+
+void xr_time_mark(int mark)
+{
+	const unsigned long ring = core.frames % TIME_FRAMES;
+
+	/* (a frame's first view alone) */
+	if (times.on <= 0 || !core.in_frame || times.given[ring][mark])
+		return;
+	times.given[ring][mark] = 1;
+	nx_gpu_stamp(TIME_SLOT + ring * XR_TIME_COUNT + (unsigned long)mark);
+}
+
+/* what the marks of the frame four before say, and this frame's first */
+static void time_frame(void)
+{
+	unsigned char *const given = times.given[core.frames % TIME_FRAMES];
+	unsigned long long at[XR_TIME_COUNT];
+	int mark, all = 1;
+
+	if (times.on < 0)
+	{
+		const char *text = port_xbox_getenv("HALO3_XBOX_GPU_TIMES");
+
+		times.on = text && text[0] == '1';
+	}
+	if (!times.on)
+		return;
+	for (mark = 0; mark < XR_TIME_COUNT; mark++)
+		all = all && given[mark] &&
+			nx_gpu_stamped(TIME_SLOT + core.frames % TIME_FRAMES * XR_TIME_COUNT + (unsigned long)mark, &at[mark]);
+	if (all)
+	{
+		for (mark = 1; mark < XR_TIME_COUNT; mark++)
+			times.sums[mark] += at[mark] - at[mark - 1];
+		if (++times.frames == 150)
+		{
+			unsigned long us[XR_TIME_COUNT], whole = 0;
+
+			for (mark = 1; mark < XR_TIME_COUNT; mark++)
+				whole += us[mark] = (unsigned long)(times.sums[mark] / (150ULL * 1000ULL));
+			xr_log("gpu times: a frame %lu us: the world %lu, occlusion %lu, shadows %lu, the see-through %lu, the glow %lu, "
+				"the rest %lu", whole, us[XR_TIME_WORLD], us[XR_TIME_OCCLUSION], us[XR_TIME_SHADOWS], us[XR_TIME_REST],
+				us[XR_TIME_GLOW], us[XR_TIME_END]);
+			memset(times.sums, 0, sizeof(times.sums));
+			times.frames = 0;
+		}
+	}
+	memset(given, 0, XR_TIME_COUNT);
+	xr_time_mark(XR_TIME_BEGIN);
+}
+
 void xr_frame_begin(void)
 {
 	if (core.in_frame || !xr_start())
@@ -1992,6 +2054,7 @@ void xr_frame_begin(void)
 	/* (sent at every frame's start, whatever was sent before: nothing else need have left the window clip as it was) */
 	core.scissor_known = 0;
 	xr_reset_scissor();
+	time_frame();
 	if (core.frames == 0)
 		nx_log_breadcrumb("xr_frame_begin: target and scissor pushed");
 }
@@ -2002,6 +2065,7 @@ void xr_frame_end(void)
 
 	if (!core.in_frame)
 		return;
+	xr_time_mark(XR_TIME_END);
 	core.in_frame = 0;
 	if (core.frames == 0)
 		nx_log_breadcrumb("xr_frame_end: pushing fence and calling D3DDevice_Swap");
