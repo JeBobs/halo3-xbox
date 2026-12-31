@@ -130,6 +130,10 @@ python port\xbox\build\link-xbox-rxdk.py --retail local\reference\default.pe
 
 One program serves both consoles: it looks at how much memory there is.
 
+On **Linux** the same commands should do, with the kit's `xbox` folder in `RXDK_LIBS`, LLVM's `lld-link` for Visual Studio's
+`link.exe` and Wine for the kit's `imagebld.exe` and `bundler.exe`. The parts were tried on Windows (the program `lld-link`
+links plays, and the sources compile against a copy of the kit in a case-sensitive folder), not yet on a Linux machine.
+
 ### Maps and a disc
 
 The converter does the rest. Give it the program you built, for each console you want to make a disc for:
@@ -148,7 +152,8 @@ python port\xbox\converter\converter_main.py --cli "Halo 3.iso" --console 64 --f
 
 To run from the hard disk, copy the folder's files to the console, for example to `E:\Games\Halo 3`. Settings go into
 `halo3-xbox.txt` beside `default.xbe` (for example `HALO3_XBOX_FPS_COUNTER=1`, `HALO3_XBOX_FOV=90`,
-`HALO3_XBOX_AI_THROTTLE=1`); a `halo3.ini` works too, as on the PC port. D-pad up and Y together show or hide the frame
+`HALO3_XBOX_AI_THROTTLE=1`; `HALO3_XBOX_720P=1` for 1280x720 with 128 MB, component cables and 720p allowed in the
+dashboard); a `halo3.ini` works too, as on the PC port. D-pad up and Y together show or hide the frame
 counter at any time.
 
 With NXLauncher (its FTP server and remote port) on the console,

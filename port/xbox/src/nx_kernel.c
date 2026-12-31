@@ -771,6 +771,19 @@ void nx_startup(void)
 		return;
 	started = 1;
 	nx_startup_screen();
+	/* 720p, if asked for: before the pool, which leaves its picture the room */
+	{
+		const char *setting = port_xbox_getenv("HALO3_XBOX_720P");
+
+		if (setting && setting[0] == '1')
+		{
+			char line[200];
+
+			nx_video_upgrade_hd(1);
+			snprintf(line, sizeof(line), "halo3-xbox: HALO3_XBOX_720P=1: %s\n", nx_video_notice());
+			nx_print(line);
+		}
+	}
 	/* (the I/O lock before any thread can race to make it) */
 	pending_lock_initialize();
 	/* the game's pool before anything else takes memory (only the frame
@@ -1936,6 +1949,22 @@ the GPU reads (its glyph cache for all text, 512x512; the particle queue; the de
 run alone, pbkit's frame buffers and the renderer's buffers used it up, the glyph cache's texture got no memory and
 the text cache was never made: no text at all on the tester's console (disc 39). */
 #define RUNTIME_RUN_KEPT 0x00800000UL
+/* 720p: two frame buffers and a depth buffer of 3,600 KB each, for the 480 lines' four of 1,200 KB. The pool is 1 MB less for it,
+not 6: the multiplayer maps leave no more of it than that, their resources' own tables (1.1 MB) counted. 5 MB of the run kept for
+later pay for it: with all of it kept 6.8 MB stayed free in a match, now 1.7 (a 64 MB console plays with 1). */
+#define HD_PICTURE_MORE (nx_video_physical_height() > 480 ? 6000UL * 1024UL : 0UL)
+#define HD_RUNTIME_LESS (nx_video_physical_height() > 480 ? 5120UL * 1024UL : 0UL)
+/* and those three (10,800 KB) with Direct3D's push buffer in one run, held until Direct3D is started: single pages other threads
+took of it left enough memory but no run, in one start of the menu of three, and CreateDevice crashes where it finds none */
+#define HD_PICTURE_RUN (11776UL * 1024UL)
+static void *hd_picture_run;
+
+void xbox_hd_picture_run_release(void)
+{
+	if (hd_picture_run)
+		MmFreeContiguousMemory(hd_picture_run);
+	hd_picture_run = NULL;
+}
 /* what the kernel's virtual memory keeps after the pool's single pages: the heaps and the stacks (the game commits a
 couple of megabytes beyond its image) */
 #define POOL_VIRTUAL_MARGIN 0x00400000UL
@@ -1999,13 +2028,13 @@ static int reserve_pool_gathered(unsigned long total_pages)
 	unsigned long virtual_size = 0, whole, front = 0;
 	char text[320];
 
-	limit = free_before > POOL_OUTSIDE_RESERVE ? free_before - POOL_OUTSIDE_RESERVE : 0;
+	limit = free_before > POOL_OUTSIDE_RESERVE + HD_PICTURE_MORE ? free_before - POOL_OUTSIDE_RESERVE - HD_PICTURE_MORE : 0;
 	if (limit > POOL_JOIN_TARGET)
 		limit = POOL_JOIN_TARGET;
-	kept = MmAllocateContiguousMemoryEx(LOW_RUN_KEPT, 0, XBOX_PHYSICAL_HIGHEST, 4096, PAGE_READWRITE);
+	kept = MmAllocateContiguousMemoryEx(LOW_RUN_KEPT + HD_PICTURE_MORE, 0, XBOX_PHYSICAL_HIGHEST, 4096, PAGE_READWRITE);
 	/* (below 64 MB as well: the tester's Cerbios kernel, like the retail one, gives no contiguous memory above it; disc
 	40 tried there first, then took this run from the low blocks and the main menu no longer fitted) */
-	kept_more = MmAllocateContiguousMemoryEx(RUNTIME_RUN_KEPT, 0, XBOX_PHYSICAL_HIGHEST, 4096, PAGE_READWRITE);
+	kept_more = MmAllocateContiguousMemoryEx(RUNTIME_RUN_KEPT - HD_RUNTIME_LESS, 0, XBOX_PHYSICAL_HIGHEST, 4096, PAGE_READWRITE);
 	gather_pieces(pieces, &count, &total, limit, HIGH_MEMORY_BEGIN, top);
 	high = total;
 	high_count = count;
@@ -2038,6 +2067,8 @@ static int reserve_pool_gathered(unsigned long total_pages)
 		MmFreeContiguousMemory(kept);
 	if (kept_more)
 		MmFreeContiguousMemory(kept_more);
+	if (HD_PICTURE_MORE)
+		hd_picture_run = MmAllocateContiguousMemoryEx(HD_PICTURE_RUN, 0, XBOX_PHYSICAL_HIGHEST, 4096, PAGE_READWRITE);
 	for (i = 1; i < count; i++)
 		if (pieces[i].size > pieces[last].size)
 			last = i;

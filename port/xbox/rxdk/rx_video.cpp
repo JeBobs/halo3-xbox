@@ -26,7 +26,6 @@ static int g_configured = 0;
 static int g_widescreen = 0;
 static int g_progressive = 0;
 static int g_high_definition = 0;
-static int g_low_memory_hd = 0;
 static unsigned long g_phys_width = 640;
 static unsigned long g_phys_height = 480;
 static char g_notice[160];
@@ -71,7 +70,7 @@ void nx_video_apply_widescreen(void)
 {
     if (!g_configured)
         nx_video_configure();
-    if (g_widescreen)
+    if (g_widescreen && !g_high_definition)
         AvSendTVEncoderOption((PVOID)VIDEO_BASE_ADDR, AV_OPTION_WIDESCREEN, TRUE, NULL);
 }
 
@@ -87,6 +86,11 @@ int nx_video_upgrade_hd(int wanted)
     if (!wanted)
         return g_high_definition;
 
+    if (console_has_64_mb())
+    {
+        snprintf(g_notice, sizeof(g_notice), "720p unavailable (it takes a console with 128 MB)");
+        return 0;
+    }
     DWORD avpack = XGetAVPack();
     DWORD standard = XGetVideoStandard();
     if (avpack != XC_AV_PACK_HDTV || standard == XC_VIDEO_STANDARD_PAL_I ||
@@ -98,9 +102,9 @@ int nx_video_upgrade_hd(int wanted)
 
     g_high_definition = 1;
     g_progressive = 1;
+    g_widescreen = 1;
     g_phys_width = 1280;
     g_phys_height = 720;
-    g_low_memory_hd = console_has_64_mb() || !nx_high_memory_available();
     snprintf(g_notice, sizeof(g_notice), "720p");
     return 1;
 }
@@ -136,16 +140,6 @@ unsigned long nx_video_logical_width(void)
 unsigned long nx_video_physical_height(void)
 {
     return g_phys_height;
-}
-
-int nx_video_low_memory_hd(void)
-{
-    return g_low_memory_hd;
-}
-
-unsigned long nx_video_hd_texture_cache_bytes(void)
-{
-    return console_has_64_mb() ? 0x900000UL : 0xA00000UL;
 }
 
 /* ---- Pre-D3D boot/crash framebuffer backing (hal/video.h) ---- */
