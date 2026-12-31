@@ -646,6 +646,15 @@ static int is_host_texture(const void *header)
 	return 0;
 }
 
+const unsigned long *xr_bitmap_after(const void *header)
+{
+	struct s_port_d3d_texture_source described;
+
+	if (!header || header == (const void *)-1 || !xr_texture_source_get(header, &described) || !described.base)
+		return NULL;
+	return (const unsigned long *)((const unsigned char *)described.base + described.desc.width * described.desc.height);
+}
+
 struct xr_texture *xr_bitmap_texture(const void *header)
 {
 	struct s_port_d3d_texture_source described;

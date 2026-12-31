@@ -651,14 +651,18 @@ static unsigned long sky_dome_at(const float *direction)
 	float light[3];
 	int channel, k;
 
-	if (sky_model.dome >> 30 != 1)
+	if (sky_model.dome >> 30 == 2)
 		return 0xFF000000UL;
 	for (channel = 0; channel < 3; channel++)
 	{
 		light[channel] = 0.0f;
 		for (k = 0; k < 9; k++)
 			light[channel] += basis[k] * sky_model.light[channel][k];
-		light[channel] = light[channel] < 0.0f ? 0.0f : light[channel] * (float)(sky_model.dome >> (16 - 8 * channel) & 255UL) / 255.0f;
+		{
+			const float root = (float)(sky_model.dome >> (16 - 8 * channel) & 255UL) / 255.0f;
+
+			light[channel] = light[channel] < 0.0f ? 0.0f : light[channel] * root * root;
+		}
 	}
 	return xr_fog_sky_surface(direction, light);
 }
@@ -767,6 +771,128 @@ static void sky_panorama(void)
 		if (!seen)
 			continue;
 		xr_2d_draw(&state, XR_TRIANGLE_STRIP, strip, 2 * PANORAMA_COLUMNS);
+		game.frame_draws++;
+	}
+}
+
+/* The sky's stars. The game tiles a picture of single texels over the dome, each about half a pixel here: in the sky's picture they
+would be smears. The converter carries them to their places in the sky and lists the brightest behind that picture's bytes
+(h3x_skybake.py, star_list), and each is a point of light here, spread over the four pixels it lies between. */
+static void sky_stars(void)
+{
+#define STARS_AT_ONCE 24
+#define STARS_SIDE 16
+	/* what the display shows of the light left in the weakest channel, and in the one between, by how coloured a star is */
+	static const float tints[4][2] = { { 0.967f, 0.984f }, { 0.896f, 0.950f }, { 0.818f, 0.914f }, { 0.730f, 0.877f } };
+	static struct xr_texture *point;
+	static int tried;
+	static float sines[256 + 64], shades[64], shades_of[2];
+	static unsigned long shades_over;
+	const struct xr_viewport *viewport = xr_viewport();
+	const float half_width = (float)(viewport->right - viewport->left) * 0.5f, half_height = (float)(viewport->bottom - viewport->top) * 0.5f;
+	const float middle_x = (float)viewport->left + half_width, middle_y = (float)viewport->top + half_height;
+	const float of_pixel = 57.2957795f * 57.2957795f * sky_camera.tan_x * sky_camera.tan_y / (half_width * half_height);
+	const float edge = 1.0f / xr_sqrtf(1.0f + sky_camera.tan_x * sky_camera.tan_x + sky_camera.tan_y * sky_camera.tan_y) - 0.04f;
+	const unsigned long *stars;
+	struct xr_screen_vertex corners[4 * STARS_AT_ONCE];
+	struct xr_2d_state state;
+	unsigned long star, count = 0;
+	int k;
+
+	if (!sky_model.picture || !(sky_model.dome >> 30 == 3 || (sky_model.dome >> 30 == 2 && (sky_model.dome & 1UL))))
+		return;
+	stars = xr_bitmap_after(sky_model.picture);
+	if (!stars || stars[0] >> 16 != 0x5354UL)
+		return;
+	if (!tried)
+	{
+		unsigned long texels[STARS_SIDE * STARS_SIDE];
+
+		tried = 1;
+		for (k = 0; k < STARS_SIDE * STARS_SIDE; k++)
+		{
+			const float x = ((float)(k % STARS_SIDE) + 0.5f) * (2.0f / STARS_SIDE) - 1.0f, y = ((float)(k / STARS_SIDE) + 0.5f) * (2.0f / STARS_SIDE) - 1.0f;
+
+			/* (a pixel's share of a star's light, as the display's value) */
+			texels[k] = 0xFF000000UL | (unsigned long)(255.0 * pow((double)((1.0f - (x < 0.0f ? -x : x)) * (1.0f - (y < 0.0f ? -y : y))), 1.0 / 2.2)) * 0x010101UL;
+		}
+		for (k = 0; k < 256 + 64; k++)
+			sines[k] = (float)sin((double)k * (6.2831853 / 256.0));
+		point = xr_texture_create(STARS_SIDE, STARS_SIDE, 1, XR_FORMAT_A8R8G8B8);
+		if (point)
+			xr_texture_write(point, 0, texels, STARS_SIDE * 4);
+	}
+	if (!point)
+		return;
+	if (shades_of[0] != sky_light || shades_of[1] != of_pixel || shades_over != sky_model.zenith)
+	{
+		/* a star of each strength over the sky that is there, with the exposure and this view's pixels */
+		const double behind = pow((double)(sky_model.zenith >> 8 & 255UL) / 255.0 * sky_light, 2.2), light = pow((double)sky_light, 2.2) / of_pixel;
+
+		for (k = 0; k < 64; k++)
+		{
+			const double shown = behind + light * pow(2.0, (double)k / 3.0 - 19.0);
+
+			shades[k] = (float)(255.0 * (pow(shown < 1.0 ? shown : 1.0, 1.0 / 2.2) - pow(behind < 1.0 ? behind : 1.0, 1.0 / 2.2)));
+		}
+		shades_of[0] = sky_light;
+		shades_of[1] = of_pixel;
+		shades_over = sky_model.zenith;
+	}
+	xr_2d_state_default(&state);
+	state.space = XR_SPACE_PIXELS;
+	state.blend = XR_BLEND_ADDITIVE;
+	state.texture = point;
+	for (star = 1; star <= (stars[0] & 0xFFFFUL); star++)
+	{
+		const unsigned long word = stars[star], turn = word >> 20, up = word >> 9 & 2047UL, hue = word & 7UL;
+		const float shade = shades[word >> 3 & 63UL], *tint = tints[hue < 4 ? 3 - hue : hue - 4];
+		float level, way[3], ahead, across, above, x, y;
+		unsigned long color;
+
+		if (shade < 3.0f)
+			break;      /* (the brightest are first) */
+		/* roughly first: most are not in the view */
+		level = sines[((up >> 4) + 192UL & 255UL) + 64];
+		way[0] = sines[(turn >> 4) + 64] * level;
+		way[1] = sines[turn >> 4] * level;
+		way[2] = sines[(up >> 4) + 192UL & 255UL];
+		if (way[0] * sky_camera.forward[0] + way[1] * sky_camera.forward[1] + way[2] * sky_camera.forward[2] < edge)
+			continue;
+		level = (float)cos((double)((float)up * (3.1415927f / 2047.0f) - 1.5707963f));
+		way[0] = (float)cos((double)((float)turn * (6.2831853f / 4096.0f))) * level;
+		way[1] = (float)sin((double)((float)turn * (6.2831853f / 4096.0f))) * level;
+		way[2] = (float)sin((double)((float)up * (3.1415927f / 2047.0f) - 1.5707963f));
+		ahead = way[0] * sky_camera.forward[0] + way[1] * sky_camera.forward[1] + way[2] * sky_camera.forward[2];
+		across = way[0] * sky_camera.right[0] + way[1] * sky_camera.right[1] + way[2] * sky_camera.right[2];
+		above = way[0] * sky_camera.up[0] + way[1] * sky_camera.up[1] + way[2] * sky_camera.up[2];
+		if (ahead < 0.05f || across > ahead * sky_camera.tan_x || across < -ahead * sky_camera.tan_x || above > ahead * sky_camera.tan_y ||
+			above < -ahead * sky_camera.tan_y)
+			continue;
+		x = middle_x + half_width * across / (ahead * sky_camera.tan_x);
+		y = middle_y - half_height * above / (ahead * sky_camera.tan_y);
+		color = 0xFF000000UL | (unsigned long)(shade * tint[1]) << 8 |
+			(unsigned long)(hue < 4 ? shade * tint[0] : shade) << 16 | (unsigned long)(hue < 4 ? shade : shade * tint[0]);
+		for (k = 0; k < 4; k++)
+		{
+			struct xr_screen_vertex *const corner = &corners[4 * count + k];
+
+			corner->u = k == 1 || k == 2 ? 1.0f : 0.0f;
+			corner->v = k >= 2 ? 1.0f : 0.0f;
+			corner->x = x + 2.0f * corner->u - 1.0f;
+			corner->y = y + 2.0f * corner->v - 1.0f;
+			corner->color = color;
+		}
+		if (++count == STARS_AT_ONCE)
+		{
+			xr_2d_draw(&state, XR_QUADS, corners, 4 * count);
+			game.frame_draws++;
+			count = 0;
+		}
+	}
+	if (count)
+	{
+		xr_2d_draw(&state, XR_QUADS, corners, 4 * count);
 		game.frame_draws++;
 	}
 }
@@ -916,6 +1042,7 @@ void xr_game_sky_gradient(float forward_up)
 			xr_2d_draw(&state, XR_TRIANGLE_STRIP, grid, 2 * SKY_COLUMNS);
 			game.frame_draws++;
 		}
+		sky_stars();
 		sky_panorama();
 		return;
 	}

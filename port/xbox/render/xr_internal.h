@@ -540,6 +540,8 @@ struct xr_texture *xr_bitmap_texture(const void *header);
 /* why a header has no texture: 0 it has one, 1 the header describes none, 2 its data is not in memory, 3 a format or
 kind this renderer does not read, 4 anything else (the cache without room); *format is its Xbox 360 format */
 int xr_bitmap_texture_missing(const void *header, unsigned long *format);
+/* the words the converter put behind a one-level DXT5 picture (a byte a texel), or NULL */
+const unsigned long *xr_bitmap_after(const void *header);
 /* (h3_terrain.py) A terrain's blend map as the renderer draws its layers: a texture (A8R8G8B8, all its levels,
 sides that are powers of two, at most 64) whose red, green and blue are the shares of the layers slots[0] to [2]
 (0 to 3: the map's red to alpha; -1 none) in the sum of the layers that are on (bit n of layers: the map's channel n),

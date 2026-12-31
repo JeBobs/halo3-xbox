@@ -222,7 +222,10 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
                 raise SystemExit("--sky-elevation: with --sky-own-light 64 degrees, from 0 to 63 under the horizon")
             word = (1 if dome else 2) << 30 | int(-made["low"]) << 24
             for shift, channel in zip((16, 8, 0), dome[0] if dome else ()):
-                word |= round(min(max(channel, 0), 1) * 255) << shift
+                word |= round(min(max(channel, 0), 1) ** 0.5 * 255) << shift       # (its root: a night's is a thousandth)
+            with open(picture[:-4] + ".stars", "rb") as f:
+                stars = f.read()        # (behind the picture's bytes: xr_game.c, sky_stars)
+            word |= (2 << 30 if dome else 1) if stars else 0
             materials = m.block(m.at(m.tag_addresses[tag], 0x64 + 0x84) + 0x48, 0x24)
             if materials.count < 2 or struct.unpack_from(">II", m.tags, materials.offset(1) + 4) != (0, 0):
                 log(f"sky {short}: no room for its dome's word: left out")
@@ -261,6 +264,9 @@ def make(m, textures, parts, retail, cuts, options, log, taken=()):
                 f.write(h3x_native.lay_out_level("DXT5", width, height, rows_, False))
         with open(encoded, "rb") as f:
             data = f.read()
+        if options.sky_own_light and stars:
+            data += stars
+            log(f"sky {short}: {len(stars) // 4 - 1} stars")
         host = pool.pop()
         options.sky_hosts = getattr(options, "sky_hosts", ()) + ((host.resource, tag),)
         # (loaded where the sky's own model was)

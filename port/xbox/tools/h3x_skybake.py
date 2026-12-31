@@ -193,6 +193,7 @@ def main():
         ca, sa, ce, se = np.cos(az), np.sin(az), np.cos(el), np.sin(el)
         colour = np.zeros((H, W, 3), np.float32); alpha = np.zeros((H, W), np.float32); depth = np.full((H, W), np.inf)
         behind = np.ones((H, W, 3), np.float32) if o.own_light else None      # (how much of the console's own dome each layer lets through)
+        stars = []      # (of each layer with a texture of stars: their directions, their light, and how much of it the layers before it let through)
         linear = lambda text: (np.array([int(text[k:k + 2], 16) for k in (0, 2, 4)], np.float32) / 255) ** 2.2 / o.light
         sea = o.sea.split(",") if o.sea else None
         if sea: sea = (sea[0], linear(sea[1]), linear(sea[2]), float(sea[3]))
@@ -202,11 +203,14 @@ def main():
         light = model = h3x_skylight.model_light(m, tag) if o.own_light else None; air = view[2] if view else None; dome = None
         for q in opaque + blended:
             if any(x in q["name"] for x in skip) or only and not any(x in q["name"] for x in only): continue
-            x = q["m"]; bl = x["options"][7]; tex = x["textures"]; con = x["constants"]; inner = False
+            x = q["m"]; bl = x["options"][7]; tex = x["textures"]; con = x["constants"]; inner = False; points = None
+            if o.own_light and "self_illum_map" in tex and x["options"][6] in (1, 5, 7, 8):
+                r = reader_of(*tex["self_illum_map"][:2]); points = texture_points(r) if r else None
             def look(n, u, v, texels):
                 if n not in tex: return None
                 r = reader_of(tex[n][0], tex[n][1])
                 if r is None: return None
+                if n == "self_illum_map" and points is not None: texels = 1 / 16      # (its stars are in the list: here their light is a haze)
                 f = con.get(n, (1, 1, 0, 0)); return r.at(u * f[0] + f[2], v * f[1] + f[3], texels * max(abs(f[0]) * r.w, abs(f[1]) * r.h), False)
             if o.own_light and "dome" in q["name"] and len(q["tri"]):
                 # a dome's mean colour is the console's to draw (its light changes smoothly over it); what differs from that, a
@@ -225,11 +229,17 @@ def main():
                         u, v = UV[over].T; none = np.zeros((len(u), 1), np.float32)
                         lit, glow = (shade(dict(x, light=light_), look, u, v, 1.0, len(u))[0] for light_ in (none + 1, none))
                         mean = np.average(lit - glow, axis=0, weights=size)
-                if dome is None or len(q["tri"]) > dome[0]: dome = (len(q["tri"]), (np.clip(mean, 0, 1) * 255).round() / 255)
+                if dome is None or len(q["tri"]) > dome[0]: dome = (len(q["tri"]), ((np.sqrt(np.clip(mean, 0, 1)) * 255).round() / 255) ** 2)      # (as h3x_sky.py's word holds it)
                 print("  the dome", q["name"], "is", mean.round(3), "alone" if plain else "and painted")
                 if plain: continue
                 inner = True
             P, UV, N = q["pos"][q["tri"]] - eye, q["uv"][q["tri"]], q["normal"][q["tri"]]
+            if points is not None:
+                f = con.get("self_illum_map", (1, 1, 0, 0)); way, uv, light_ = placed(points, P, UV * f[:2] + f[2:]); uv = (uv - f[2:]) / f[:2]; n = len(way)
+                part, al = shade(dict(x, light=np.zeros((n, 1), np.float32)), lambda name, *at: None if name == "self_illum_map" else look(name, *at), uv[:, 0], uv[:, 1], 1 / 1024, n)
+                light_ = light_ * part * (al[:, None] if bl == 3 else 1)
+                if air: light_ = light_ * air.at(eye[2], way[:, 2], np.full(n, q["far"]), way @ air.way)[0]
+                stars.append((way, light_ * o.light, np.ones((H, W), np.float32)))
             for t in range(len(P)):
                 A, B, C = P[t]; r = np.linalg.norm(P[t], axis=1)
                 e_ = np.degrees(np.arcsin(np.clip(P[t][:, 2] / np.maximum(r, 1e-9), -1, 1)))
@@ -284,6 +294,7 @@ def main():
                     if o.own_light:
                         cover = 1 - al[:, None] if bl in (3, 5) else rgb * (2 if bl == 4 else 1) if bl in (2, 4) else 1.0 - (bl == 0)
                         colour[gy, gx] = colour[gy, gx] * cover + (rgb * al[:, None] if bl == 3 else 0 if bl in (2, 4) else rgb); behind[gy, gx] *= cover
+                        for s_ in stars[:len(stars) - (points is not None)]: s_[2][gy, gx] *= np.mean(cover, -1) if np.ndim(cover) else cover
                         if bl == 0: depth[gy, gx] = tt
                         if bl in (0, 3, 5) and not inner: alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - (1 if bl == 0 else al))
                     elif bl == 0:
@@ -295,6 +306,7 @@ def main():
                     elif bl == 3:      # (colour is kept premultiplied by the picture's alpha)
                         colour[gy, gx] = colour[gy, gx] * (1 - al[:, None]) + rgb * al[:, None]; alpha[gy, gx] = 1 - (1 - alpha[gy, gx]) * (1 - al)
                     elif bl in (2, 4): colour[gy, gx] *= np.clip(rgb * (2 if bl == 4 else 1), 0, 2)
+        with open("%s_%d.stars" % (o.prefix, number), "wb") as f: f.write(star_list(stars, el0, el1, dome is None))
         done = []; exposure = o.light
         if o.own_light:
             # a dark sky is painted as bright as it can be (the console brings it back down): the shots that show one turn it up
@@ -330,6 +342,62 @@ def main():
             with open("%s_%d.json" % (o.prefix, number), "w") as f: json.dump(dict(dome=dome and [dome[1].tolist()], eye=list(eye), low=el0,
                                                                                                sun=sun.tolist(), toward=toward.tolist(), stops=stops), f)
         print("  wrote", number, name, "alpha mean %.3f" % alpha.mean(), flush=True)
+
+
+STARS = 2047
+
+
+def texture_points(r):
+    """(u, v, their light in shares of the whole texture's area) if it is nothing but points of light (stars, a texel or two each), or None"""
+    if hasattr(r, "points"): return r.points
+    r.points = None; u, v = np.meshgrid((np.arange(r.w) + 0.5) / r.w, (np.arange(r.h) + 0.5) / r.h)
+    t = np.asarray(r.at(u.ravel(), v.ravel(), 1.0, False)).reshape(r.h, r.w, 4)[..., :3]; top = t.max(-1)
+    if r.w < 128 or r.h < 128 or top.max() < 0.05: return None
+    if top[:r.h // 8 * 8, :r.w // 8 * 8].reshape(r.h // 8, 8, r.w // 8, 8).mean((1, 3)).max() * 6 > top.max(): return None
+    near = [np.roll(t, (dy, dx), (0, 1)) for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+    # (the brightest of nine; of two alike the first)
+    first = np.all([top > near[k].max(-1) if k < 4 else top >= near[k].max(-1) for k in range(9)], 0) & (top > 0.01)
+    r.points = u[first], v[first], np.sum(near, 0)[first] / (r.w * r.h)
+    return r.points
+
+
+def placed(points, P, UV):
+    """(directions, texture coordinates, light times square degrees) of a tiled texture's points on the triangles P that wear it at UV"""
+    pu, pv, light = points; ways, uvs, lights = [np.zeros((0, 3))], [np.zeros((0, 2))], [np.zeros((0, 3))]
+    for p, t in zip(P, UV):
+        e1, e2 = t[1] - t[0], t[2] - t[0]; det = e1[0] * e2[1] - e1[1] * e2[0]
+        if abs(det) < 1e-9: continue
+        low, high = np.floor(t.min(0)).astype(int), np.floor(t.max(0)).astype(int)
+        i, j = (g.ravel() for g in np.meshgrid(np.arange(low[0], high[0] + 1), np.arange(low[1], high[1] + 1)))
+        u, v = (pu[:, None] + i).ravel() - t[0, 0], (pv[:, None] + j).ravel() - t[0, 1]
+        a, b = (u * e2[1] - v * e2[0]) / det, (v * e1[0] - u * e1[1]) / det
+        hit = np.nonzero((a >= 0) & (b >= 0) & (a + b < 1))[0]
+        if not len(hit): continue
+        at = p[0] + a[hit, None] * (p[1] - p[0]) + b[hit, None] * (p[2] - p[0]); far = np.linalg.norm(at, axis=1, keepdims=True); way = at / far
+        # (the part of the sky the texture takes there)
+        size = np.abs(way @ np.cross(p[1] - p[0], p[2] - p[0]))[:, None] / far ** 2 / abs(det) * math.degrees(1) ** 2
+        ways.append(way); uvs.append(np.stack([u[hit], v[hit]], 1) + t[0]); lights.append(light[hit // len(i)] * size)
+    return np.concatenate(ways), np.concatenate(uvs), np.concatenate(lights)
+
+
+def star_list(stars, el0, el1, everywhere):
+    """The brightest of them, for the renderer to draw as points (xr_game.c, sky_stars): a word how many (over 'ST'), then a word each: round
+    (12 bits), up (11), the light in thirds of a stop from 2^-19 of white times square degrees (6), from blue to red (3)"""
+    rows = [np.zeros((0, 7))]
+    for way, light, clear in stars:
+        H, W = clear.shape; up = np.degrees(np.arcsin(np.clip(way[:, 2], -1, 1))); y = ((el1 - up) / (el1 - el0) * H).astype(int)
+        x = ((math.pi - np.arctan2(way[:, 1], way[:, 0])) / (2 * math.pi) * W).astype(int) % W; inside = (y >= 0) & (y < H)
+        rows.append(np.concatenate([way, light, np.where(inside, clear[np.clip(y, 0, H - 1), x], 1)[:, None]], 1)[(up >= el0) | everywhere])
+    # (chosen by what is seen of them, listed by their own light: the picture goes over them)
+    s = np.concatenate(rows); seen = s[:, 3:6].max(1) * s[:, 6]; s = s[np.argsort(-seen, kind="stable")[:min(STARS, (seen > 2 ** -19.0).sum())]]
+    s = s[np.argsort(-s[:, 3:6].max(1), kind="stable")]; power = s[:, 3:6].max(1)
+    if len(s) < 16: return b""
+    turn = np.round(np.arctan2(s[:, 1], s[:, 0]) / (2 * math.pi) * 4096).astype(int) & 4095
+    up = np.clip(np.round((np.arcsin(np.clip(s[:, 2], -1, 1)) / math.pi + 0.5) * 2047), 0, 2047).astype(int)
+    bright = np.clip(np.round(3 * (np.log2(power) + 19)), 0, 63).astype(int)
+    hue = np.clip(np.round(3.5 + 7 * (s[:, 3] - s[:, 5]) / power), 0, 7).astype(int)
+    words = np.concatenate([[len(s) | 0x5354 << 16], turn << 20 | up << 9 | bright << 3 | hue]).astype("<u4")
+    return words.tobytes()
 
 
 def strips(y0, y1, width, whole=1):
@@ -381,6 +449,16 @@ def self_check():
     assert np.abs(c * a + (1 - a) * under - whole).max() < 2e-3
     between = (c[7] + c[8]) / 2 * (a[7] + a[8]) / 2 + (1 - (a[7] + a[8]) / 2) * under[7]
     assert (between < np.maximum(whole[7], whole[8]) + 0.012).all(), (between - np.maximum(whole[7], whole[8])).max()
+    # a texture of three stars, four times over a square of the sky: the light of the list is the light of the square
+    class Stars:
+        w = h = 128; picture = np.zeros((128, 128, 4))
+        def at(self, u, v, texels, _): return self.picture[(v % 1 * 128).astype(int), (u % 1 * 128).astype(int)]
+    Stars.picture[(5, 70, 99), (9, 64, 20), :3] = (1, 1, 1), (0.5, 0.5, 1), (1, 0.4, 0.3)
+    square = np.array([[10, -1, -1], [10, 1, -1], [10, 1, 1], [10, -1, 1.0]]); uv = np.array([[0, 0], [2, 0], [2, 2], [0, 2.0]]); tri = np.array([[0, 1, 2], [0, 2, 3]])
+    way, _, light = placed(texture_points(Stars()), square[tri], uv[tri]); assert len(way) == 12
+    whole = Stars.picture[..., :3].mean((0, 1)) * math.degrees(0.2) ** 2; assert np.abs(light.sum(0) / whole - 1).max() < 0.03, (light.sum(0), whole)
+    words = np.frombuffer(star_list([(way.repeat(2, 0), light.repeat(2, 0), np.ones((8, 16)))], -8, 56, False), "<u4"); assert words[0] == 0x53540018 and len(words) == 25
+    assert abs(2.0 ** ((words[1] >> 3 & 63) / 3 - 19) / light.max() - 1) < 0.13
 
 
 def cross2(a, b):
