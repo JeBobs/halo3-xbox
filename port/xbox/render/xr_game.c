@@ -2379,13 +2379,14 @@ static void camo_extent(const float *m, int axis, float size, float *low, float 
 	}
 }
 
-/* the least part of width by height, a side, whose picture fits the cache beside its other textures (they took 160 KB of it
-at most so far: 192 are left to them) */
+/* the least part of width by height, a side, whose picture fits the cache beside its other textures: what this frame and the last
+have drawn with (the second camera's picture, the shadows', the glow's), 192 KB at the least */
 static unsigned long picture_divisor(unsigned long width, unsigned long height)
 {
+	const unsigned long busy = xr_texture_cache_busy(), taken = busy > 192UL * 1024UL ? busy : 192UL * 1024UL;
 	unsigned long divisor = 1;
 
-	while (width / divisor * (height / divisor) * 4 + 192 * 1024 > xr_texture_cache_bytes() && divisor < 8)
+	while (width / divisor * (height / divisor) * 4 + taken > xr_texture_cache_bytes() && divisor < 8)
 		divisor++;
 	return divisor;
 }
@@ -2468,11 +2469,12 @@ static void camo_copy(const float *view_projection)
 	const long corner[2] = { viewport->left, viewport->top };
 	const long size[2] = { viewport->right - viewport->left, viewport->bottom - viewport->top };
 	const unsigned long screen[2] = { xr_screen_width(), xr_screen_height() };
-	const unsigned long divisor = picture_divisor(screen[0], screen[1]);
+	unsigned long divisor;
 	long part[4];
 	int axis;
 
-	if (!camo.picture)
+	/* (a size smaller where the room is there, but in pieces) */
+	for (divisor = camo.picture ? 9 : picture_divisor(screen[0], screen[1]); !camo.picture && divisor <= 8; divisor++)
 	{
 		camo.picture = xr_texture_create_evictable(screen[0] / divisor, screen[1] / divisor, 1, XR_FORMAT_X8R8G8B8, &camo.picture);
 		if (camo.picture)

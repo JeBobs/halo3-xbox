@@ -12,6 +12,7 @@ const struct xr_viewport *xr_viewport(void) { return &window; }
 unsigned long xr_screen_width(void) { return 640; }
 unsigned long xr_screen_height(void) { return 480; }
 unsigned long xr_texture_cache_bytes(void) { return cache; }
+unsigned long xr_texture_cache_busy(void) { return 0; }
 unsigned long xr_frame_count(void) { return frame; }
 int xr_mesh_draw(const struct xr_mesh *mesh) { return mesh->camo != NULL; }
 unsigned long xr_texture_width(const struct xr_texture *t) { return t->width; }

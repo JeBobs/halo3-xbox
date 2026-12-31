@@ -308,22 +308,29 @@ static struct xr_texture *free_slot(void)
 	return NULL;
 }
 
-/* the first gap of this many bytes, and the texture below it (NULL: none) */
+/* a gap of this many bytes, and the texture below it (NULL: none): the first, and for the screen's copies, which stay for long, the
+last one's upper end: put among the small ones, one of them left no room for the next */
+#define TEXTURE_LARGE (256UL * 1024UL)
 static unsigned char *find_room(unsigned long bytes, struct xr_texture **below)
 {
-	unsigned char *cursor = cache.base;
+	unsigned char *cursor = cache.base, *room = NULL;
 	struct xr_texture *previous = NULL, *texture;
 
-	for (texture = cache.lowest; texture; previous = texture, texture = texture->higher)
+	for (texture = cache.lowest;; previous = texture, texture = texture->higher)
 	{
-		if ((unsigned long)(texture->memory - cursor) >= bytes)
-			break;
+		unsigned char *const end = texture ? texture->memory : cache.base + cache.bytes;
+
+		if ((unsigned long)(end - cursor) >= bytes)
+		{
+			*below = previous;
+			if (bytes < TEXTURE_LARGE)
+				return cursor;
+			room = end - bytes;
+		}
+		if (!texture)
+			return room;
 		cursor = texture->memory + texture->bytes;
 	}
-	if (!texture && (unsigned long)(cache.base + cache.bytes - cursor) < bytes)
-		return NULL;
-	*below = previous;
-	return cursor;
 }
 
 static void unlink_texture(struct xr_texture *texture)
@@ -348,6 +355,27 @@ static unsigned long frame_now(void)
 	return xr_frame_count() + 1;
 }
 
+unsigned long xr_texture_cache_busy(void)
+{
+	const struct xr_texture *texture;
+	unsigned long bytes = 0;
+
+	for (texture = cache.lowest; texture; texture = texture->higher)
+		if (!texture->owner || texture->used_frame + 1 >= frame_now())
+			bytes += texture->bytes;
+	return bytes;
+}
+
+static void evict(struct xr_texture *texture)
+{
+	/* the GPU may still be drawing with it */
+	xr_fence_wait(texture->fence);
+	*texture->owner = NULL;
+	unlink_texture(texture);
+	texture->in_use = 0;
+	cache.evictions++;
+}
+
 /* the least recently drawn texture that may go; 0 when none may */
 static int evict_one(void)
 {
@@ -364,12 +392,7 @@ static int evict_one(void)
 	}
 	if (!oldest)
 		return 0;
-	/* the GPU may still be drawing with it */
-	xr_fence_wait(oldest->fence);
-	*oldest->owner = NULL;
-	unlink_texture(oldest);
-	oldest->in_use = 0;
-	cache.evictions++;
+	evict(oldest);
 	return 1;
 }
 
@@ -420,6 +443,24 @@ static struct xr_texture *create(unsigned long width, unsigned long height, unsi
 				xr_log("texture cache: no room for %lux%lu (%lu KB): %lu KB of %lu in use, %lu textures", width, height,
 					bytes / 1024, cache.used / 1024, cache.bytes / 1024, cache.count);
 			return NULL;
+		}
+	}
+	/* a small one that stays for good lies as low as it can, whatever has to go for it: in the middle it would part the room of
+	the screen's copies */
+	if (!owner && bytes < TEXTURE_LARGE)
+	{
+		struct xr_texture *low = cache.lowest;
+
+		while (low && low->memory < memory)
+		{
+			if (!low->owner || low->used_frame == frame_now())
+			{
+				low = low->higher;
+				continue;
+			}
+			evict(low);
+			memory = find_room(bytes, &below);
+			low = cache.lowest;
 		}
 	}
 	texture->memory = memory;

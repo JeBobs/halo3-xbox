@@ -1858,6 +1858,7 @@ int xr_start(void)
 	push_depth_clip();
 	load_programs();
 	nx_log_breadcrumb("xr_start: baseline and vertex programs pushed");
+	xbox_hd_run_release(1);
 	if (!xr_texture_cache_start(core.texture_cache_bytes ? core.texture_cache_bytes : XR_DEFAULT_TEXTURE_CACHE_BYTES))
 		xr_log("no memory for the texture cache: textured draws will be plain");
 	nx_log_breadcrumb("xr_start: texture cache initialized");

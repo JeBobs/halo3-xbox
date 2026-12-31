@@ -241,7 +241,7 @@ int nx_gpu_start(unsigned long push_buffer_size)
 
     /* Free the ~1.2 MB boot framebuffer before D3D8 allocates backbuffers/pushbuffer on 64 MB consoles. */
     rx_video_release_boot_fb();
-    xbox_hd_picture_run_release();
+    xbox_hd_run_release(0);
     nx_log_breadcrumb("gpu: boot FB freed, calling Direct3DCreate8");
 
     Direct3D_SetPushBufferSize(push_buffer_size, 32 * 1024);

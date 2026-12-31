@@ -332,8 +332,9 @@ int nx_video_widescreen(void);
 HDTV pack with 720p on in the dashboard, NTSC, 128 MB); once, before the
 game's pool is laid out. Returns whether the mode is 720p */
 int nx_video_upgrade_hd(int wanted);
-/* the run of memory held for 720p's pictures given back, for Direct3D to take */
-void xbox_hd_picture_run_release(void);
+/* the runs of memory held for 720p given back, each right before it is asked for: 0 the pictures', for Direct3D; 1 the texture
+cache's */
+void xbox_hd_run_release(int which);
 /* "720p", or why not, when it was asked for; empty otherwise */
 const char *nx_video_notice(void);
 /* the buffer's columns (640; 1280 at 720p) and the columns the game draws

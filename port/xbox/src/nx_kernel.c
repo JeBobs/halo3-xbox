@@ -1950,20 +1950,25 @@ run alone, pbkit's frame buffers and the renderer's buffers used it up, the glyp
 the text cache was never made: no text at all on the tester's console (disc 39). */
 #define RUNTIME_RUN_KEPT 0x00800000UL
 /* 720p: two frame buffers and a depth buffer of 3,600 KB each, for the 480 lines' four of 1,200 KB. The pool is 1 MB less for it,
-not 6: the multiplayer maps leave no more of it than that, their resources' own tables (1.1 MB) counted. 5 MB of the run kept for
+not 6: the multiplayer maps leave no more of it than that, their resources' own tables (1.1 MB) counted (and a megabyte less of
+their sounds is kept, xbox_sound_kept_bytes). 5 MB of the run kept for
 later pay for it: with all of it kept 6.8 MB stayed free in a match, now 1.7 (a 64 MB console plays with 1). */
-#define HD_PICTURE_MORE (nx_video_physical_height() > 480 ? 6000UL * 1024UL : 0UL)
+#define HD_PICTURE_MORE (nx_video_physical_height() > 480 ? 6384UL * 1024UL : 0UL)
 #define HD_RUNTIME_LESS (nx_video_physical_height() > 480 ? 5120UL * 1024UL : 0UL)
 /* and those three (10,800 KB) with Direct3D's push buffer in one run, held until Direct3D is started: single pages other threads
 took of it left enough memory but no run, in one start of the menu of three, and CreateDevice crashes where it finds none */
 #define HD_PICTURE_RUN (11776UL * 1024UL)
-static void *hd_picture_run;
+/* the renderer's texture cache with the cube maps after it (xr_texture_cache_start): one start in some twenty found no run for it
+and drew without textures. No more than that: 2.7 MB are free at the tightest moment before Direct3D starts, and with 3 MB held
+the menu ran out and hung */
+#define HD_TEXTURE_RUN (2432UL * 1024UL)
+static void *hd_runs[2];
 
-void xbox_hd_picture_run_release(void)
+void xbox_hd_run_release(int which)
 {
-	if (hd_picture_run)
-		MmFreeContiguousMemory(hd_picture_run);
-	hd_picture_run = NULL;
+	if (hd_runs[which])
+		MmFreeContiguousMemory(hd_runs[which]);
+	hd_runs[which] = NULL;
 }
 /* what the kernel's virtual memory keeps after the pool's single pages: the heaps and the stacks (the game commits a
 couple of megabytes beyond its image) */
@@ -2068,7 +2073,10 @@ static int reserve_pool_gathered(unsigned long total_pages)
 	if (kept_more)
 		MmFreeContiguousMemory(kept_more);
 	if (HD_PICTURE_MORE)
-		hd_picture_run = MmAllocateContiguousMemoryEx(HD_PICTURE_RUN, 0, XBOX_PHYSICAL_HIGHEST, 4096, PAGE_READWRITE);
+	{
+		hd_runs[0] = MmAllocateContiguousMemoryEx(HD_PICTURE_RUN, 0, XBOX_PHYSICAL_HIGHEST, 4096, PAGE_READWRITE);
+		hd_runs[1] = MmAllocateContiguousMemoryEx(HD_TEXTURE_RUN, 0, XBOX_PHYSICAL_HIGHEST, 4096, PAGE_READWRITE);
+	}
 	for (i = 1; i < count; i++)
 		if (pieces[i].size > pieces[last].size)
 			last = i;

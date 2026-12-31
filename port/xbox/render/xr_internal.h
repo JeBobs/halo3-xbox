@@ -560,6 +560,8 @@ int xr_texture_mean_color(const struct xr_texture *texture, float mean[3]);
 void xr_bitmap_frame_begin(void);
 void xr_texture_cache_usage(unsigned long *bytes, unsigned long *count, unsigned long *evictions);
 unsigned long xr_texture_cache_bytes(void);
+/* how much of it holds textures that stay for good or were drawn with in this frame or the last */
+unsigned long xr_texture_cache_busy(void);
 /* xr_game.c: the second camera's picture, if this is the game's texture of it; else NULL */
 struct xr_texture *xr_game_camera_picture(const void *texture_header);
 

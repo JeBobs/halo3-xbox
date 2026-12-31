@@ -28,7 +28,7 @@ int port_xbox_shadows_disc(void)
 	return text && (text[0] == '1' || text[0] == 's' || text[0] == 'S');
 }
 
-/* does the menu have the row? Not on a console of 64 MB: the 764 KB they take (render/xr_shadows.h) are not there in a level,
+/* does the menu have the row? Not on a console of 64 MB: the 812 KB they take (render/xr_shadows.h) are not there in a level,
 and the main menu's map does not fit any more when start-up keeps them out of the game's pool */
 int port_xbox_shadows_offered(void)
 {

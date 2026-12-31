@@ -13,6 +13,11 @@ Nothing of it is chosen by hand for a level; it all comes from the map's own tag
 | The picture (DXT5) into the map, in the place of a bump map without data; the dome's word and the sun's two into the sky model's material references | `tools/h3x_sky.py` |
 | The dome's colour (lit and hazed on the console, because the exposure moves), the picture over it, the sun and its glow | `xr_game.c` (`xr_game_sky_model`), `xr_fog.c` (`xr_fog_sky_surface`) |
 
+A night's stars are not in the picture either: the game tiles single texels over the dome, about half a pixel each here. The painter
+carries the brightest 2,047 to their places and lists them behind the picture (8 KB: `star_list`), and `sky_stars` in `xr_game.c`
+draws each as a point of light. The dome's colour is stored as its square root, so that a dark night keeps its steps. Maps and
+program go together: a map from before the stars shows a dome too bright or too dark.
+
 The sun is not in the picture: it is drawn at its own place and size, and its glow is as strong as the share of its pixels that is
 seen (Direct3D's visibility tests).
 
@@ -43,5 +48,6 @@ leaves it out.
 
 The files say how each works. Both are for 128 MB (1 MB and 0.8 MB) and off unless asked for (`HALO3_XBOX_AO=1`,
 `HALO3_XBOX_SHADOWS=stencil` or the SHADOWS row of the settings). The occlusion reads the depth buffer as a texture, so
-`rx_gpu.cpp` takes the compression off its tile when it is on. **It does nothing in xemu**, which keeps a float depth buffer as
+`rx_gpu.cpp` takes the compression off its tile when it is on. The shadows of the level's own light have smoothed edges
+(`xr_soft_draw`; `HALO3_XBOX_SHADOWS=stencil,hard` leaves them as the stencil has them); a lamp's have hard ones. **It does nothing in xemu**, which keeps a float depth buffer as
 fixed point, and it has **not been seen on a console yet**; `check/ao_check.c` runs its passes over a made scene.

@@ -2,8 +2,8 @@
 XR_SHADOWS.H
 
 Stencil shadows of people, weapons and vehicles on the level, after upstream's (its builds 98 to 110), an option: the STENCIL
-SHADOWS row of Settings > Screen Settings, or HALO3_XBOX_SHADOWS=stencil. Off without it: they take some 770 KB and a few
-milliseconds a frame. Included by xr_mesh.c.
+SHADOWS row of Settings > Screen Settings, or HALO3_XBOX_SHADOWS=stencil. Off without it: they take 812 KB, two pictures of
+the texture cache (600 KB, 450 at 720p) and a few milliseconds a frame. Included by xr_mesh.c.
 
 While a view's opaque meshes are drawn, each notes in the stencil whether a pixel is the first person's own weapon's or arms' (0x80:
 they have a view of their own) or the world's (0), and the objects near the eye that a light shines on from one side are written down with their nodes; the player's own body too, which
@@ -19,6 +19,8 @@ how far it faces the light, and the count there is taken off (upstream's way, it
 And the lights the engine gave shadows (render_lights_render_light: a cutscene's lamps): what the level has of them waits until
 its objects are drawn; then, a light at a time, volumes away from where it stands, the objects without that light's share of
 theirs, and the light over the level where nothing was counted.
+
+What the level's own light leaves goes into the frame's alpha first and is smoothed (xr_ao.h, xr_soft_draw).
 */
 
 #define SHADOW_PARTS 96

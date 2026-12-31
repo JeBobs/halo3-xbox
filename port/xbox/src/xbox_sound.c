@@ -773,6 +773,9 @@ unsigned long xbox_sound_kept_bytes(const char *name)
 
 	if (!bytes && !strstr(name, "mainmenu"))
 		bytes = (unsigned long)setting_number("HALO3_XBOX_SOUND_MEMORY_KB", 0, 0, 32768);
+	/* (at 720p a megabyte less: the pool is smaller there, and four multiplayer maps would not fit) */
+	if (nx_video_physical_height() > 480 && bytes > 4096 && !strstr(name, "mainmenu"))
+		bytes -= 1024;
 	bytes = xbox_sound_wanted() ? (bytes << 10) & ~(KEPT_BYTES - 1) : 0;
 	return bytes < KEPT_PLACES * KEPT_BYTES ? bytes : KEPT_PLACES * KEPT_BYTES;
 }
