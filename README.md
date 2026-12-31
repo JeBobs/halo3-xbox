@@ -44,9 +44,12 @@ at once) and a few hours on a slow one, and about 8 GB of free space (multiplaye
   keeps a file of about 104 MB on `E:` (`halo3x.swp`, in the folder with its saves) for what does not fit in memory.
   [port/xbox/SMALL_CONSOLE.md](port/xbox/SMALL_CONSOLE.md) has the details.
 - **Rendering**: the renderer in [port/xbox/render](port/xbox/render) is an NV2A renderer fed from the game's own
-  data: baked lightmaps, the game's own exposure, terrain blending, water, particles, trails and beams, skies, dynamic lights
-  (muzzle flashes, explosions, plasma), glows, lens flares, active camouflage and, as an option on 128 MB, stencil shadows.
-  Textures are about Halo CE's size. It renders at 640x480 with 480p, in 4:3 or 16:9, and has a field-of-view setting.
+  data: baked lightmaps, the game's own exposure, terrain blending, water, particles, trails and beams, each level's
+  own sky and sun, dynamic lights (muzzle flashes, explosions, plasma, a cutscene's lamps), glows, the engine's bloom, lens
+  flares and active camouflage. On 128 MB there are options for stencil shadows (Settings > Screen Settings) and ambient
+  occlusion (`HALO3_XBOX_AO=1`); [port/xbox/render/SKY.md](port/xbox/render/SKY.md) has what they cost. Textures are about
+  Halo CE's size. It renders at 640x480 with 480p, in 4:3 or 16:9, on 128 MB also at 1280x720 (`HALO3_XBOX_720P=1`, with the
+  component cable), and has a field-of-view setting.
 - **Controls**: all six button layouts and four stick layouts of Halo 3, with the bumpers on the WHITE (left) and BLACK
   (right) buttons, and Halo 2's four layouts with places for equipment and for a second weapon. They are under Settings >
   Game Controls, in the main menu and in the pause menu, and so is the field of view (60 to 110 degrees).
@@ -60,7 +63,8 @@ at once) and a few hours on a slow one, and about 8 GB of free space (multiplaye
   (BACK+START). `HALO3_LIVE_SERVER` names the server (`https://slopboxlive.com` unless given; empty: off).
   [port/server](port/server) is a server of your own.
 - **Theater**: films of your multiplayer games are recorded and play back; Settings > THEATER also has all games, or none.
-- **Saves**: profiles, settings and campaign games are kept on the console's hard disk.
+- **Saves**: profiles, settings and the campaign's checkpoints are kept on the console's hard disk: Resume Solo Game goes on
+  from the last one, also after the console was off.
 - **Updates**: [port/xbox/updater](port/xbox/updater) is a small console program that installs and updates the game from a
   server of yours, only the blocks that changed, and can send you a player's log.
 
@@ -167,6 +171,8 @@ With NXLauncher (its FTP server and remote port) on the console,
 - [nxdk](https://github.com/XboxDev/nxdk) and pbkit: the toolchain and GPU push buffer library this port began with.
 - The console layer follows [halo-ce-universal](https://github.com/JackTulli/halo-ce-universal)'s port of Halo CE
   back to the Xbox.
+- [JeBobs](https://github.com/JeBobs): active camouflage, emblems in their colours, the on-screen keyboard, saving the campaign
+  and several other fixes of build 111, taken from [pull request 2](https://github.com/JackTulli/halo3-xbox/pull/2).
 - [xemu](https://xemu.app): the emulator used for most of the testing.
 
 Halo is a trademark of Microsoft. This project is not affiliated with or endorsed by Microsoft, Bungie or 343
