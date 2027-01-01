@@ -148,7 +148,9 @@ the 128 MB ones do too.
 
 ## Building the packages
 
-The converter runs from this folder as it is: `python3 converter_main.py`. The packages add the console
+The converter runs from this folder as it is: `python3 converter_main.py`. It then takes the console program you built
+(`build-xbox-rxdk/xbe/default.xbe`: [README.md](../../../README.md), "Building") where `port/xbox/programs` has none, and builds
+its libraries with `cc`, `gcc` or `clang` ([h3x_cc.py](../tools/h3x_cc.py)). The packages add the console
 programs (`port/xbox/programs/<128mb|128mb-933mhz|128mb-1.1ghz|128mb-1.4ghz|64mb>/default.xbe`: since 1.17.0
 build 111's, which take the maps of 1.15.0 and later: with 1.14.0's campaign maps the larger pictures of the people, the glows and the shine are missing,
 with older ones the new grounds and the round counters too; the 64 MB one goes with the 64 MB maps and the `halo3-xbox.txt` of 1.12.0 or later, and needs the 64 MB
@@ -159,7 +161,7 @@ libraries (`port/xbox/lib`: `h3x_sound_dsp` from [h3x_sound_dsp.c](../tools/h3x_
 `port/sdk/audio/xma_decoder.c`, `h3x_deflate` from [h3x_deflate.c](../tools/h3x_deflate.c) with the zlib
 sources, `h3x_texels` from [h3x_texels.c](../tools/h3x_texels.c) with [stb](../tools/stb)'s headers, built with
 `-ffp-contract=off`, `h3x_lod` from [h3x_lod.c](../tools/h3x_lod.c), built the same way, and `h3x_order` from [h3x_order.cpp](../tools/h3x_order.cpp) with two files of `port/data`, built
-as `build_library` in [h3x_order.py](../tools/h3x_order.py) does). The Windows package is made with Python 3.8 and numpy 1.24, the last ones for Windows 7, and carries the
+all as [h3x_cc.py](../tools/h3x_cc.py) does). The Windows package is made with Python 3.8 and numpy 1.24, the last ones for Windows 7, and carries the
 Universal C Runtime of the Windows SDK, which Windows 7 has only with an update. It is a PyInstaller folder
 (`--windowed --collect-all tkinterdnd2 --collect-data sv_ttk --hidden-import numpy --hidden-import PIL.Image`, with `port/` added as data).
 `tkinterdnd2` (drag and drop) and `sv_ttk` (the dark theme) are optional.

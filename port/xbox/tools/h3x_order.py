@@ -20,7 +20,6 @@ import ctypes
 import hashlib
 import os
 import re
-import shutil
 import struct
 import subprocess
 import sys
@@ -29,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, TOOLS)
+import h3x_cc  # noqa: E402
 import h3x_hash  # noqa: E402
 import h3x_resources as R  # noqa: E402
 from h3x_map import ORDER_MARK, ORDER_MARK_AT, PAGE, MapError, MapFile  # noqa: E402
@@ -43,11 +43,7 @@ COPIES = 0x4000                     # room asked for the copies; the most a map 
 
 def build_library(out):
     """The library, made if it is not there or older than its sources. OSError or CalledProcessError if it cannot be."""
-    if not os.path.exists(out) or any(os.path.getmtime(s) > os.path.getmtime(out) for s in SOURCES + INCLUDED if os.path.exists(s)):
-        static = ["-static"] if sys.platform == "win32" else ["-fPIC"]
-        subprocess.run([shutil.which("c++") or shutil.which("g++") or "c++", "-std=c++17", "-O2", "-shared", *static,
-                        "-DPORT_XBOX=1", "-DPORT_MS_ABI=", "-o", out] + SOURCES, check=True)
-    return out
+    return h3x_cc.build(out, SOURCES, ["-std=c++17", "-DPORT_XBOX=1", "-DPORT_MS_ABI="], INCLUDED)
 
 
 def load_library(path):

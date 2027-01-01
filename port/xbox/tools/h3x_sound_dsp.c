@@ -12,6 +12,7 @@
                 block; a block holds, for each channel in turn, 4 bytes of state (the sample before the block,
                 little-endian int16, then the step index, then 0) and 32 bytes of 4-bit codes, low nibble first.
                 The encoder decodes as it goes, so its state is the decoder's own. */
+#define _USE_MATH_DEFINES /* (M_PI, with Microsoft's headers) */
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -23,7 +24,9 @@
 #include <malloc.h>
 #define h3s_aligned_alloc(alignment, size) _aligned_malloc((size), (alignment))
 #define h3s_aligned_free _aligned_free
+#define EXPORT __declspec(dllexport)
 #else
+#define EXPORT
 #define h3s_aligned_alloc aligned_alloc
 #define h3s_aligned_free free
 #endif
@@ -32,7 +35,7 @@
    (quad: two stereo streams, front and rear; 5.1: three, front, centre and LFE, rear -- their packets interleaved by
    the packets' skip counts), channels: that stream's (1 or 2); out: channels x capacity floats, planar. Returns the
    decoded samples per channel (frames x 512 after the delay, plus the flushed tail), or -1. */
-long h3s_decode_stream(const unsigned char *data, const unsigned *sizes, unsigned chunk_count, unsigned rate,
+EXPORT long h3s_decode_stream(const unsigned char *data, const unsigned *sizes, unsigned chunk_count, unsigned rate,
 	unsigned channels, unsigned stream, float *out, unsigned long capacity)
 {
 	static float samples[2 * XMA_SAMPLES_PER_FRAME];
@@ -84,7 +87,7 @@ full:
 }
 
 /* a mono or stereo sound: its only stream */
-long h3s_decode(const unsigned char *data, const unsigned *sizes, unsigned chunk_count, unsigned rate, unsigned channels,
+EXPORT long h3s_decode(const unsigned char *data, const unsigned *sizes, unsigned chunk_count, unsigned rate, unsigned channels,
 	float *out, unsigned long capacity)
 {
 	return h3s_decode_stream(data, sizes, chunk_count, rate, channels, 0, out, capacity);
@@ -94,7 +97,7 @@ long h3s_decode(const unsigned char *data, const unsigned *sizes, unsigned chunk
    console's stereo output folds its six channels (xaudio_engine.cpp: the centre and the rear at -3 dB into each side,
    the LFE left out); scaled down only where the sum would clip. out: 2 x capacity floats, planar. Returns the samples
    per channel (the longest stream's), or -1 when the front stream does not decode. */
-long h3s_decode_folded(const unsigned char *data, const unsigned *sizes, unsigned chunk_count, unsigned rate,
+EXPORT long h3s_decode_folded(const unsigned char *data, const unsigned *sizes, unsigned chunk_count, unsigned rate,
 	unsigned streams, float *out, unsigned long capacity)
 {
 	float *part = (float *)malloc(2 * capacity * sizeof(float)), peak = 0.0f;
@@ -143,7 +146,7 @@ long h3s_decode_folded(const unsigned char *data, const unsigned *sizes, unsigne
 }
 
 /* frames XMA frames hold in one chunk's data (stream 0): its sample count is this x 512 */
-long h3s_frame_count(const unsigned char *data, unsigned bytes)
+EXPORT long h3s_frame_count(const unsigned char *data, unsigned bytes)
 {
 	xma_cursor cursor;
 	long frames = 0;
@@ -165,7 +168,7 @@ static double sinc(double x)
 #define PHASES 1024
 /* what a sound has over a frequency: the loudest 50 ms of that against the loudest 50 ms of the whole, as a ratio of
 their energies (an eighth order Butterworth high pass; windows every 25 ms) */
-double h3s_treble(const float *in, long count, double rate, double from)
+EXPORT double h3s_treble(const float *in, long count, double rate, double from)
 {
 	static const double q[4] = { 0.50979558, 0.60134489, 0.89997622, 2.5629154 };
 	double b[4], a1[4], a2[4], z1[4] = { 0 }, z2[4] = { 0 };
@@ -209,7 +212,7 @@ double h3s_treble(const float *in, long count, double rate, double from)
 	return all_most > 0.0 ? high_most / all_most : 0.0;
 }
 
-long h3s_resample(const float *in, long count, double rate_in, double rate_out, float *out, long capacity)
+EXPORT long h3s_resample(const float *in, long count, double rate_in, double rate_out, float *out, long capacity)
 {
 	static float table[PHASES + 1][2 * TAPS];
 	double ratio = rate_out / rate_in, cutoff = ratio < 1.0 ? ratio * 0.95 : 0.95;
@@ -256,7 +259,7 @@ long h3s_resample(const float *in, long count, double rate_in, double rate_out, 
 c_xaudio_reverb_voice_effect with the settings its environment voice is made with), sample by sample: brought to an even
 level (a 5 ms average) for a curve that bends its peaks, the line's own level given back, 1.6 times; then its equalizer
 (radio_qn, sdk/audio/waves_bypass.c: low cut 1037 Hz, a bell of 3 dB at 2327 Hz, high cut 5301 Hz). */
-void h3s_radio(float *samples, long count)
+EXPORT void h3s_radio(float *samples, long count)
 {
 	static const double band[3][3] = { { 4, 1037.0, 0.0 }, { 0, 2327.0, 2.7 }, { 3, 5301.0, 0.0 } };
 	const double x = -0.33, y = 0.54, z = 0.54, knee = 0.88, most = 1.26, level = 0.57;
@@ -352,7 +355,7 @@ static int adpcm_step(int *predictor, int *index, int code)
 
 /* in: planar floats (channels x stride), frames of them; out: (frames + 63) / 64 blocks of 36 bytes a channel.
    Returns the bytes written. Each code is the one of the 16 whose decoded sample is nearest the input. */
-long h3s_adpcm(const float *in, long stride, unsigned channels, long frames, unsigned char *out)
+EXPORT long h3s_adpcm(const float *in, long stride, unsigned channels, long frames, unsigned char *out)
 {
 	int predictor[2] = { 0, 0 }, index[2] = { 0, 0 };
 	long block, written = 0, blocks = (frames + 63) / 64;
@@ -402,7 +405,7 @@ long h3s_adpcm(const float *in, long stride, unsigned channels, long frames, uns
 }
 
 /* the console's decoder, for the tool's own check: blocks back to planar floats */
-long h3s_adpcm_decode(const unsigned char *in, unsigned channels, long frames, float *out, long stride)
+EXPORT long h3s_adpcm_decode(const unsigned char *in, unsigned channels, long frames, float *out, long stride)
 {
 	long block, blocks = (frames + 63) / 64, read = 0;
 	unsigned c;

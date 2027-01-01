@@ -60,12 +60,11 @@ import ctypes
 import fnmatch
 import os
 import re
-import shutil
 import struct
-import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import h3x_cc  # noqa: E402
 from h3x_map import MapError, MapFile  # noqa: E402
 import h3x_resources  # noqa: E402
 
@@ -229,10 +228,8 @@ def dsp():
     sources = [os.path.join(HERE, "h3x_sound_dsp.c"),
                os.path.join(HERE, "..", "..", "sdk", "audio", "xma_decoder.c")]
     out = os.environ.get("H3X_SOUND_LIB") or os.path.join(os.environ.get("H3X_SOUND_BUILD", HERE), "h3x_sound_dsp.so")
-    if not os.environ.get("H3X_SOUND_LIB") and (
-            not os.path.exists(out) or any(os.path.getmtime(s) > os.path.getmtime(out) for s in sources)):
-        subprocess.run([shutil.which("cc") or shutil.which("gcc") or "cc", "-O2", "-shared", "-fPIC", "-DPORT_MS_ABI=", "-I", os.path.dirname(sources[1]),
-                        "-o", out] + sources + ["-lm"], check=True)
+    if not os.environ.get("H3X_SOUND_LIB"):
+        h3x_cc.build(out, sources, ["-DPORT_MS_ABI=", "-I", os.path.dirname(sources[1])])
     lib = ctypes.CDLL(out)
     lib.h3s_decode.restype = ctypes.c_long
     lib.h3s_decode.argtypes = [ctypes.c_char_p, ctypes.POINTER(ctypes.c_uint), ctypes.c_uint, ctypes.c_uint,

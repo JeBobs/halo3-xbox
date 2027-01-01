@@ -110,7 +110,7 @@ You need 64-bit Windows and:
   `RXDK_LIBS` to its `xbox` folder)
 - Visual Studio's C++ build tools (its x86 `link.exe`)
 - [LLVM](https://releases.llvm.org) (Clang), CMake, Ninja and [Odin](https://odin-lang.org), all on the `PATH`
-- Python 3.10 or newer
+- Python 3.10 or newer, with numpy and Pillow for the converter (`python -m pip install numpy pillow`)
 - your Halo 3 for Xbox 360 disc image (`.iso`)
 
 In a command prompt in this folder:
@@ -140,12 +140,10 @@ links plays, and the sources compile against a copy of the kit in a case-sensiti
 
 ### Maps and a disc
 
-The converter does the rest. Give it the program you built, for each console you want to make a disc for:
+The converter does the rest. In a clone of this repository it takes the program you built above, and builds its own small
+libraries with the same Clang (the release packages have all of them in them). `--console 128` is for a console with 128 MB:
 
 ```bat
-mkdir port\xbox\programs\64mb port\xbox\programs\128mb
-copy build-xbox-rxdk\xbe\default.xbe port\xbox\programs\64mb
-copy build-xbox-rxdk\xbe\default.xbe port\xbox\programs\128mb
 python port\xbox\converter\converter_main.py --cli "Halo 3.iso" --console 64 --folder "Halo 3 Xbox" --iso "Halo 3 Xbox.iso"
 ```
 

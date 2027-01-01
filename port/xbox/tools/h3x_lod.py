@@ -18,11 +18,11 @@ whatever the retail ones are.
 """
 import ctypes
 import os
-import shutil
 import struct
-import subprocess
 import sys
 from array import array
+
+import h3x_cc
 
 MARK = (0x4C4F, 0x4453)
 ERRORS = (0.025,)       # of half the model's diagonal: the levels, the finest first. (0.015 and 0.04 cost Halo's models twice as much)
@@ -41,10 +41,7 @@ def library():
         path, source = os.environ.get("H3X_LOD_LIB"), os.path.join(near, "h3x_lod.c")
         if not path:
             path = os.path.join(near, "h3x_lod" + (".dll" if sys.platform == "win32" else ".so"))
-            if not os.path.exists(path) or os.path.getmtime(source) > os.path.getmtime(path):
-                static = ["-static"] if sys.platform == "win32" else ["-fPIC"]
-                subprocess.run([shutil.which("cc") or shutil.which("gcc") or "cc", "-O2", "-shared", *static, "-o", path, source, "-lm"],
-                               check=True)
+            h3x_cc.build(path, [source])
         _library = ctypes.CDLL(os.path.abspath(path))
         _library.h3x_lod_levels.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
                                             ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,

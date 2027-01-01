@@ -42,6 +42,7 @@ sys.path.insert(0, TOOLS)
 sys.path.insert(0, HERE)
 
 import disc_source  # noqa: E402
+import h3x_cc       # noqa: E402
 import lanes        # noqa: E402
 import recipes      # noqa: E402
 import xex_salt     # noqa: E402
@@ -199,39 +200,34 @@ def prebuilt_library(name):
         return None
 
 
+def console_program(job):
+    """default.xbe for the job's console: the package's, else the one built from these sources (README.md, "Building"; one
+    program serves both consoles)."""
+    path = os.path.join(ROOT, *recipes.PROGRAMS[(job.console, job.cpu)].split("/"))
+    built = os.path.normpath(os.path.join(ROOT, "..", "..", "build-xbox-rxdk", "xbe", "default.xbe"))
+    if os.path.exists(path):
+        return path
+    if job.cpu == 733 and os.path.exists(built):
+        return built
+    raise ConvertError("The console program (default.xbe) is missing. It is not in the source code: build it first (README.md, "
+                       f"\"Building\", makes {built}), or copy one that was built from this version of the source to {path}")
+
+
 def sound_library(folder):
     """The sound decoder library: the package's, else built into folder with the C compiler (as h3x_sound.py does, but
-    once, before several maps want it at the same time). None if neither (h3x_sound.py then says why)."""
-    path = prebuilt_library("h3x_sound_dsp")
-    if path:
-        return path
+    once, before several maps want it at the same time)."""
     audio = os.path.join(ROOT, "..", "sdk", "audio")
-    sources = [os.path.join(TOOLS, "h3x_sound_dsp.c"), os.path.join(audio, "xma_decoder.c")]
-    out = os.path.join(folder, "h3x_sound_dsp" + LIBRARY_SUFFIX)
-    try:
-        if not os.path.exists(out) or any(os.path.getmtime(s) > os.path.getmtime(out) for s in sources):
-            subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-DPORT_MS_ABI=", "-I", audio, "-o", out] + sources + ["-lm"],
-                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return out
-    except (OSError, subprocess.CalledProcessError):
-        return None
+    return built_library(folder, "h3x_sound_dsp", [os.path.join(audio, "xma_decoder.c")], ["-DPORT_MS_ABI=", "-I", audio])
 
 
-def built_library(folder, name, include, more=()):
-    """A library of the converter's (tools/<name>.c): the package's, else built into folder with the C compiler (cc).
-    None if neither."""
+def built_library(folder, name, more=(), options=()):
+    """A library of the converter's (tools/<name>.c with the sources `more`): the package's, else built into folder with
+    the C compiler (h3x_cc.py). None if neither."""
     path = prebuilt_library(name)
     if path:
         return path
-    include = os.path.join(TOOLS, include)
-    sources = [os.path.join(TOOLS, name + ".c")] + [os.path.join(include, f + ".c") for f in more]
-    out = os.path.join(folder, name + LIBRARY_SUFFIX)
     try:
-        if not os.path.exists(out) or any(os.path.getmtime(s) > os.path.getmtime(out) for s in sources):
-            subprocess.run([shutil.which("cc") or shutil.which("gcc") or "cc", "-O2", "-ffp-contract=off", "-shared", "-fPIC",
-                            "-I", include, "-o", out] + sources, check=True,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return out
+        return h3x_cc.build(os.path.join(folder, name + LIBRARY_SUFFIX), [os.path.join(TOOLS, name + ".c"), *more], options)
     except (OSError, subprocess.CalledProcessError):
         return None
 
@@ -239,7 +235,9 @@ def built_library(folder, name, include, more=()):
 def deflate_library(folder):
     """The page compressor (h3x_deflate.c with zlib 1.3, so that every computer writes the same bytes), or None (then
     Python's own zlib)."""
-    return built_library(folder, "h3x_deflate", "zlib", ("adler32", "crc32", "deflate", "trees", "zutil"))
+    zlib = os.path.join(TOOLS, "zlib")
+    return built_library(folder, "h3x_deflate", [os.path.join(zlib, f + ".c") for f in ("adler32", "crc32", "deflate", "trees", "zutil")],
+                         ["-I", zlib])
 
 
 def order_library(folder):
@@ -387,9 +385,7 @@ class Converter:
         job = self.job
         if not job.iso and not job.folder:
             raise ConvertError("Choose where the disc image or the hard-disk folder goes.")
-        program = os.path.join(ROOT, recipes.PROGRAMS[(job.console, job.cpu)])
-        if not os.path.exists(program):
-            raise ConvertError(f"The console program is missing from the converter's files: {program}")
+        program = console_program(job)
         for folder in (self.retail_dir, self.maps_dir, self.banks_dir, self.logs_dir):
             os.makedirs(folder, exist_ok=True)
         self.prepare_libraries()
@@ -423,7 +419,7 @@ class Converter:
         with open(salt_path, "wb") as f:
             f.write(salt)
         self.log(f"Halo 3 disc: {job.source} ({disc.kind}, {len(disc.index)} files)")
-        self.log(f"Console: {job.console} MB, program {recipes.PROGRAMS[(job.console, job.cpu)]}; "
+        self.log(f"Console: {job.console} MB, program {program}; "
                  f"{len(maps)} maps, up to {self.count} at once")
         found = lanes.memory()
         self.log(f"This computer: {self.cores} processors" +
@@ -553,13 +549,17 @@ class Converter:
 
     def prepare_libraries(self):
         self.sound_lib = sound_library(self.work)
+        if not self.sound_lib:
+            raise ConvertError("The sounds need a C compiler, and none worked here: cc, gcc or clang has to be on the PATH (Windows: "
+                               "https://releases.llvm.org has clang; macOS: xcode-select --install). The converter's release "
+                               "packages need none.")
         self.deflate_lib = deflate_library(self.work)
         # (the filter that makes a 64 MB map's textures smaller, h3x_sharper.py)
-        self.texels_lib = built_library(self.work, "h3x_texels", "stb")
+        self.texels_lib = built_library(self.work, "h3x_texels", options=["-I", os.path.join(TOOLS, "stb")])
         if not self.texels_lib:
             self.log("note: no C compiler for the texture filter: a 64 MB console's textures are the discs' own smaller "
                      "levels (softer), and the menus show no map pictures")
-        self.lod_lib = built_library(self.work, "h3x_lod", "")
+        self.lod_lib = built_library(self.work, "h3x_lod")
         if not self.lod_lib:
             self.log("note: no C compiler for the models' detail levels: the maps are as good, and slower to draw")
         self.order_lib = order_library(self.work)
